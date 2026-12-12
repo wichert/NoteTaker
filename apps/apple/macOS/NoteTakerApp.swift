@@ -11,7 +11,10 @@ struct NoteTakerApp: App {
         Window(Text("Notulist"), id: "library") {
             RootView(model: model)
                 .frame(minWidth: 760, minHeight: 480)
-                .onAppear { delegate.open = { urls in Task { await model.importFiles(urls) } } }
+                .onAppear {
+                    delegate.model = model
+                    delegate.open = { urls in Task { await model.importFiles(urls) } }
+                }
         }
         .commands { HelpCommands() }
 
@@ -23,8 +26,10 @@ struct NoteTakerApp: App {
 }
 
 /// Files opened with the app (Finder's Open With, or dropped on the Dock icon) are imported.
+/// Quitting during a recording ends it properly first.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    weak var model: AppModel?
     private var pending: [URL] = []
     var open: (([URL]) -> Void)? {
         didSet {
@@ -36,6 +41,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func application(_ application: NSApplication, open urls: [URL]) {
         if let open { open(urls) } else { pending += urls }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model, model.active != nil else { return .terminateNow }
+        Task {
+            await model.stopRecording()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 }
 

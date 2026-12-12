@@ -27,6 +27,8 @@ public actor SessionHost {
         public var vadJobs = 0
         public var engineSeconds = 0.0
         public var vadSeconds = 0.0
+        /// Live passes not run because transcription was behind the recording.
+        public var skippedLiveJobs = 0
     }
 
     public private(set) var stats = Stats()
@@ -39,19 +41,36 @@ public actor SessionHost {
     private var memory: [Float] = []
     /// Samples of `source` handed to the core so far.
     public private(set) var fed = 0
+    private let liveBacklogLimit: Int?
 
     /// - Parameter source: audio to transcribe with ``feed(upTo:)``. Without one, the host keeps what
     ///   ``push(_:)`` gives it in memory (M2 replaces that with the recording store).
+    /// - Parameters:
+    ///   - resume: a recording's journal (see `readJournal`). With a checkpoint, the host continues
+    ///     from there: its segments are kept and ``feed(upTo:)`` starts at the checkpoint.
+    ///   - liveBacklogLimit: skip live passes whose audio ends more than this many samples before
+    ///     the end of `source` (transcription is behind): the text would be out of date.
     public init(
         asr: any AsrEngine, vad: (any VoiceActivityDetector)? = nil,
-        config: CoreConfig = defaultConfig(), source: (any AudioSource)? = nil
+        config: CoreConfig = defaultConfig(), source: (any AudioSource)? = nil,
+        resume: JournalState? = nil, liveBacklogLimit: Int? = nil
     ) throws {
         if config.segmenter == .vad && vad == nil { throw SessionHostError.noVoiceActivityDetector }
+        self.liveBacklogLimit = liveBacklogLimit
         self.asr = asr
         self.vad = vad
         self.source = source
-        core = SttCore(config: config)
+        if let resume, let checkpoint = resume.checkpoint {
+            precondition(source != nil, "resuming needs the recording's audio")
+            core = SttCore.resume(config: config, checkpoint: checkpoint, segments: resume.segments)
+            fed = Int(checkpoint.resumeSample)
+        } else {
+            core = SttCore(config: config)
+        }
     }
+
+    /// Where a new host could pick up after a crash; store it with the final segments.
+    public func checkpoint() -> Checkpoint { core.checkpoint() }
 
     /// Feeds 16 kHz mono samples (any chunk size) and returns the events they caused.
     public func push(_ samples: [Float]) async throws -> [TranscriptEvent] {
@@ -100,6 +119,10 @@ public actor SessionHost {
                 let probabilities = try await vadStream(frames)
                 stats.vadSeconds += (ContinuousClock.now - clock).seconds
                 queue.append(contentsOf: core.submitVad(jobId: job.jobId, probabilities: probabilities))
+            case .runAsr(let job)
+                where job.pass == .live && liveBacklogLimit.map({ (source?.sampleCount ?? fed) - Int(job.endSample) > $0 }) == true:
+                _ = core.cancelLive(jobId: job.jobId)
+                stats.skippedLiveJobs += 1
             case .runAsr(let job):
                 stats.jobs += 1
                 if job.pass == .live { stats.liveJobs += 1 }

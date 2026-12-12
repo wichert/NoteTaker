@@ -23,7 +23,9 @@ struct LibraryView: View {
             List(selection: $model.selection) {
                 Section {
                     ForEach(visible) { r in
-                        RecordingRow(recording: r, progress: model.importProgress[r.id], queued: model.queue.contains(r.id))
+                        RecordingRow(
+                            recording: r, progress: model.importProgress[r.id], queued: model.queue.contains(r.id),
+                            live: model.active?.id == r.id ? model.active : nil)
                             .tag(r.id)
                             .contextMenu {
                                 Button(role: .destructive) { confirmDelete = r } label: {
@@ -46,8 +48,11 @@ struct LibraryView: View {
                 ContentUnavailableView {
                     Label { Text("Nog geen opnames", bundle: .module) } icon: { Image(systemName: "waveform") }
                 } description: {
-                    Text("Sleep een geluidsbestand hierheen, of kies Importeren.", bundle: .module)
+                    Text("Neem een gesprek op, of sleep een geluidsbestand hierheen.", bundle: .module)
                 } actions: {
+                    Button { Task { await model.startRecording() } } label: { Text("Opnemen", bundle: .module) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!model.canRecord)
                     Button { importing = true } label: { Text("Importeren…", bundle: .module) }
                 }
             } else {
@@ -57,6 +62,22 @@ struct LibraryView: View {
             }
         }
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                if let active = model.active {
+                    Button { Task { await model.stopRecording() } } label: {
+                        Label { Text("Stoppen", bundle: .module) } icon: { Image(systemName: "stop.fill") }
+                    }
+                    .help(Text("De opname stoppen", bundle: .module))
+                    .disabled(active.isStopping)
+                } else {
+                    Button { Task { await model.startRecording() } } label: {
+                        Label { Text("Opnemen", bundle: .module) } icon: { Image(systemName: "record.circle") }
+                    }
+                    .help(Text("Een gesprek opnemen en uitschrijven", bundle: .module))
+                    .keyboardShortcut("r", modifiers: .command)
+                    .disabled(!model.canRecord)
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button { importing = true } label: {
                     Label { Text("Importeren", bundle: .module) } icon: { Image(systemName: "square.and.arrow.down") }
@@ -95,6 +116,28 @@ struct LibraryView: View {
         } message: { _ in
             Text("De opname en het verslag gaan naar de prullenmand.", bundle: .module)
         }
+        .alert(Text("Notulist mag de microfoon niet gebruiken", bundle: .module), isPresented: $model.microphoneDenied) {
+            Button { openMicrophoneSettings() } label: { Text("Systeeminstellingen openen", bundle: .module) }
+            Button(role: .cancel) {} label: { Text("Niet nu", bundle: .module) }
+        } message: {
+            Text("Zet Notulist aan bij Privacy en beveiliging › Microfoon.", bundle: .module)
+        }
+        .alert(
+            Text("Opnemen", bundle: .module),
+            isPresented: Binding(get: { model.recordingError != nil }, set: { if !$0 { model.recordingError = nil } })
+        ) {
+            Button(role: .cancel) {} label: { Text("OK", bundle: .module) }
+        } message: {
+            Text(model.recordingError ?? "")
+        }
+    }
+
+    private func openMicrophoneSettings() {
+        #if os(macOS)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+            NSWorkspace.shared.open(url)
+        }
+        #endif
     }
 
     private func add(_ urls: [URL]) {
@@ -107,6 +150,7 @@ struct RecordingRow: View {
     let recording: Recording
     let progress: Double?
     let queued: Bool
+    let live: ActiveRecording?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -121,6 +165,22 @@ struct RecordingRow: View {
                         }
                     } else {
                         Text(queued ? "Wacht op de beurt" : "Wordt uitgeschreven", bundle: .module)
+                    }
+                case .recording:
+                    if let live {
+                        HStack(spacing: 5) {
+                            Circle().fill(.red).frame(width: 7, height: 7)
+                            Text(verbatim: Formatting.clock(live.status.duration)).monospacedDigit()
+                        }
+                    } else if let progress {
+                        HStack(spacing: 6) {
+                            ProgressView(value: progress).controlSize(.mini).frame(width: 60)
+                            Text("Wordt afgerond", bundle: .module)
+                        }
+                    } else if queued {
+                        Text("Wacht op de beurt", bundle: .module)
+                    } else {
+                        Text("Onderbroken", bundle: .module).foregroundStyle(.orange)
                     }
                 case .failed:
                     Text("Niet gelukt", bundle: .module).foregroundStyle(.red)

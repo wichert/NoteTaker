@@ -1,7 +1,7 @@
 //! wasm-bindgen surface for the browser and Node. Objects cross as plain JS values.
 
 use serde::Serialize;
-use stt_core::{AsrResult, Core, CoreConfig, ExportFormat, Transcript};
+use stt_core::{AsrResult, Checkpoint, Core, CoreConfig, ExportFormat, Segment, Transcript};
 use wasm_bindgen::prelude::*;
 
 fn to_js<T: Serialize>(v: &T) -> JsValue {
@@ -23,6 +23,27 @@ impl WasmCore {
             serde_wasm_bindgen::from_value(config)?
         };
         Ok(WasmCore(Core::new(cfg)))
+    }
+
+    /// Continues from a stored checkpoint with the segments that were final by then.
+    pub fn resume(
+        config: JsValue,
+        checkpoint: JsValue,
+        segments: JsValue,
+    ) -> Result<WasmCore, JsError> {
+        let cfg: CoreConfig = serde_wasm_bindgen::from_value(config)?;
+        let checkpoint: Checkpoint = serde_wasm_bindgen::from_value(checkpoint)?;
+        let segments: Vec<Segment> = serde_wasm_bindgen::from_value(segments)?;
+        Ok(WasmCore(Core::resume(cfg, &checkpoint, segments)))
+    }
+
+    #[wasm_bindgen(js_name = cancelLive)]
+    pub fn cancel_live(&mut self, job_id: f64) -> bool {
+        self.0.cancel_live(job_id as u64)
+    }
+
+    pub fn checkpoint(&self) -> JsValue {
+        to_js(&self.0.checkpoint())
     }
 
     #[wasm_bindgen(js_name = pushAudio)]
@@ -48,6 +69,11 @@ impl WasmCore {
     pub fn transcript(&self) -> JsValue {
         to_js(&self.0.transcript())
     }
+}
+
+#[wasm_bindgen(js_name = liveConfig)]
+pub fn live_config() -> JsValue {
+    to_js(&CoreConfig::live())
 }
 
 #[wasm_bindgen(js_name = importConfig)]

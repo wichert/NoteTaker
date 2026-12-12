@@ -20,11 +20,13 @@ uniffi::setup_scaffolding!();
 pub mod export;
 #[cfg(feature = "uniffi")]
 mod ffi;
+mod journal;
 pub mod synth;
 pub mod text;
 mod transcript;
 
 pub use export::{export, ExportFormat};
+pub use journal::{journal_checkpoint_line, journal_segment_line, read_journal, JournalState};
 pub use transcript::{CoreError, Paragraph, Transcript, TRANSCRIPT_SCHEMA_VERSION};
 
 /// Sample rate of all audio the core sees.
@@ -79,7 +81,12 @@ pub struct CoreConfig {
     /// Words that fall in this context are dropped from the result.
     pub left_context_ms: u32,
     /// How often to request a live (volatile) transcription of the open utterance. 0 disables pass 1.
+    /// A new one is only requested once the previous one is answered, so a slow engine skips
+    /// updates instead of falling behind.
     pub live_interval_ms: u32,
+    /// The live pass transcribes at most this much of the end of the open utterance; earlier words
+    /// keep their previous live text. Bounds the cost of a live pass on long utterances.
+    pub live_window_ms: u32,
     /// Vocabulary terms passed along with every ASR work item.
     pub hotwords: Vec<String>,
 }
@@ -101,6 +108,7 @@ impl Default for CoreConfig {
             post_roll_ms: 400,
             left_context_ms: 4_000,
             live_interval_ms: 2_000,
+            live_window_ms: 6_000,
             hotwords: Vec::new(),
         }
     }
@@ -115,6 +123,32 @@ impl CoreConfig {
             ..CoreConfig::default()
         }
     }
+
+    /// For a recording in progress: VAD segments, live text while someone speaks, then the
+    /// final pass per utterance.
+    pub fn live() -> Self {
+        CoreConfig {
+            segmenter: Segmenter::Vad,
+            ..CoreConfig::default()
+        }
+    }
+}
+
+/// The first second of a capped live window is context: its words come from the previous
+/// live result, which saw the audio before it.
+const LIVE_OVERLAP_MS: u32 = 1_000;
+
+/// Where a crashed or stopped session can pick up again: every segment that starts before
+/// `resume_sample` is final. A new core made with [`Core::resume`] continues from there, given the
+/// recording's audio from `resume_sample` on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct Checkpoint {
+    pub resume_sample: u64,
+    /// The id the next utterance gets; segments with lower ids are final.
+    pub next_segment_id: u64,
+    /// End of the utterance before `resume_sample`, for splitting context words.
+    pub last_closed_end_sample: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -286,6 +320,8 @@ struct VadWindow {
 
 struct PendingJob {
     segment_id: u64,
+    /// End of the utterance before this one when the job was made (for checkpoints).
+    prev_closed_end: Option<u64>,
     pass: Pass,
     context_start_sample: u64,
     /// Words whose midpoint lies before this belong to the previous segment.
@@ -343,6 +379,61 @@ impl Core {
         }
     }
 
+    /// Continues a session from `checkpoint`, keeping `segments` that are final by then. Push the
+    /// recording's audio from `checkpoint.resume_sample` on.
+    pub fn resume(cfg: CoreConfig, checkpoint: &Checkpoint, segments: Vec<Segment>) -> Self {
+        let mut core = Core::new(cfg);
+        let at = checkpoint.resume_sample;
+        core.pos = at;
+        core.pushed = at;
+        core.vad_cursor = at;
+        core.next_segment = checkpoint.next_segment_id.max(1);
+        core.last_closed_end = checkpoint.last_closed_end_sample;
+        for segment in segments {
+            if segment.id < core.next_segment && segment.status == SegmentStatus::Final {
+                core.finalized.insert(segment.id);
+                core.segments.insert(segment.id, segment);
+            }
+        }
+        core
+    }
+
+    /// The latest point a new core could resume from (see [`Checkpoint`]). Moves forward each
+    /// time an utterance is final.
+    pub fn checkpoint(&self) -> Checkpoint {
+        let earliest_final = self
+            .jobs
+            .values()
+            .filter(|j| j.pass == Pass::Final)
+            .min_by_key(|j| j.start_sample);
+        let (at, next_segment_id, last_closed_end_sample) = match (earliest_final, &self.utt) {
+            (Some(job), _) => (job.start_sample, job.segment_id, job.prev_closed_end),
+            (None, Some(u)) => (u.start, u.id, self.last_closed_end),
+            (None, None) => (self.pos, self.next_segment, self.last_closed_end),
+        };
+        // On the segmenter's frame grid, so the resumed core sees the same frames, unless that
+        // would reach back into the previous utterance (a long one cut in the middle).
+        let fs = self.segment_frame_samples() as u64;
+        let aligned = at / fs * fs;
+        let resume_sample = if last_closed_end_sample.is_none_or(|end| end <= aligned) {
+            aligned
+        } else {
+            at
+        };
+        Checkpoint {
+            resume_sample,
+            next_segment_id,
+            last_closed_end_sample,
+        }
+    }
+
+    fn segment_frame_samples(&self) -> u32 {
+        match self.cfg.segmenter {
+            Segmenter::Energy => self.cfg.frame_samples,
+            Segmenter::Vad => self.cfg.vad_frame_samples,
+        }
+    }
+
     pub fn config(&self) -> &CoreConfig {
         &self.cfg
     }
@@ -351,10 +442,7 @@ impl Core {
     pub fn push_audio(&mut self, samples: &[f32]) -> Vec<Output> {
         self.pushed += samples.len() as u64;
         let mut out = Vec::new();
-        let fs = match self.cfg.segmenter {
-            Segmenter::Energy => self.cfg.frame_samples,
-            Segmenter::Vad => self.cfg.vad_frame_samples,
-        } as usize;
+        let fs = self.segment_frame_samples() as usize;
         let mut windows = Vec::new();
         let mut rest = samples;
         if !self.carry.is_empty() {
@@ -450,6 +538,23 @@ impl Core {
         }
         // Words in the left context belong to the previous segment.
         words.retain(|w| (w.start + w.end) / 2.0 >= keep_from);
+        if job.pass == Pass::Live && job.context_start_sample > job.start_sample {
+            // A capped live window: the words before it come from the previous live result.
+            if let Some(previous) = self.segments.get(&job.segment_id) {
+                let mut earlier: Vec<Word> = previous
+                    .sentences
+                    .iter()
+                    .flat_map(|s| s.words.iter().cloned())
+                    .filter(|w| (w.start + w.end) / 2.0 < keep_from)
+                    .collect();
+                // No word twice where the two results meet.
+                if let Some(seam) = earlier.last().map(|w| w.end) {
+                    words.retain(|w| (w.start + w.end) / 2.0 >= seam);
+                }
+                earlier.append(&mut words);
+                words = earlier;
+            }
+        }
         let segment = Segment {
             id: job.segment_id,
             start: seg_start,
@@ -467,6 +572,17 @@ impl Core {
                 vec![Output::SegmentFinalized { segment }]
             }
             Pass::Live => vec![Output::SegmentUpdated { segment }],
+        }
+    }
+
+    /// Drops a live job the host will not run (it is behind, and the text would be stale). The
+    /// core asks for a new live pass later. Final jobs cannot be dropped; returns whether it was.
+    pub fn cancel_live(&mut self, job_id: u64) -> bool {
+        if self.jobs.get(&job_id).is_some_and(|j| j.pass == Pass::Live) {
+            self.jobs.remove(&job_id);
+            true
+        } else {
+            false
         }
     }
 
@@ -643,6 +759,7 @@ impl Core {
         if self.cfg.live_interval_ms > 0
             && end - u.last_live_at >= ms_to_samples(self.cfg.live_interval_ms)
             && u.speech_samples >= ms_to_samples(self.cfg.min_speech_ms)
+            && !self.jobs.values().any(|j| j.pass == Pass::Live)
         {
             u.last_live_at = end;
             u.announced = true;
@@ -666,6 +783,9 @@ impl Core {
         self.next_job += 1;
         let context_start_sample = match pass {
             Pass::Final => start_sample.saturating_sub(ms_to_samples(self.cfg.left_context_ms)),
+            Pass::Live if self.cfg.live_window_ms > 0 => {
+                start_sample.max(end_sample.saturating_sub(ms_to_samples(self.cfg.live_window_ms)))
+            }
             Pass::Live => start_sample,
         };
         // Split context words from this segment's words halfway through the silence
@@ -675,12 +795,16 @@ impl Core {
                 (prev_end + start_sample) / 2
             }
             (Pass::Final, Some(_)) => start_sample,
+            (Pass::Live, _) if context_start_sample > start_sample => {
+                context_start_sample + ms_to_samples(LIVE_OVERLAP_MS)
+            }
             _ => 0,
         };
         self.jobs.insert(
             job_id,
             PendingJob {
                 segment_id,
+                prev_closed_end: self.last_closed_end,
                 pass,
                 context_start_sample,
                 keep_from_sample,
@@ -990,22 +1114,175 @@ mod tests {
         assert!(final_jobs(&run(&mut core, &audio)).is_empty());
     }
 
+    fn live_jobs(outs: &[Output]) -> Vec<AsrJob> {
+        outs.iter()
+            .filter_map(|o| match o {
+                Output::RunAsr { job } if job.pass == Pass::Live => Some(job.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// 0.2 s of silence, `secs` of loud tone, 1 s of silence.
+    fn one_utterance(secs: f64) -> Vec<f32> {
+        let mut audio = tone(0.2, 0.0);
+        audio.extend(tone(secs, 0.2));
+        audio.extend(tone(1.0, 0.0));
+        audio
+    }
+
+    #[test]
+    fn only_one_live_job_waits_at_a_time() {
+        let mut core = Core::new(CoreConfig::default());
+        let outs = run(&mut core, &one_utterance(12.0));
+        assert_eq!(live_jobs(&outs).len(), 1);
+    }
+
+    #[test]
+    fn a_cancelled_live_job_makes_room_for_the_next() {
+        let mut core = Core::new(CoreConfig::default());
+        let (mut live, mut outs) = (Vec::new(), Vec::new());
+        for chunk in one_utterance(12.0).chunks(320) {
+            let new = core.push_audio(chunk);
+            for job in live_jobs(&new) {
+                assert!(core.cancel_live(job.job_id));
+                live.push(job);
+            }
+            outs.extend(new);
+        }
+        assert!(live.len() >= 4, "{} live jobs", live.len());
+        outs.extend(core.finish());
+        let fin = final_jobs(&outs);
+        assert!(!core.cancel_live(fin[0].job_id), "final jobs stay");
+        assert_eq!(core.pending_jobs(), 1);
+    }
+
+    #[test]
+    fn live_pass_is_capped_and_keeps_earlier_words() {
+        let mut core = Core::new(CoreConfig::default());
+        let mut last_live = None;
+        let mut capped = 0;
+        for chunk in one_utterance(12.0).chunks(320) {
+            for job in live_jobs(&core.push_audio(chunk)) {
+                assert!(job.end_sample - job.context_start_sample <= ms_to_samples(6_000));
+                if job.context_start_sample > job.start_sample {
+                    capped += 1;
+                }
+                let ev = core.submit_asr(
+                    job.job_id,
+                    crate::synth::fake_asr(job.end_sample - job.context_start_sample),
+                );
+                if let Some(Output::SegmentUpdated { segment }) = ev.into_iter().next() {
+                    last_live = Some(segment);
+                }
+            }
+        }
+        assert!(capped >= 2, "long utterances use a capped window");
+        // The latest live text still starts at the beginning of the utterance...
+        let segment = last_live.expect("live text");
+        let words: Vec<&Word> = segment.sentences.iter().flat_map(|s| &s.words).collect();
+        assert!(words[0].start < segment.start + 0.5);
+        // ...in time order, without a word twice where the windows meet.
+        assert!(words
+            .windows(2)
+            .all(|w| (w[1].start + w[1].end) / 2.0 >= w[0].end));
+        // 3 fake tokens per second, two per word: about 1.5 words per second of utterance.
+        let expected = (segment.end - segment.start) * 1.5;
+        assert!(
+            (words.len() as f64 - expected).abs() <= 3.0,
+            "{} words",
+            words.len()
+        );
+    }
+
+    /// Runs `audio` in 20 ms pushes, answering every job at once; returns the final segments.
+    /// With `crash_at`, stops after the first push past that sample that asks for a final pass,
+    /// leaving it unanswered, and returns the checkpoint as well.
+    fn run_answering(
+        core: &mut Core,
+        audio: &[f32],
+        offset: usize,
+        crash_at: Option<usize>,
+    ) -> (Vec<Segment>, Option<Checkpoint>) {
+        let mut finals = Vec::new();
+        let mut i = 0;
+        while i < audio.len() {
+            let end = (i + 320).min(audio.len());
+            let mut queue: std::collections::VecDeque<Output> =
+                core.push_audio(&audio[i..end]).into();
+            i = end;
+            if crash_at.is_some_and(|c| offset + i >= c)
+                && !final_jobs(&Vec::from(queue.clone())).is_empty()
+            {
+                return (finals, Some(core.checkpoint()));
+            }
+            while let Some(o) = queue.pop_front() {
+                match o {
+                    Output::RunAsr { job } => queue.extend(core.submit_asr(
+                        job.job_id,
+                        crate::synth::fake_asr(job.end_sample - job.context_start_sample),
+                    )),
+                    Output::SegmentFinalized { segment } => finals.push(segment),
+                    _ => {}
+                }
+            }
+        }
+        let mut queue: std::collections::VecDeque<Output> = core.finish().into();
+        while let Some(o) = queue.pop_front() {
+            match o {
+                Output::RunAsr { job } => queue.extend(core.submit_asr(
+                    job.job_id,
+                    crate::synth::fake_asr(job.end_sample - job.context_start_sample),
+                )),
+                Output::SegmentFinalized { segment } => finals.push(segment),
+                _ => {}
+            }
+        }
+        (finals, None)
+    }
+
+    #[test]
+    fn resume_from_checkpoint_matches_an_uninterrupted_run() {
+        let audio = crate::synth::synthetic_audio(180, 7);
+        let (whole, _) = run_answering(&mut Core::new(CoreConfig::default()), &audio, 0, None);
+        for crash in [40 * 16_000, 95 * 16_000, 150 * 16_000] {
+            let mut core = Core::new(CoreConfig::default());
+            let (before, checkpoint) = run_answering(&mut core, &audio, 0, Some(crash));
+            let checkpoint = checkpoint.expect("crashed");
+            // What the host stored survives the round trip through JSON.
+            let checkpoint: Checkpoint =
+                serde_json::from_str(&serde_json::to_string(&checkpoint).unwrap()).unwrap();
+            let mut resumed = Core::resume(CoreConfig::default(), &checkpoint, before.clone());
+            let at = checkpoint.resume_sample as usize;
+            let (after, _) = run_answering(&mut resumed, &audio[at..], at, None);
+            let mut combined: Vec<Segment> = before
+                .into_iter()
+                .filter(|s| s.id < checkpoint.next_segment_id)
+                .chain(after)
+                .collect();
+            combined.sort_by_key(|s| s.id);
+            assert_eq!(combined, whole, "crash at {} s", crash / 16_000);
+            assert_eq!(resumed.transcript().segments, whole);
+            assert_eq!(
+                resumed.transcript().duration,
+                samples_to_secs(audio.len() as u64)
+            );
+        }
+    }
+
+    #[test]
+    fn live_config_uses_vad_and_live_text() {
+        let cfg = CoreConfig::live();
+        assert_eq!(cfg.segmenter, Segmenter::Vad);
+        assert!(cfg.live_interval_ms > 0 && cfg.live_window_ms > 0);
+    }
+
     #[test]
     fn live_then_final_and_stale_live_dropped() {
         let mut audio = tone(0.2, 0.0);
         audio.extend(tone(5.0, 0.2));
         audio.extend(tone(1.0, 0.0));
         let mut core = Core::new(CoreConfig::default());
-        let outs = run(&mut core, &audio);
-        let live: Vec<_> = outs
-            .iter()
-            .filter_map(|o| match o {
-                Output::RunAsr { job } if job.pass == Pass::Live => Some(job.clone()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(live.len(), 2);
-        let fin = final_jobs(&outs).remove(0);
         let res = |w: &str| AsrResult {
             kind: TokenKind::SentencePiece,
             tokens: vec![
@@ -1023,10 +1300,27 @@ mod tests {
                 },
             ],
         };
-        let ev = core.submit_asr(live[0].job_id, res("hal"));
-        assert!(
-            matches!(&ev[0], Output::SegmentUpdated { segment } if segment.status == SegmentStatus::Volatile)
-        );
+        // Answer the first live job as soon as it is asked for; leave the second one waiting.
+        let (mut live, mut outs) = (Vec::new(), Vec::new());
+        for chunk in audio.chunks(320) {
+            for o in core.push_audio(chunk) {
+                if let Output::RunAsr { job } = &o {
+                    if job.pass == Pass::Live {
+                        if live.is_empty() {
+                            let ev = core.submit_asr(job.job_id, res("hal"));
+                            assert!(
+                                matches!(&ev[0], Output::SegmentUpdated { segment } if segment.status == SegmentStatus::Volatile)
+                            );
+                        }
+                        live.push(job.clone());
+                    }
+                }
+                outs.push(o);
+            }
+        }
+        outs.extend(core.finish());
+        assert_eq!(live.len(), 2);
+        let fin = final_jobs(&outs).remove(0);
         let ev = core.submit_asr(fin.job_id, res("hal"));
         let Output::SegmentFinalized { segment } = &ev[0] else {
             panic!()

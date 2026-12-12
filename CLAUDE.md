@@ -9,4 +9,5 @@
 - UniFFI: generate with `--no-format` (the formatter step hangs).
 - `libstt_ffi.a` is prelinked so it exports only the UniFFI symbols (ADR 0002). Without that, it clashes with FluidAudio's Rust library at link time.
 - The core asks the host for work: `RunVad` (speech probabilities per frame) and `RunAsr`. File import uses `CoreConfig::import()` (VAD segmentation); `Energy` stays the default, for tests and the parity reference.
-- Accuracy and speed of the app's pipeline: `apps/apple/Tools/apple-eval` (see `eval/README.md`).
+- Accuracy and speed of the app's pipeline: `apps/apple/Tools/apple-eval` (see `eval/README.md`). Its `live` and `resume` modes are the recording soak and crash tests.
+- Recording (ADR 0004): `LiveRecording` appends to `audio-16k.f32`, journals final segments and checkpoints to `journal.jsonl`, and encodes `audio.m4a` at the end. A recording left in state `recording` was interrupted; `Core::resume` continues from the journal. Keep `Core::checkpoint` and `resume` exact: `resume_from_checkpoint_matches_an_uninterrupted_run` guards it.

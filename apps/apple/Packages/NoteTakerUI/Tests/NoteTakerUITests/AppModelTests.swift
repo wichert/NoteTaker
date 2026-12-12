@@ -75,3 +75,94 @@ struct AppModelTests {
         #expect(Formatting.clock(65) == "1:05")
     }
 }
+
+@MainActor
+struct RecordingTests {
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent("NoteTakerUIRec-\(UUID().uuidString)")
+    let speech = syntheticAudio(seconds: 30, seed: 3)
+
+    func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(condition())
+    }
+
+    func model(_ input: AudioInput) async -> AppModel {
+        let model = AppModel(store: RecordingStore(baseDirectory: base), models: .fake, input: input)
+        await model.start()
+        return model
+    }
+
+    @Test func recordsShowsLiveTextAndStops() async throws {
+        let model = await model(.fake(speech))
+        await model.startRecording(now: Date(timeIntervalSince1970: 1_800_000_000))
+        let id = try #require(model.active?.id)
+        #expect(model.selection == id)
+        #expect(model.recording(id)?.state == .recording)
+        // "Opname 15 jan. 09:00" (or English): named after when it was made.
+        #expect(model.recording(id)?.title.contains("15") == true)
+        #expect(!model.canRecord)
+        try await waitUntil { (model.active?.status.duration ?? 0) >= 30 }
+        try await waitUntil { model.active?.orderedSegments.isEmpty == false }
+
+        await model.stopRecording()
+        #expect(model.active == nil)
+        let done = try #require(model.recording(id))
+        #expect(done.state == .ready)
+        #expect(abs(done.duration - 30) < 0.2)
+        #expect(done.wordCount > 0)
+        let transcript = try #require(await model.transcript(for: id))
+        #expect(transcript.segments.allSatisfy { $0.status == .final })
+        #expect(FileManager.default.fileExists(atPath: model.audioURL(for: done).path))
+    }
+
+    @Test func pauseRecordsNothing() async throws {
+        let model = await model(.fake(speech, speed: 20))
+        await model.startRecording()
+        try await waitUntil { (model.active?.status.duration ?? 0) >= 5 }
+        model.pauseRecording()
+        #expect(model.active?.isPaused == true)
+        try await Task.sleep(for: .milliseconds(200))
+        let paused = model.active?.status.duration ?? 0
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(abs((model.active?.status.duration ?? 0) - paused) < 0.2)
+        model.resumeRecording()
+        try await waitUntil { (model.active?.status.duration ?? 0) > paused + 2 }
+        await model.stopRecording()
+    }
+
+    @Test func aRefusedMicrophoneExplainsWhere() async throws {
+        let model = await model(.fake(speech, permitted: false))
+        await model.startRecording()
+        #expect(model.microphoneDenied)
+        #expect(model.active == nil && model.recordings.isEmpty)
+    }
+
+    /// A recording left behind by a crash: 20 s of audio on disk, no journal yet.
+    func interrupted() async throws -> Recording {
+        let store = RecordingStore(baseDirectory: base)
+        let recording = try await store.addRecording(title: "Onderbroken")
+        try AppendableAudioFile(url: store.analysisURL(for: recording.id)).append(Array(speech[..<(20 * 16_000)]))
+        return recording
+    }
+
+    @Test func offersAnInterruptedRecordingAndFinishesIt() async throws {
+        let recording = try await interrupted()
+        let model = await model(.fake(speech))
+        #expect(model.selection == recording.id)
+        #expect(model.isInterrupted(try #require(model.recording(recording.id))))
+        model.finishInterrupted(recording.id)
+        try await waitUntil { model.recording(recording.id)?.state == .ready }
+        #expect(abs((model.recording(recording.id)?.duration ?? 0) - 20) < 0.01)
+    }
+
+    @Test func continuesAnInterruptedRecording() async throws {
+        let recording = try await interrupted()
+        let model = await model(.fake(Array(speech[..<(10 * 16_000)])))
+        await model.continueRecording(recording.id)
+        #expect(model.active?.id == recording.id)
+        try await waitUntil { (model.active?.status.duration ?? 0) >= 30 }
+        await model.stopRecording()
+        #expect(abs((model.recording(recording.id)?.duration ?? 0) - 30) < 0.2)
+        #expect(model.recording(recording.id)?.state == .ready)
+    }
+}

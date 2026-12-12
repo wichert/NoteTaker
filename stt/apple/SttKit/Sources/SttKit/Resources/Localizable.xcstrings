@@ -33,6 +33,22 @@
           }
         }
       }
+    },
+    "Er is geen microfoon gevonden.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Er is geen microfoon gevonden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No microphone was found."
+          }
+        }
+      }
     }
   }
 }

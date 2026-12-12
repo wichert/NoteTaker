@@ -16,13 +16,14 @@ struct RecordingDetailView: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 14)
                 .padding(.bottom, 10)
-            if let player {
+            if let player, recording.state != .recording {
                 PlayerBar(player: player)
                     .padding(.horizontal, 20)
                     .padding(.bottom, 8)
             }
             Divider()
             content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationTitle($title)
         .onChange(of: title) { _, new in rename(to: new) }
@@ -39,7 +40,8 @@ struct RecordingDetailView: View {
         ) { _ in exporting = nil }
         .task(id: recording.state) {
             title = recording.title
-            if player == nil {
+            // A recording made here gets its playback file when it ends.
+            if player == nil && recording.state != .recording {
                 player = PlayerModel(url: model.audioURL(for: recording), duration: recording.duration)
             }
             if recording.state == .ready { transcript = await model.transcript(for: recording.id) }
@@ -89,6 +91,33 @@ struct RecordingDetailView: View {
                     paragraphs: transcriptParagraphs(transcript: Transcript(
                         schemaVersion: 1, duration: recording.duration, segments: segments)),
                     player: player)
+            }
+        case .recording:
+            if let active = model.active, active.id == recording.id {
+                RecordingView(model: model, active: active)
+            } else if model.queue.contains(recording.id) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ImportStatus(progress: model.importProgress[recording.id], queued: model.queue.first != recording.id)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 10)
+                    TranscriptView(
+                        paragraphs: transcriptParagraphs(transcript: Transcript(
+                            schemaVersion: 1, duration: 0, segments: model.liveSegments[recording.id] ?? [])),
+                        player: nil)
+                }
+            } else {
+                ContentUnavailableView {
+                    Label { Text("Deze opname is onderbroken", bundle: .module) } icon: { Image(systemName: "pause.circle") }
+                } description: {
+                    Text("Notulist werd gesloten tijdens het opnemen. Wat al is opgenomen, is bewaard.", bundle: .module)
+                } actions: {
+                    Button { Task { await model.continueRecording(recording.id) } } label: {
+                        Text("Doorgaan met opnemen", bundle: .module)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!model.canRecord)
+                    Button { model.finishInterrupted(recording.id) } label: { Text("Afronden", bundle: .module) }
+                }
             }
         case .failed:
             ContentUnavailableView {
