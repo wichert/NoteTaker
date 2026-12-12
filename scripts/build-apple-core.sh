@@ -27,8 +27,24 @@ rm -rf "$GEN" && mkdir -p "$GEN/include"
 cp "$GEN/stt_coreFFI.h" "$GEN/include/"
 cp "$GEN/stt_coreFFI.modulemap" "$GEN/include/module.modulemap"
 
+# Prelink each slice into one object whose only global symbols are the UniFFI entry points.
+# Other Rust static libraries in the app (FluidAudio ships one) carry their own copy of the Rust
+# standard library; without this the final link fails on duplicate symbols (rust_eh_personality).
+printf '_uniffi_*\n_ffi_stt_core_*\n' > "$GEN/exports.txt"
 args=""
-for t in $targets; do args="$args -library target/$t/$PROFILE/libstt_ffi.a -headers $GEN/include"; done
+for t in $targets; do
+  case "$t" in
+    aarch64-apple-darwin) platform="macos 14.0 14.0" ;;
+    aarch64-apple-ios) platform="ios 17.0 17.0" ;;
+    aarch64-apple-ios-sim) platform="ios-simulator 17.0 17.0" ;;
+  esac
+  out="$GEN/$t" && mkdir -p "$out"
+  # shellcheck disable=SC2086
+  xcrun ld -r -arch arm64 -platform_version $platform -all_load "target/$t/$PROFILE/libstt_ffi.a" \
+    -exported_symbols_list "$GEN/exports.txt" -o "$out/stt_ffi.o"
+  xcrun libtool -static -o "$out/libstt_ffi.a" "$out/stt_ffi.o"
+  args="$args -library $out/libstt_ffi.a -headers $GEN/include"
+done
 rm -rf "$KIT/SttCoreFFI.xcframework"
 # shellcheck disable=SC2086
 xcodebuild -create-xcframework $args -output "$KIT/SttCoreFFI.xcframework" >/dev/null

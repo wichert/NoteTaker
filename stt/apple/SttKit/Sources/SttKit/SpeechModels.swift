@@ -1,0 +1,109 @@
+import FluidAudio
+import Foundation
+
+/// The engines a recording is transcribed with.
+public struct Engines: Sendable {
+    public let asr: any AsrEngine
+    public let vad: any VoiceActivityDetector
+
+    public init(asr: any AsrEngine, vad: any VoiceActivityDetector) {
+        self.asr = asr
+        self.vad = vad
+    }
+
+    /// Placeholder engines for tests and previews.
+    public static let fake = Engines(asr: FakeAsrEngine(), vad: FakeVoiceActivityDetector())
+}
+
+/// Downloads (once), caches and loads the speech models: Parakeet v3 and Silero VAD, both Core ML.
+///
+/// Layout: `<base>/Models/<FluidAudio repo folder>/…`, so models can be checked and removed per repo.
+public actor SpeechModels {
+    public enum Stage: Sendable, Equatable {
+        case downloading
+        /// The models are prepared for this Mac's Neural Engine (first launch only, can take a minute).
+        case preparing
+    }
+
+    public struct Progress: Sendable, Equatable {
+        public var fraction: Double
+        public var stage: Stage
+
+        public init(fraction: Double, stage: Stage) {
+            self.fraction = fraction
+            self.stage = stage
+        }
+    }
+
+    public nonisolated let baseDirectory: URL
+    private var loaded: Engines?
+    private var loading: Task<Engines, Error>?
+
+    /// `~/Library/Application Support/Note Taker`.
+    public static var defaultBaseDirectory: URL {
+        URL.applicationSupportDirectory.appendingPathComponent("Note Taker", isDirectory: true)
+    }
+
+    public init(baseDirectory: URL = SpeechModels.defaultBaseDirectory) {
+        self.baseDirectory = baseDirectory
+    }
+
+    public nonisolated var modelsDirectory: URL { baseDirectory.appendingPathComponent("Models", isDirectory: true) }
+    nonisolated var asrDirectory: URL { modelsDirectory.appendingPathComponent(Repo.parakeetV3.folderName) }
+    nonisolated var vadModelURL: URL {
+        modelsDirectory.appendingPathComponent(Repo.vad.folderName).appendingPathComponent(ModelNames.VAD.sileroVadFile)
+    }
+
+    /// Whether everything is on disk, so loading needs no internet.
+    public nonisolated var isDownloaded: Bool {
+        AsrModels.modelsExist(at: asrDirectory, version: .v3)
+            && FileManager.default.fileExists(atPath: vadModelURL.path)
+    }
+
+    /// Bytes the models take on disk.
+    public nonisolated func diskUsage() -> Int64 {
+        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey]
+        guard let files = FileManager.default.enumerator(at: modelsDirectory, includingPropertiesForKeys: Array(keys))
+        else { return 0 }
+        return files.compactMap { ($0 as? URL).flatMap { try? $0.resourceValues(forKeys: keys).totalFileAllocatedSize } }
+            .reduce(0) { $0 + Int64($1) }
+    }
+
+    /// Downloads what is missing and loads the engines. Concurrent callers share one load.
+    public func load(progress: @escaping @Sendable (Progress) -> Void = { _ in }) async throws -> Engines {
+        if let loaded { return loaded }
+        if let loading { return try await loading.value }
+        let base = baseDirectory, asrDir = asrDirectory
+        let task = Task<Engines, Error> {
+            try FileManager.default.createDirectory(at: base.appendingPathComponent("Models"), withIntermediateDirectories: true)
+            // VAD is ~2 MB, the recognizer ~0.5 GB: weigh the progress accordingly.
+            let vad = try await SileroVoiceActivityDetector.load(baseDirectory: base) { p in
+                progress(Progress(fraction: 0.02 * p.fractionCompleted, stage: .downloading))
+            }
+            let asr = try await ParakeetAsrEngine.load(modelsDirectory: asrDir) { p in
+                let stage: Stage = if case .compiling = p.phase { .preparing } else { .downloading }
+                progress(Progress(fraction: 0.02 + 0.98 * p.fractionCompleted, stage: stage))
+            }
+            progress(Progress(fraction: 1, stage: .preparing))
+            return Engines(asr: asr, vad: vad)
+        }
+        loading = task
+        do {
+            let engines = try await task.value
+            loaded = engines
+            loading = nil
+            return engines
+        } catch {
+            loading = nil
+            throw error
+        }
+    }
+
+    /// Deletes the downloaded models; they are downloaded again on next use.
+    public func remove() throws {
+        loaded = nil
+        if FileManager.default.fileExists(atPath: modelsDirectory.path) {
+            try FileManager.default.removeItem(at: modelsDirectory)
+        }
+    }
+}

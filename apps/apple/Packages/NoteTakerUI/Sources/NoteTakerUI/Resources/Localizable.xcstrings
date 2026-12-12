@@ -2,66 +2,66 @@
   "sourceLanguage": "nl",
   "version": "1.0",
   "strings": {
-    "Opnames": {
+    "%lld fragmenten, %lld woorden in %@ s": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Opnames"
+            "value": "%lld fragmenten, %lld woorden in %@ s"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recordings"
+            "value": "%lld segments, %lld words in %@ s"
           }
         }
       }
     },
-    "Zoeken": {
+    "%lld woorden": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zoeken"
+            "value": "%lld woorden"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Search"
+            "value": "%lld words"
           }
         }
       }
     },
-    "Nog geen opnames": {
+    "Afspelen": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nog geen opnames"
+            "value": "Afspelen"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No recordings yet"
+            "value": "Play"
           }
         }
       }
     },
-    "Opnemen en importeren komen in de volgende versie.": {
+    "Alle gegevens (JSON)": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Opnemen en importeren komen in de volgende versie."
+            "value": "Alle gegevens (JSON)"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recording and importing arrive in the next version."
+            "value": "All data (JSON)"
           }
         }
       }
@@ -82,6 +82,54 @@
         }
       }
     },
+    "De opname en het verslag gaan naar de prullenmand.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De opname en het verslag gaan naar de prullenmand."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording and its transcript go to the Trash."
+          }
+        }
+      }
+    },
+    "Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten je Mac nooit.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten je Mac nooit."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This happens once. After that everything works without internet, and your recordings never leave your Mac."
+          }
+        }
+      }
+    },
+    "Een geluids- of videobestand uitschrijven": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een geluids- of videobestand uitschrijven"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcribe an audio or video file"
+          }
+        }
+      }
+    },
     "Er klopt iets niet": {
       "localizations": {
         "nl": {
@@ -93,23 +141,567 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Something isn't right"
+            "value": "Something is not right"
           }
         }
       }
     },
-    "%lld fragmenten, %lld woorden in %@ s": {
+    "Exporteren": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld fragmenten, %lld woorden in %@ s"
+            "value": "Exporteren"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld segments, %lld words in %@ s"
+            "value": "Export"
+          }
+        }
+      }
+    },
+    "Geen internetverbinding. Probeer het opnieuw zodra je online bent.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geen internetverbinding. Probeer het opnieuw zodra je online bent."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No internet connection. Try again once you are online."
+          }
+        }
+      }
+    },
+    "Geen spraak gevonden": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geen spraak gevonden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No speech found"
+          }
+        }
+      }
+    },
+    "Gisteren": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gisteren"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yesterday"
+          }
+        }
+      }
+    },
+    "Het downloaden is niet gelukt. Probeer het opnieuw.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Het downloaden is niet gelukt. Probeer het opnieuw."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The download did not succeed. Please try again."
+          }
+        }
+      }
+    },
+    "Het verslag bewaren als bestand": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Het verslag bewaren als bestand"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save the transcript as a file"
+          }
+        }
+      }
+    },
+    "Importeren": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Importeren"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import"
+          }
+        }
+      }
+    },
+    "Importeren…": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Importeren…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import…"
+          }
+        }
+      }
+    },
+    "In deze opname is niemand te horen.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In deze opname is niemand te horen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nobody can be heard in this recording."
+          }
+        }
+      }
+    },
+    "Kies een opname": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kies een opname"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a recording"
+          }
+        }
+      }
+    },
+    "Niet gelukt": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Niet gelukt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Did not succeed"
+          }
+        }
+      }
+    },
+    "Nog geen opnames": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nog geen opnames"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No recordings yet"
+          }
+        }
+      }
+    },
+    "Notulist klaarmaken": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notulist klaarmaken"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Getting Note Taker ready"
+          }
+        }
+      }
+    },
+    "Ondertitels (SRT)": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ondertitels (SRT)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subtitles (SRT)"
+          }
+        }
+      }
+    },
+    "Ondertitels (WebVTT)": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ondertitels (WebVTT)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subtitles (WebVTT)"
+          }
+        }
+      }
+    },
+    "Ongeveer 0,5 GB": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ongeveer 0,5 GB"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "About 0.5 GB"
+          }
+        }
+      }
+    },
+    "Opnames": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opnames"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recordings"
+          }
+        }
+      }
+    },
+    "Opnieuw proberen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opnieuw proberen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again"
+          }
+        }
+      }
+    },
+    "Pauze": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pauze"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause"
+          }
+        }
+      }
+    },
+    "Sleep een geluidsbestand hierheen, of kies Importeren.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sleep een geluidsbestand hierheen, of kies Importeren."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag an audio file here, or choose Import."
+          }
+        }
+      }
+    },
+    "Spraakherkenning downloaden": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spraakherkenning downloaden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download speech recognition"
+          }
+        }
+      }
+    },
+    "Spraakherkenning downloaden · nog minder dan een minuut": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spraakherkenning downloaden · nog minder dan een minuut"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading speech recognition · less than a minute left"
+          }
+        }
+      }
+    },
+    "Spraakherkenning downloaden · nog ongeveer %lld min": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spraakherkenning downloaden · nog ongeveer %lld min"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading speech recognition · about %lld min left"
+          }
+        }
+      }
+    },
+    "Spraakherkenning downloaden…": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spraakherkenning downloaden…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading speech recognition…"
+          }
+        }
+      }
+    },
+    "Spraakherkenning wordt voorbereid…": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spraakherkenning wordt voorbereid…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Getting speech recognition ready…"
+          }
+        }
+      }
+    },
+    "Tekst": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tekst"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text"
+          }
+        }
+      }
+    },
+    "Tekst met tijden (Markdown)": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tekst met tijden (Markdown)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text with times (Markdown)"
+          }
+        }
+      }
+    },
+    "Uitschrijven niet gelukt": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uitschrijven niet gelukt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcription did not succeed"
+          }
+        }
+      }
+    },
+    "Vandaag": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vandaag"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today"
+          }
+        }
+      }
+    },
+    "Verwijderen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verwijderen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete"
+          }
+        }
+      }
+    },
+    "Verwijderen…": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verwijderen…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete…"
+          }
+        }
+      }
+    },
+    "Voorbereiden op deze Mac…": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voorbereiden op deze Mac…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing for this Mac…"
+          }
+        }
+      }
+    },
+    "Wacht op de beurt": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wacht op de beurt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for its turn"
+          }
+        }
+      }
+    },
+    "Wordt uitgeschreven": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wordt uitgeschreven"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Being transcribed"
+          }
+        }
+      }
+    },
+    "Wordt uitgeschreven · %lld%%": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wordt uitgeschreven · %lld%%"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Being transcribed · %lld%%"
           }
         }
       }
@@ -126,6 +718,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "Running self-test…"
+          }
+        }
+      }
+    },
+    "Zoeken": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoeken"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search"
+          }
+        }
+      }
+    },
+    "„%@” verwijderen?": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„%@” verwijderen?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete “%@”?"
           }
         }
       }

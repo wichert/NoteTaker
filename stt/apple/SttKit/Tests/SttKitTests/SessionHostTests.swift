@@ -16,7 +16,7 @@ struct SessionHostTests {
     }
 
     @Test func silenceGivesNoSegments() async throws {
-        let host = SessionHost(asr: FakeAsrEngine())
+        let host = try SessionHost(asr: FakeAsrEngine())
         var events = try await host.push([Float](repeating: 0, count: 16_000 * 5))
         events += try await host.finish()
         #expect(events.isEmpty)

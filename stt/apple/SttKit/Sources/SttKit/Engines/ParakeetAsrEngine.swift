@@ -12,9 +12,12 @@ public actor ParakeetAsrEngine: AsrEngine {
     }
 
     /// Downloads the models on first use and loads them.
-    /// - Parameter modelsDirectory: FluidAudio stores the models in the *parent* of this directory.
-    public static func load(modelsDirectory: URL) async throws -> ParakeetAsrEngine {
-        let models = try await AsrModels.downloadAndLoad(to: modelsDirectory, version: .v3)
+    /// - Parameter modelsDirectory: the repo folder (`…/Models/parakeet-tdt-0.6b-v3-coreml`); FluidAudio
+    ///   resolves it against its parent.
+    public static func load(
+        modelsDirectory: URL, progress: ProgressHandler? = nil
+    ) async throws -> ParakeetAsrEngine {
+        let models = try await AsrModels.downloadAndLoad(to: modelsDirectory, version: .v3, progressHandler: progress)
         let asr = AsrManager(config: .default)
         try await asr.loadModels(models)
         let engine = ParakeetAsrEngine(asr: asr, decoderLayers: await asr.decoderLayerCount)

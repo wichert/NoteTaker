@@ -26,7 +26,7 @@ jobs:
         with:
           workspaces: stt/core
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --exclude stt-eval -- -D warnings
+      - run: cargo clippy --workspace --exclude stt-eval --all-targets -- -D warnings
       - run: cargo test --workspace --exclude stt-eval
       - run: cargo build --release -p stt-wasm --target wasm32-unknown-unknown
 

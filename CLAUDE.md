@@ -7,3 +7,6 @@
 - UI copy is Dutch first (String Catalogs, source language `nl`), English second. No technical terms in the UI (see `docs/design/mockups.html`).
 - `apps/apple/NoteTaker.xcodeproj` is checked in. Keep code in the Swift packages so the project file stays small.
 - UniFFI: generate with `--no-format` (the formatter step hangs).
+- `libstt_ffi.a` is prelinked so it exports only the UniFFI symbols (ADR 0002). Without that, it clashes with FluidAudio's Rust library at link time.
+- The core asks the host for work: `RunVad` (speech probabilities per frame) and `RunAsr`. File import uses `CoreConfig::import()` (VAD segmentation); `Energy` stays the default, for tests and the parity reference.
+- Accuracy and speed of the app's pipeline: `apps/apple/Tools/apple-eval` (see `eval/README.md`).

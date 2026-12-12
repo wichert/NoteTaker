@@ -10,31 +10,63 @@ public enum TranscriptEvent: Sendable, Equatable {
     case removed(segmentId: UInt64)
 }
 
+public enum SessionHostError: Error, Equatable {
+    /// The configuration asks for voice activity detection but no detector was given.
+    case noVoiceActivityDetector
+}
+
 /// Owns one `SttCore` and runs the work items it asks for on the engines.
 ///
 /// The core is sans-IO: it never touches audio devices, files, models or threads. The host feeds it
-/// 16 kHz audio, runs each `RunAsr` job on the ASR engine and hands the result back.
+/// 16 kHz audio, runs each `RunVad` job on the voice activity detector and each `RunAsr` job on the
+/// speech recognizer, and hands the results back.
 public actor SessionHost {
     public struct Stats: Sendable, Equatable {
         public var jobs = 0
         public var liveJobs = 0
+        public var vadJobs = 0
         public var engineSeconds = 0.0
+        public var vadSeconds = 0.0
     }
 
     public private(set) var stats = Stats()
     private let core: SttCore
     private let asr: any AsrEngine
-    // M0: the 16 kHz audio is kept in memory. The recording store replaces this in M1/M2.
-    private var audio: [Float] = []
+    private let vad: (any VoiceActivityDetector)?
+    private var vadStream: (any VadStream)?
+    /// Where work items read their audio: a file, or what was pushed so far.
+    private let source: (any AudioSource)?
+    private var memory: [Float] = []
+    /// Samples of `source` handed to the core so far.
+    public private(set) var fed = 0
 
-    public init(asr: any AsrEngine, config: CoreConfig = defaultConfig()) {
+    /// - Parameter source: audio to transcribe with ``feed(upTo:)``. Without one, the host keeps what
+    ///   ``push(_:)`` gives it in memory (M2 replaces that with the recording store).
+    public init(
+        asr: any AsrEngine, vad: (any VoiceActivityDetector)? = nil,
+        config: CoreConfig = defaultConfig(), source: (any AudioSource)? = nil
+    ) throws {
+        if config.segmenter == .vad && vad == nil { throw SessionHostError.noVoiceActivityDetector }
         self.asr = asr
+        self.vad = vad
+        self.source = source
         core = SttCore(config: config)
     }
 
     /// Feeds 16 kHz mono samples (any chunk size) and returns the events they caused.
     public func push(_ samples: [Float]) async throws -> [TranscriptEvent] {
-        audio.append(contentsOf: samples)
+        precondition(source == nil, "push(_:) is for hosts without an audio source")
+        memory.append(contentsOf: samples)
+        return try await run(core.pushAudio(samples: samples))
+    }
+
+    /// Hands the core the source's audio up to `end` (a sample index).
+    public func feed(upTo end: Int) async throws -> [TranscriptEvent] {
+        guard let source else { preconditionFailure("feed(upTo:) needs an audio source") }
+        let end = min(end, source.sampleCount)
+        guard end > fed else { return [] }
+        let samples = try source.read(fed..<end)
+        fed = end
         return try await run(core.pushAudio(samples: samples))
     }
 
@@ -43,18 +75,37 @@ public actor SessionHost {
         try await run(core.finish())
     }
 
+    /// Everything transcribed so far, in time order.
+    public func transcript() -> Transcript { core.transcript() }
+
+    private func read(_ range: Range<Int>) throws -> [Float] {
+        if let source { return try source.read(range) }
+        return Array(memory[range.clamped(to: 0..<memory.count)])
+    }
+
     private func run(_ outputs: [Output]) async throws -> [TranscriptEvent] {
         var queue = outputs[...]
         var events: [TranscriptEvent] = []
         while let output = queue.popFirst() {
+            try Task.checkCancellation()
             switch output {
+            case .runVad(let job):
+                stats.vadJobs += 1
+                let samples = try read(Int(job.startSample)..<Int(job.endSample))
+                let size = Int(job.frameSamples)
+                let frames = stride(from: 0, to: samples.count, by: size).map {
+                    Array(samples[$0..<min($0 + size, samples.count)])
+                }
+                let clock = ContinuousClock.now
+                let probabilities = try await vadStream(frames)
+                stats.vadSeconds += (ContinuousClock.now - clock).seconds
+                queue.append(contentsOf: core.submitVad(jobId: job.jobId, probabilities: probabilities))
             case .runAsr(let job):
                 stats.jobs += 1
                 if job.pass == .live { stats.liveJobs += 1 }
-                let end = min(Int(job.endSample), audio.count)
-                let start = min(Int(job.contextStartSample), end)
+                let samples = try read(Int(job.contextStartSample)..<Int(job.endSample))
                 let clock = ContinuousClock.now
-                let result = try await asr.transcribe(Array(audio[start..<end]))
+                let result = try await asr.transcribe(samples)
                 stats.engineSeconds += (ContinuousClock.now - clock).seconds
                 queue.append(contentsOf: core.submitAsr(jobId: job.jobId, result: result))
             case .segmentUpdated(let segment):
@@ -67,17 +118,24 @@ public actor SessionHost {
         }
         return events
     }
+
+    private func vadStream(_ frames: [[Float]]) async throws -> [Float] {
+        if vadStream == nil { vadStream = await vad?.makeStream() }
+        guard let vadStream else { throw SessionHostError.noVoiceActivityDetector }
+        return try await vadStream.probabilities(frames)
+    }
 }
 
 extension SessionHost {
     /// Streams a whole buffer through a new session in 20 ms chunks, as a live source would.
     public static func transcribe(
-        _ samples: [Float], asr: any AsrEngine, config: CoreConfig = defaultConfig()
+        _ samples: [Float], asr: any AsrEngine, vad: (any VoiceActivityDetector)? = nil,
+        config: CoreConfig = defaultConfig()
     ) -> AsyncThrowingStream<TranscriptEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    let host = SessionHost(asr: asr, config: config)
+                    let host = try SessionHost(asr: asr, vad: vad, config: config)
                     var i = 0
                     while i < samples.count {
                         let end = min(i + 320, samples.count)
@@ -95,6 +153,6 @@ extension SessionHost {
     }
 }
 
-private extension Duration {
+extension Duration {
     var seconds: Double { Double(components.seconds) + Double(components.attoseconds) / 1e18 }
 }
