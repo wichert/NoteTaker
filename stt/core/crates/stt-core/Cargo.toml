@@ -13,4 +13,5 @@ uniffi = ["dep:uniffi"]
 
 [dependencies]
 serde.workspace = true
+serde_json.workspace = true
 uniffi = { workspace = true, optional = true }

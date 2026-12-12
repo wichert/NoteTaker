@@ -22,7 +22,8 @@ let package = Package(
         ),
         .target(
             name: "SttKit",
-            dependencies: ["SttCoreBindings", .product(name: "FluidAudio", package: "FluidAudio")]
+            dependencies: ["SttCoreBindings", .product(name: "FluidAudio", package: "FluidAudio")],
+            resources: [.process("Resources")]
         ),
         .testTarget(name: "SttKitTests", dependencies: ["SttKit"]),
     ]

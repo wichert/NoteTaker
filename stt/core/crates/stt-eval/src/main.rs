@@ -59,6 +59,7 @@ impl Driver {
                 Output::SegmentUpdated { .. } => self.updates += 1,
                 Output::SegmentFinalized { segment } => self.finals.push(segment),
                 Output::SegmentRemoved { .. } => self.removed += 1,
+                Output::RunVad { .. } => unreachable!("stt-eval uses the energy segmenter"),
             }
         }
         Ok(())

@@ -1,7 +1,7 @@
 //! wasm-bindgen surface for the browser and Node. Objects cross as plain JS values.
 
 use serde::Serialize;
-use stt_core::{AsrResult, Core, CoreConfig};
+use stt_core::{AsrResult, Core, CoreConfig, ExportFormat, Transcript};
 use wasm_bindgen::prelude::*;
 
 fn to_js<T: Serialize>(v: &T) -> JsValue {
@@ -36,9 +36,41 @@ impl WasmCore {
         Ok(to_js(&self.0.submit_asr(job_id as u64, result)))
     }
 
+    #[wasm_bindgen(js_name = submitVad)]
+    pub fn submit_vad(&mut self, job_id: f64, probabilities: Vec<f32>) -> JsValue {
+        to_js(&self.0.submit_vad(job_id as u64, probabilities))
+    }
+
     pub fn finish(&mut self) -> JsValue {
         to_js(&self.0.finish())
     }
+
+    pub fn transcript(&self) -> JsValue {
+        to_js(&self.0.transcript())
+    }
+}
+
+#[wasm_bindgen(js_name = importConfig)]
+pub fn import_config() -> JsValue {
+    to_js(&CoreConfig::import())
+}
+
+/// `format`: "text", "markdown", "srt", "web_vtt" or "json".
+#[wasm_bindgen(js_name = exportTranscript)]
+pub fn export_transcript(
+    transcript: JsValue,
+    format: JsValue,
+    title: &str,
+) -> Result<String, JsError> {
+    let t: Transcript = serde_wasm_bindgen::from_value(transcript)?;
+    let f: ExportFormat = serde_wasm_bindgen::from_value(format)?;
+    Ok(stt_core::export(&t, f, title))
+}
+
+#[wasm_bindgen(js_name = transcriptParagraphs)]
+pub fn transcript_paragraphs(transcript: JsValue) -> Result<JsValue, JsError> {
+    let t: Transcript = serde_wasm_bindgen::from_value(transcript)?;
+    Ok(to_js(&t.paragraphs()))
 }
 
 #[wasm_bindgen(js_name = defaultConfig)]

@@ -1,12 +1,17 @@
+import AppKit
 import NoteTakerUI
 import SwiftUI
 
 @main
 struct NoteTakerApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @State private var model = AppModel.live()
+
     var body: some Scene {
-        WindowGroup {
-            LibraryView()
-                .frame(minWidth: 720, minHeight: 440)
+        Window(Text("Notulist"), id: "library") {
+            RootView(model: model)
+                .frame(minWidth: 760, minHeight: 480)
+                .onAppear { delegate.open = { urls in Task { await model.importFiles(urls) } } }
         }
         .commands { HelpCommands() }
 
@@ -14,6 +19,23 @@ struct NoteTakerApp: App {
             SelfTestView()
         }
         .windowResizability(.contentSize)
+    }
+}
+
+/// Files opened with the app (Finder's Open With, or dropped on the Dock icon) are imported.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var pending: [URL] = []
+    var open: (([URL]) -> Void)? {
+        didSet {
+            guard let open, !pending.isEmpty else { return }
+            open(pending)
+            pending = []
+        }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if let open { open(urls) } else { pending += urls }
     }
 }
 

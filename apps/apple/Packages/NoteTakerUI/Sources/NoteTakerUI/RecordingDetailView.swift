@@ -1,0 +1,170 @@
+import SttKit
+import SwiftUI
+
+/// One recording: title, facts, player and transcript (mockup 1).
+struct RecordingDetailView: View {
+    let model: AppModel
+    let recording: Recording
+    @State private var transcript: Transcript?
+    @State private var player: PlayerModel?
+    @State private var title = ""
+    @State private var exporting: ExportFormat?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+                .padding(.horizontal, 20)
+                .padding(.top, 14)
+                .padding(.bottom, 10)
+            if let player {
+                PlayerBar(player: player)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 8)
+            }
+            Divider()
+            content
+        }
+        .navigationTitle($title)
+        .onChange(of: title) { _, new in rename(to: new) }
+        .toolbar {
+            ToolbarItem {
+                ExportMenu(enabled: transcript != nil) { exporting = $0 }
+            }
+        }
+        .fileExporter(
+            isPresented: Binding(get: { exporting != nil }, set: { if !$0 { exporting = nil } }),
+            document: exporting.flatMap { format in transcript.map { ExportedText(transcript: $0, format: format, title: recording.title) } },
+            contentType: exporting.map(ExportedText.contentType) ?? .plainText,
+            defaultFilename: recording.title
+        ) { _ in exporting = nil }
+        .task(id: recording.state) {
+            title = recording.title
+            if player == nil {
+                player = PlayerModel(url: model.audioURL(for: recording), duration: recording.duration)
+            }
+            if recording.state == .ready { transcript = await model.transcript(for: recording.id) }
+        }
+        .onChange(of: recording.duration) { _, new in if new > 0 { player?.duration = new } }
+        .onDisappear { player?.pause() }
+    }
+
+    private func rename(to new: String) {
+        Task { await model.rename(recording.id, to: new) }
+    }
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            Chip(Formatting.dayAndTime(recording.createdAt))
+            if recording.duration > 0 { Chip(Formatting.length(recording.duration)) }
+            if let transcript, recording.state == .ready {
+                Chip(String(localized: "\(Int(transcriptWordCount(transcript: transcript))) woorden", bundle: .module))
+            }
+            Spacer()
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch recording.state {
+        case .ready:
+            if let transcript {
+                if transcript.segments.isEmpty {
+                    ContentUnavailableView {
+                        Label { Text("Geen spraak gevonden", bundle: .module) } icon: { Image(systemName: "waveform.slash") }
+                    } description: {
+                        Text("In deze opname is niemand te horen.", bundle: .module)
+                    }
+                } else {
+                    TranscriptView(paragraphs: transcriptParagraphs(transcript: transcript), player: player)
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        case .importing:
+            VStack(alignment: .leading, spacing: 0) {
+                ImportStatus(progress: model.importProgress[recording.id], queued: model.queue.first != recording.id)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                let segments = model.liveSegments[recording.id] ?? []
+                TranscriptView(
+                    paragraphs: transcriptParagraphs(transcript: Transcript(
+                        schemaVersion: 1, duration: recording.duration, segments: segments)),
+                    player: player)
+            }
+        case .failed:
+            ContentUnavailableView {
+                Label { Text("Uitschrijven niet gelukt", bundle: .module) } icon: { Image(systemName: "exclamationmark.triangle") }
+            } description: {
+                Text(recording.failure ?? "")
+            } actions: {
+                Button { Task { await model.retry(recording.id) } } label: { Text("Opnieuw proberen", bundle: .module) }
+            }
+        }
+    }
+}
+
+private struct Chip: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+private struct ImportStatus: View {
+    let progress: Double?
+    let queued: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let progress {
+                ProgressView(value: progress).frame(maxWidth: 240)
+                Text("Wordt uitgeschreven · \(Int((progress * 100).rounded()))%", bundle: .module)
+            } else {
+                ProgressView().controlSize(.small)
+                Text(queued ? "Wacht op de beurt" : "Spraakherkenning wordt voorbereid…", bundle: .module)
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .monospacedDigit()
+    }
+}
+
+struct PlayerBar: View {
+    let player: PlayerModel
+    @State private var scrubbing: Double?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button { player.toggle() } label: {
+                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                    .frame(width: 18)
+            }
+            .buttonStyle(.borderless)
+            .keyboardShortcut(.space, modifiers: [])
+            .help(player.isPlaying ? Text("Pauze", bundle: .module) : Text("Afspelen", bundle: .module))
+            Text(verbatim: Formatting.clock(scrubbing ?? player.time)).monospacedDigit()
+            Slider(
+                value: Binding(get: { scrubbing ?? player.time }, set: { scrubbing = $0 }),
+                in: 0...max(player.duration, 0.1)
+            ) { editing in
+                if !editing, let t = scrubbing {
+                    player.seek(to: t)
+                    scrubbing = nil
+                }
+            }
+            .controlSize(.small)
+            Text(verbatim: Formatting.clock(player.duration)).monospacedDigit()
+        }
+        .font(.caption)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+    }
+}

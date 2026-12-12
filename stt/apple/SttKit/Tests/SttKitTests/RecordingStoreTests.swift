@@ -1,0 +1,57 @@
+import Foundation
+import Testing
+@testable import SttKit
+
+struct RecordingStoreTests {
+    let base: URL = FileManager.default.temporaryDirectory.appendingPathComponent("SttKitStore-\(UUID().uuidString)")
+
+    @Test func importsTranscribesAndStoresARecording() async throws {
+        let wav = try FileTranscriptionTests().writeWav(seconds: 6)
+        let store = RecordingStore(baseDirectory: base)
+        let added = try await store.add(copying: wav)
+        #expect(added.title == "tone")
+        #expect(added.state == .importing)
+        #expect(await store.all().map(\.id) == [added.id])
+
+        var progress: [Double] = []
+        var done: Recording?
+        for try await event in RecordingImport.run(added, store: store, engines: .fake) {
+            switch event {
+            case .progress(let p): progress.append(p)
+            case .finished(let r): done = r
+            case .transcript: break
+            }
+        }
+        let recording = try #require(done)
+        #expect(recording.state == .ready)
+        #expect(abs(recording.duration - 6) < 0.05)
+        #expect(recording.wordCount > 0)
+        #expect(progress.last == 1 && progress == progress.sorted())
+        let transcript = try #require(try await store.transcript(for: recording.id))
+        #expect(Int(transcriptWordCount(transcript: transcript)) == recording.wordCount)
+        #expect(await store.all() == [recording])
+
+        try await store.delete(recording.id)
+        #expect(await store.all().isEmpty)
+    }
+
+    @Test func aFailedImportSaysWhy() async throws {
+        let text = base.appendingPathComponent("in").appendingPathExtension("txt")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        try "geen geluid".write(to: text, atomically: true, encoding: .utf8)
+        let store = RecordingStore(baseDirectory: base)
+        let added = try await store.add(copying: text)
+        await #expect(throws: (any Error).self) {
+            for try await _ in RecordingImport.run(added, store: store, engines: .fake) {}
+        }
+        let stored = try #require(await store.all().first)
+        #expect(stored.state == .failed)
+        #expect(stored.failure != nil)
+    }
+
+    @Test func modelsAreNotDownloadedInAnEmptyFolder() {
+        let models = SpeechModels(baseDirectory: base)
+        #expect(!models.isDownloaded)
+        #expect(models.modelsDirectory.lastPathComponent == "Models")
+    }
+}

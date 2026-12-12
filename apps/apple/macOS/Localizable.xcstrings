@@ -2,6 +2,22 @@
   "sourceLanguage": "nl",
   "version": "1.0",
   "strings": {
+    "Notulist": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notulist"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note Taker"
+          }
+        }
+      }
+    },
     "Zelftest": {
       "localizations": {
         "nl": {

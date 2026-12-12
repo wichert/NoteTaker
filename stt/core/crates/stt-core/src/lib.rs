@@ -1,25 +1,31 @@
-//! Minimal sans-IO speech-to-text pipeline core (spike).
+//! Sans-IO speech-to-text pipeline core.
 //!
 //! The core owns no threads, no clock, no files and no models. The host:
 //! 1. feeds 16 kHz mono audio with [`Core::push_audio`],
-//! 2. runs every [`Output::RunAsr`] work item on its own ASR engine, slicing the
-//!    requested sample range from its own recording store,
-//! 3. hands the engine output back with [`Core::submit_asr`],
-//! 4. shows the [`Output::SegmentUpdated`] / [`Output::SegmentFinalized`] events.
+//! 2. runs every work item on its own engines, slicing the requested sample range from its
+//!    own recording store: [`Output::RunVad`] on a voice activity detector (answered with
+//!    [`Core::submit_vad`]) and [`Output::RunAsr`] on a speech recognizer ([`Core::submit_asr`]),
+//! 3. shows the [`Output::SegmentUpdated`] / [`Output::SegmentFinalized`] events, or reads the
+//!    whole [`Transcript`] with [`Core::transcript`].
 //!
-//! The utterance segmenter in this spike is energy based. The real design runs
-//! Silero VAD as a host work item; the state machine around it stays the same.
+//! Utterances come from the host's voice activity detector ([`Segmenter::Vad`]), or from a
+//! built-in energy detector ([`Segmenter::Energy`]) that needs no engine, for tests.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 #[cfg(feature = "uniffi")]
 uniffi::setup_scaffolding!();
 
+pub mod export;
 #[cfg(feature = "uniffi")]
 mod ffi;
 pub mod synth;
 pub mod text;
+mod transcript;
+
+pub use export::{export, ExportFormat};
+pub use transcript::{CoreError, Paragraph, Transcript, TRANSCRIPT_SCHEMA_VERSION};
 
 /// Sample rate of all audio the core sees.
 pub const SAMPLE_RATE: u32 = 16_000;
@@ -32,15 +38,35 @@ fn samples_to_secs(s: u64) -> f64 {
     s as f64 / SAMPLE_RATE as f64
 }
 
+/// Where utterance boundaries come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+#[serde(rename_all = "snake_case")]
+pub enum Segmenter {
+    /// Built-in energy detector. Needs no engine; for tests and synthetic audio.
+    Energy,
+    /// The host's voice activity detector (Silero), asked for with [`Output::RunVad`].
+    Vad,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(default)]
 pub struct CoreConfig {
-    /// Analysis frame length in samples (480 = 30 ms).
+    pub segmenter: Segmenter,
+    /// Energy analysis frame length in samples (480 = 30 ms). With [`Segmenter::Vad`] it is
+    /// the resolution for choosing cut points inside a VAD frame.
     pub frame_samples: u32,
     /// Absolute RMS below which a frame is never speech.
     pub min_rms: f32,
     /// A frame is speech when its RMS exceeds the noise floor times this ratio.
     pub speech_ratio: f32,
+    /// Samples per VAD probability (4096 = 256 ms, Silero's chunk on Core ML).
+    pub vad_frame_samples: u32,
+    /// A VAD frame starts speech at or above this probability...
+    pub vad_threshold: f32,
+    /// ...and, inside an utterance, still counts as speech at or above this one.
+    pub vad_neg_threshold: f32,
     /// Silence that closes an utterance.
     pub min_silence_ms: u32,
     /// Utterances with less speech than this are dropped.
@@ -61,9 +87,13 @@ pub struct CoreConfig {
 impl Default for CoreConfig {
     fn default() -> Self {
         CoreConfig {
+            segmenter: Segmenter::Energy,
             frame_samples: 480,
             min_rms: 0.0005,
             speech_ratio: 3.0,
+            vad_frame_samples: 4096,
+            vad_threshold: 0.5,
+            vad_neg_threshold: 0.35,
             min_silence_ms: 600,
             min_speech_ms: 250,
             max_utterance_ms: 25_000,
@@ -76,8 +106,20 @@ impl Default for CoreConfig {
     }
 }
 
+impl CoreConfig {
+    /// For transcribing a finished file: VAD segments, final pass only.
+    pub fn import() -> Self {
+        CoreConfig {
+            segmenter: Segmenter::Vad,
+            live_interval_ms: 0,
+            ..CoreConfig::default()
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+#[serde(rename_all = "snake_case")]
 pub enum Pass {
     /// Fast provisional transcription of an utterance that is still open.
     Live,
@@ -87,6 +129,7 @@ pub enum Pass {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+#[serde(rename_all = "snake_case")]
 pub enum SegmentStatus {
     Volatile,
     Final,
@@ -163,10 +206,25 @@ pub struct AsrJob {
     pub hotwords: Vec<String>,
 }
 
+/// Work item: voice activity probabilities for `[start_sample, end_sample)`, one per
+/// `frame_samples` (the last frame may be shorter). Jobs cover consecutive ranges and must be
+/// run in order on one detector, so its state carries over.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct VadJob {
+    pub job_id: u64,
+    pub start_sample: u64,
+    pub end_sample: u64,
+    pub frame_samples: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(tag = "type")]
 pub enum Output {
+    RunVad {
+        job: VadJob,
+    },
     RunAsr {
         job: AsrJob,
     },
@@ -189,8 +247,41 @@ struct OpenUtterance {
     speech_samples: u64,
     last_live_at: u64,
     announced: bool,
-    /// (frame start, rms) of every frame since `start`, for choosing a cut point.
-    frames: Vec<(u64, f32)>,
+    /// Every frame since `start`, for choosing a cut point.
+    frames: Vec<CutCandidate>,
+}
+
+/// A frame of an open utterance, as a place to cut it when it grows too long.
+#[derive(Clone, Copy)]
+struct CutCandidate {
+    start: u64,
+    len: u64,
+    /// Lower is quieter: the VAD probability, or the RMS for the energy segmenter.
+    score: f32,
+    /// RMS of the quietest point inside the frame (tie-break).
+    rms: f32,
+    /// Where to cut inside this frame.
+    cut_at: u64,
+}
+
+/// One segmentation step: a frame with a speech decision.
+struct Frame {
+    start: u64,
+    end: u64,
+    speech: bool,
+    score: f32,
+    rms: f32,
+    cut_at: u64,
+}
+
+/// A VAD frame waiting for its probability.
+#[derive(Clone, Copy)]
+struct VadWindow {
+    start: u64,
+    end: u64,
+    /// Quietest energy sub-frame inside the window: (centre sample, rms).
+    quiet_at: u64,
+    quiet_rms: f32,
 }
 
 struct PendingJob {
@@ -206,8 +297,10 @@ struct PendingJob {
 /// The sans-IO pipeline state machine.
 pub struct Core {
     cfg: CoreConfig,
-    /// Samples consumed so far (frame aligned).
+    /// Samples segmented so far (frame aligned).
     pos: u64,
+    /// Samples pushed so far.
+    pushed: u64,
     carry: Vec<f32>,
     noise: f32,
     utt: Option<OpenUtterance>,
@@ -217,6 +310,15 @@ pub struct Core {
     finalized: HashSet<u64>,
     /// End of the last closed utterance (for splitting context words).
     last_closed_end: Option<u64>,
+    /// VAD jobs in the order they were handed out, with their windows.
+    vad_jobs: VecDeque<(u64, Vec<VadWindow>)>,
+    /// VAD answers that arrived before an earlier job's answer.
+    vad_answers: HashMap<u64, Vec<f32>>,
+    /// Start of the next frame to hand to the VAD.
+    vad_cursor: u64,
+    /// `finish` was called; close the open utterance once all VAD answers are in.
+    finishing: bool,
+    segments: BTreeMap<u64, Segment>,
 }
 
 impl Core {
@@ -224,6 +326,7 @@ impl Core {
         Core {
             cfg,
             pos: 0,
+            pushed: 0,
             carry: Vec::new(),
             noise: 0.0,
             utt: None,
@@ -232,6 +335,11 @@ impl Core {
             jobs: HashMap::new(),
             finalized: HashSet::new(),
             last_closed_end: None,
+            vad_jobs: VecDeque::new(),
+            vad_answers: HashMap::new(),
+            vad_cursor: 0,
+            finishing: false,
+            segments: BTreeMap::new(),
         }
     }
 
@@ -241,8 +349,13 @@ impl Core {
 
     /// Feed audio (16 kHz mono f32). Returns work items and events.
     pub fn push_audio(&mut self, samples: &[f32]) -> Vec<Output> {
+        self.pushed += samples.len() as u64;
         let mut out = Vec::new();
-        let fs = self.cfg.frame_samples as usize;
+        let fs = match self.cfg.segmenter {
+            Segmenter::Energy => self.cfg.frame_samples,
+            Segmenter::Vad => self.cfg.vad_frame_samples,
+        } as usize;
+        let mut windows = Vec::new();
         let mut rest = samples;
         if !self.carry.is_empty() {
             let need = fs - self.carry.len();
@@ -250,26 +363,69 @@ impl Core {
             self.carry.extend_from_slice(&rest[..take]);
             rest = &rest[take..];
             if self.carry.len() == fs {
-                let rms = rms(&self.carry);
-                self.carry.clear();
-                self.frame(rms, &mut out);
+                let frame = std::mem::take(&mut self.carry);
+                self.consume(&frame, &mut windows, &mut out);
             }
         }
         let mut chunks = rest.chunks_exact(fs);
         for frame in &mut chunks {
-            self.frame(rms(frame), &mut out);
+            self.consume(frame, &mut windows, &mut out);
         }
         self.carry.extend_from_slice(chunks.remainder());
+        self.request_vad(windows, &mut out);
         out
     }
 
-    /// End of input: close the open utterance.
+    /// End of input: close the open utterance (after the last VAD answers, if any are due).
     pub fn finish(&mut self) -> Vec<Output> {
         let mut out = Vec::new();
-        if let Some(u) = self.utt.take() {
-            let end = (u.last_speech_end + ms_to_samples(self.cfg.post_roll_ms)).min(self.pos);
-            self.close(u, end, &mut out);
+        self.finishing = true;
+        if self.cfg.segmenter == Segmenter::Vad && !self.carry.is_empty() {
+            let frame = std::mem::take(&mut self.carry);
+            let mut windows = Vec::new();
+            self.consume(&frame, &mut windows, &mut out);
+            self.request_vad(windows, &mut out);
         }
+        self.finish_if_done(&mut out);
+        out
+    }
+
+    /// Hand back the voice activity probabilities for a [`VadJob`], one per frame.
+    pub fn submit_vad(&mut self, job_id: u64, probabilities: Vec<f32>) -> Vec<Output> {
+        let mut out = Vec::new();
+        if !self.vad_jobs.iter().any(|(id, _)| *id == job_id) {
+            return out;
+        }
+        self.vad_answers.insert(job_id, probabilities);
+        while let Some(probs) = self
+            .vad_jobs
+            .front()
+            .and_then(|(id, _)| self.vad_answers.remove(id))
+        {
+            let (_, windows) = self.vad_jobs.pop_front().expect("front exists");
+            for (i, w) in windows.into_iter().enumerate() {
+                // A missing probability (short answer) counts as silence.
+                let p = probs.get(i).copied().unwrap_or(0.0);
+                let speech = if self.utt.is_some() {
+                    p >= self.cfg.vad_neg_threshold
+                } else {
+                    p >= self.cfg.vad_threshold
+                };
+                self.pos = w.end;
+                self.step(
+                    Frame {
+                        start: w.start,
+                        end: w.end,
+                        speech,
+                        score: p,
+                        rms: w.quiet_rms,
+                        cut_at: w.quiet_at,
+                    },
+                    &mut out,
+                );
+            }
+        }
+        self.finish_if_done(&mut out);
         out
     }
 
@@ -304,6 +460,7 @@ impl Core {
             },
             sentences: text::build_sentences(words),
         };
+        self.segments.insert(segment.id, segment.clone());
         match job.pass {
             Pass::Final => {
                 self.finalized.insert(job.segment_id);
@@ -315,10 +472,72 @@ impl Core {
 
     /// Number of work items handed out and not yet answered.
     pub fn pending_jobs(&self) -> usize {
-        self.jobs.len()
+        self.jobs.len() + self.vad_jobs.len()
     }
 
-    fn frame(&mut self, rms: f32, out: &mut Vec<Output>) {
+    /// Everything transcribed so far, in time order.
+    pub fn transcript(&self) -> Transcript {
+        let mut segments: Vec<Segment> = self.segments.values().cloned().collect();
+        segments.sort_by(|a, b| a.start.total_cmp(&b.start));
+        Transcript {
+            schema_version: TRANSCRIPT_SCHEMA_VERSION,
+            duration: samples_to_secs(self.pushed),
+            segments,
+        }
+    }
+
+    /// One frame of audio: decided right away (energy), or queued for the host's VAD.
+    fn consume(&mut self, frame: &[f32], windows: &mut Vec<VadWindow>, out: &mut Vec<Output>) {
+        match self.cfg.segmenter {
+            Segmenter::Energy => self.energy_frame(rms(frame), out),
+            Segmenter::Vad => {
+                let start = self.vad_cursor;
+                self.vad_cursor += frame.len() as u64;
+                let sub = (self.cfg.frame_samples as usize).max(1);
+                let (quiet_at, quiet_rms) = frame
+                    .chunks(sub)
+                    .enumerate()
+                    .map(|(i, c)| (start + (i * sub + c.len() / 2) as u64, rms(c)))
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .unwrap_or((start, 0.0));
+                windows.push(VadWindow {
+                    start,
+                    end: start + frame.len() as u64,
+                    quiet_at,
+                    quiet_rms,
+                });
+            }
+        }
+    }
+
+    fn request_vad(&mut self, windows: Vec<VadWindow>, out: &mut Vec<Output>) {
+        let (Some(first), Some(last)) = (windows.first(), windows.last()) else {
+            return;
+        };
+        let job_id = self.next_job;
+        self.next_job += 1;
+        out.push(Output::RunVad {
+            job: VadJob {
+                job_id,
+                start_sample: first.start,
+                end_sample: last.end,
+                frame_samples: self.cfg.vad_frame_samples,
+            },
+        });
+        self.vad_jobs.push_back((job_id, windows));
+    }
+
+    fn finish_if_done(&mut self, out: &mut Vec<Output>) {
+        if !self.finishing || !self.vad_jobs.is_empty() {
+            return;
+        }
+        if let Some(u) = self.utt.take() {
+            let end = (u.last_speech_end + ms_to_samples(self.cfg.post_roll_ms)).min(self.pos);
+            self.close(u, end, out);
+        }
+    }
+
+    fn energy_frame(&mut self, rms: f32, out: &mut Vec<Output>) {
         let fs = self.cfg.frame_samples as u64;
         let start = self.pos;
         let end = start + fs;
@@ -338,29 +557,50 @@ impl Core {
                 0.95 * self.noise + 0.05 * rms
             };
         }
+        self.step(
+            Frame {
+                start,
+                end,
+                speech,
+                score: rms,
+                rms,
+                cut_at: start + fs / 2,
+            },
+            out,
+        );
+    }
 
+    fn step(&mut self, f: Frame, out: &mut Vec<Output>) {
+        let candidate = CutCandidate {
+            start: f.start,
+            len: f.end - f.start,
+            score: f.score,
+            rms: f.rms,
+            cut_at: f.cut_at,
+        };
         let Some(mut u) = self.utt.take() else {
-            if speech {
+            if f.speech {
                 let id = self.next_segment;
                 self.next_segment += 1;
                 self.utt = Some(OpenUtterance {
                     id,
-                    start: start.saturating_sub(ms_to_samples(self.cfg.pre_roll_ms)),
-                    last_speech_end: end,
-                    speech_samples: fs,
-                    last_live_at: end,
+                    start: f.start.saturating_sub(ms_to_samples(self.cfg.pre_roll_ms)),
+                    last_speech_end: f.end,
+                    speech_samples: f.end - f.start,
+                    last_live_at: f.end,
                     announced: false,
-                    frames: vec![(start, rms)],
+                    frames: vec![candidate],
                 });
             }
             return;
         };
 
-        u.frames.push((start, rms));
-        if speech {
-            u.last_speech_end = end;
-            u.speech_samples += fs;
+        u.frames.push(candidate);
+        if f.speech {
+            u.last_speech_end = f.end;
+            u.speech_samples += f.end - f.start;
         }
+        let end = f.end;
 
         if end - u.last_speech_end >= ms_to_samples(self.cfg.min_silence_ms) {
             let close_at = (u.last_speech_end + ms_to_samples(self.cfg.post_roll_ms)).min(end);
@@ -374,17 +614,17 @@ impl Core {
             let cut = u
                 .frames
                 .iter()
-                .filter(|(s, _)| *s >= window_start)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(s, _)| *s + fs / 2)
+                .filter(|c| c.start >= window_start)
+                .min_by(|a, b| a.score.total_cmp(&b.score).then(a.rms.total_cmp(&b.rms)))
+                .map(|c| c.cut_at)
                 .unwrap_or(end);
-            let tail: Vec<(u64, f32)> = u
+            let tail: Vec<CutCandidate> = u
                 .frames
                 .iter()
                 .copied()
-                .filter(|(s, _)| *s >= cut)
+                .filter(|c| c.start >= cut)
                 .collect();
-            let tail_speech = tail.len() as u64 * fs;
+            let tail_speech = tail.iter().map(|c| c.len).sum();
             let id = self.next_segment;
             self.next_segment += 1;
             self.close(u, cut, out);
@@ -416,6 +656,7 @@ impl Core {
             out.push(self.job(u.id, Pass::Final, u.start, end));
             self.last_closed_end = Some(end);
         } else if u.announced {
+            self.segments.remove(&u.id);
             out.push(Output::SegmentRemoved { segment_id: u.id });
         }
     }
@@ -462,6 +703,9 @@ impl Core {
 }
 
 fn rms(frame: &[f32]) -> f32 {
+    if frame.is_empty() {
+        return 0.0;
+    }
     let sum: f32 = frame.iter().map(|x| x * x).sum();
     (sum / frame.len() as f32).sqrt()
 }
@@ -519,6 +763,138 @@ mod tests {
         assert_eq!((finals.len(), words), (88, 907));
     }
 
+    fn vad_jobs(outs: &[Output]) -> Vec<VadJob> {
+        outs.iter()
+            .filter_map(|o| match o {
+                Output::RunVad { job } => Some(job.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Feeds `secs` of audio in 1 s pushes; the "detector" says speech for frames in `speech`.
+    fn run_vad(secs: f64, speech: std::ops::Range<u64>) -> (Core, Vec<Output>) {
+        let mut core = Core::new(CoreConfig::import());
+        let audio = tone(secs, 0.1);
+        let mut outs = Vec::new();
+        let answer = |core: &mut Core, new: Vec<Output>, outs: &mut Vec<Output>| {
+            for job in vad_jobs(&new) {
+                let fs = job.frame_samples as u64;
+                let probs = (job.start_sample..job.end_sample)
+                    .step_by(fs as usize)
+                    .map(|s| {
+                        if speech.contains(&(s / fs)) {
+                            0.9
+                        } else {
+                            0.05
+                        }
+                    })
+                    .collect();
+                outs.extend(core.submit_vad(job.job_id, probs));
+            }
+            outs.extend(new);
+        };
+        for chunk in audio.chunks(16_000) {
+            let new = core.push_audio(chunk);
+            answer(&mut core, new, &mut outs);
+        }
+        let new = core.finish();
+        answer(&mut core, new, &mut outs);
+        (core, outs)
+    }
+
+    #[test]
+    fn vad_frames_are_requested_in_consecutive_jobs() {
+        let (core, outs) = run_vad(5.1, 0..0);
+        let jobs = vad_jobs(&outs);
+        assert_eq!(jobs[0].start_sample, 0);
+        for w in jobs.windows(2) {
+            assert_eq!(w[0].end_sample, w[1].start_sample);
+        }
+        // the last, partial frame is requested by finish()
+        assert_eq!(jobs.last().unwrap().end_sample, 81_600);
+        assert_eq!(core.pending_jobs(), 0);
+        assert!(final_jobs(&outs).is_empty());
+    }
+
+    #[test]
+    fn vad_speech_becomes_an_utterance() {
+        // frames 4..12 (1.024 s .. 3.072 s) are speech
+        let (_, outs) = run_vad(6.0, 4..12);
+        let jobs = final_jobs(&outs);
+        assert_eq!(jobs.len(), 1);
+        assert!((samples_to_secs(jobs[0].start_sample) - (1.024 - 0.2)).abs() < 1e-3);
+        assert!((samples_to_secs(jobs[0].end_sample) - (3.072 + 0.4)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn vad_speech_open_at_the_end_is_closed_by_finish() {
+        let (_, outs) = run_vad(3.0, 4..100);
+        let jobs = final_jobs(&outs);
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].end_sample, 48_000);
+    }
+
+    #[test]
+    fn vad_answers_out_of_order_wait_for_earlier_ones() {
+        let mut core = Core::new(CoreConfig::import());
+        let first = vad_jobs(&core.push_audio(&tone(1.0, 0.1)));
+        let second = vad_jobs(&core.push_audio(&tone(1.0, 0.1)));
+        assert_eq!(core.pending_jobs(), 2);
+        assert!(core.submit_vad(second[0].job_id, vec![0.9; 4]).is_empty());
+        assert_eq!(core.pending_jobs(), 2);
+        core.submit_vad(first[0].job_id, vec![0.9; 3]);
+        assert_eq!(core.pending_jobs(), 0);
+        // unknown or repeated job ids are ignored
+        assert!(core.submit_vad(first[0].job_id, vec![0.9; 3]).is_empty());
+    }
+
+    #[test]
+    fn long_vad_speech_is_cut_at_the_least_speechlike_frame() {
+        let mut core = Core::new(CoreConfig::import());
+        let mut outs = Vec::new();
+        let audio = tone(40.0, 0.1);
+        for chunk in audio.chunks(16_000) {
+            for job in vad_jobs(&core.push_audio(chunk)) {
+                let fs = job.frame_samples as u64;
+                // all speech, except frame 90 (23.04 s) which is a little less sure
+                let probs = (job.start_sample..job.end_sample)
+                    .step_by(fs as usize)
+                    .map(|s| if s / fs == 90 { 0.6 } else { 0.95 })
+                    .collect();
+                outs.extend(core.submit_vad(job.job_id, probs));
+            }
+        }
+        let jobs = final_jobs(&outs);
+        assert_eq!(jobs.len(), 1);
+        let cut = samples_to_secs(jobs[0].end_sample);
+        assert!((23.04..23.04 + 0.256).contains(&cut), "cut at {cut}");
+    }
+
+    #[test]
+    fn transcript_tracks_segments() {
+        let mut core = Core::new(CoreConfig::default());
+        let mut audio = tone(0.5, 0.0);
+        audio.extend(tone(2.0, 0.2));
+        audio.extend(tone(1.0, 0.0));
+        let jobs = final_jobs(&run(&mut core, &audio));
+        let res = AsrResult {
+            kind: TokenKind::Word,
+            tokens: vec![Token {
+                text: "Hallo.".into(),
+                start: 0.5,
+                end: 0.9,
+                confidence: 0.9,
+            }],
+        };
+        core.submit_asr(jobs[0].job_id, res);
+        let t = core.transcript();
+        assert_eq!(t.segments.len(), 1);
+        assert_eq!(t.word_count(), 1);
+        assert!((t.duration - 3.5).abs() < 1e-9);
+        assert_eq!(Transcript::from_json(&t.to_json()).unwrap(), t);
+    }
+
     fn final_jobs(outs: &[Output]) -> Vec<AsrJob> {
         outs.iter()
             .filter_map(|o| match o {
@@ -571,9 +947,10 @@ mod tests {
         audio.extend(tone(1.0, 0.0));
         audio.extend(tone(1.0, 0.2));
         audio.extend(tone(1.0, 0.0));
-        let mut cfg = CoreConfig::default();
-        cfg.live_interval_ms = 0;
-        let mut core = Core::new(cfg);
+        let mut core = Core::new(CoreConfig {
+            live_interval_ms: 0,
+            ..CoreConfig::default()
+        });
         let jobs = final_jobs(&run(&mut core, &audio));
         let second = &jobs[1];
         assert_eq!(second.context_start_sample, 0);
