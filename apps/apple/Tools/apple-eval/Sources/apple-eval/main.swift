@@ -5,6 +5,15 @@
 //       user's file (decode → VAD → final pass). Output: {ref, hyp, audio_s, wall_s, rtfx, ...}.
 //   apple-eval fleurs --tsv T --audio-dir D --out O.jsonl [--limit N] [--models DIR]
 //       Each utterance as its own file. Output: one {id, ref, hyp, ...} line per utterance.
+//   apple-eval live --tsv T --audio-dir D --out O.json [--speed 1] [--store DIR] [--kill-after S]
+//       The same joined audio "recorded" as from a microphone at `speed` × real time (1: an hour
+//       takes an hour): live text, then the final pass. Reports the backlog (audio recorded but
+//       not transcribed yet) and memory every --report-every seconds (60). With --kill-after,
+//       the process kills itself (SIGKILL) after that many seconds of audio, leaving the
+//       recording in --store as a crash would.
+//   apple-eval resume --tsv T --audio-dir D --out O.json --store DIR [--finish] [--speed 1]
+//       Picks up the recording a killed `live` run left in --store, as the app does after a
+//       relaunch: records the rest of the audio into it, or with --finish only finishes it.
 //
 // --models: the app's support folder (default ~/Library/Application Support/Note Taker).
 import AVFoundation
@@ -57,13 +66,93 @@ func writeWav(_ samples: [Float], to url: URL) throws {
     }
 }
 
+/// All utterances, each followed by `gap` seconds of silence.
+func concatenate(_ rows: [Row], dir: String, gap: Double, scratch: URL) async throws -> [Float] {
+    var audio: [Float] = []
+    for row in rows {
+        audio += try await decode16k(URL(fileURLWithPath: dir).appendingPathComponent(row.file), scratch: scratch)
+        audio += [Float](repeating: 0, count: Int(gap * 16_000))
+    }
+    log(String(format: "concatenated %d utterances: %.1f min", rows.count, Double(audio.count) / 16_000 / 60))
+    return audio
+}
+
+/// Resident memory of this process, in MB.
+func residentMB() -> Double {
+    var info = mach_task_basic_info()
+    var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<natural_t>.size)
+    let result = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
+        }
+    }
+    return result == KERN_SUCCESS ? Double(info.resident_size) / 1_048_576 : 0
+}
+
+struct Report: Sendable {
+    let recorded, backlog, wall, rss: Double
+    var json: [String: Any] { ["recorded_s": recorded, "backlog_s": backlog, "wall_s": wall, "rss_mb": rss] }
+}
+
+/// "Records" `samples` into `live` at `speed`, reporting as it goes, then finishes the recording.
+func record(
+    _ samples: ArraySlice<Float>, into live: LiveRecording, store: RecordingStore, speed: Double, killAfter: Double?,
+    reportEvery: Double, rows: [Row], extra: [String: Any], out: String
+) async throws {
+    let capture = FakeAudioCapture(samples: Array(samples), speed: speed)
+    let stream = try capture.start()
+    let target = await live.status.duration + Double(samples.count) / 16_000
+    let start = Date()
+    let monitor = Task { () -> [Report] in
+        var reports: [Report] = []
+        var next = reportEvery
+        for await event in live.events {
+            guard case .status(let s) = event else { continue }
+            if let killAfter, s.duration >= killAfter {
+                log(String(format: "killing myself at %.1f s recorded", s.duration))
+                kill(getpid(), SIGKILL)
+            }
+            if s.duration >= next {
+                next += reportEvery
+                let rss = residentMB()
+                reports.append(Report(recorded: s.duration, backlog: s.backlog, wall: Date().timeIntervalSince(start), rss: rss))
+                log(String(format: "%6.1f min recorded, backlog %.2f s, %.0f MB", s.duration / 60, s.backlog, rss))
+            }
+            if s.duration >= target - 0.01 { capture.stop() }
+        }
+        return reports
+    }
+    try await live.record(from: stream)
+    let stopped = Date()
+    let done = try await live.finish()
+    let reports = await monitor.value
+    let stats = await live.stats()
+    let maxBacklog = await live.maxBacklog
+    guard let transcript = try await store.transcript(for: done.id) else { exit(1) }
+    var summary: [String: Any] = [
+        "audio_s": done.duration, "wall_s": Date().timeIntervalSince(start), "speed": speed,
+        "finish_after_stop_s": Date().timeIntervalSince(stopped),
+        "max_backlog_s": maxBacklog, "reports": reports.map(\.json),
+        "jobs": stats.jobs, "live_jobs": stats.liveJobs, "skipped_live_jobs": stats.skippedLiveJobs,
+        "engine_s": stats.engineSeconds, "vad_s": stats.vadSeconds,
+        "final_segments": transcript.segments.count, "words": done.wordCount,
+        "ref": rows.map(\.ref).joined(separator: " "), "hyp": text(transcript),
+    ]
+    summary.merge(extra) { a, _ in a }
+    try json(summary).write(toFile: out, atomically: true, encoding: .utf8)
+    log(String(format: "recorded %.1f min, largest backlog %.2f s, %d live passes (%d skipped), finished %.1f s after stop",
+               done.duration / 60, maxBacklog, stats.liveJobs, stats.skippedLiveJobs, Date().timeIntervalSince(stopped)))
+}
+
 @main
 struct AppleEval {
     static func main() async throws {
         let mode = CommandLine.arguments.dropFirst().first ?? ""
-        guard ["concat", "fleurs"].contains(mode), let tsv = arg("--tsv"), let dir = arg("--audio-dir"), let out = arg("--out")
+        guard ["concat", "fleurs", "live", "resume"].contains(mode), let tsv = arg("--tsv"), let dir = arg("--audio-dir"),
+              let out = arg("--out"), mode != "resume" || arg("--store") != nil
         else {
-            log("usage: apple-eval concat|fleurs --tsv T --audio-dir D --out O [--gap S] [--limit N] [--models DIR]")
+            log("usage: apple-eval concat|fleurs|live|resume --tsv T --audio-dir D --out O [--gap S] [--limit N] [--models DIR]")
+            log("       live: [--speed X] [--store DIR] [--kill-after S] [--report-every S]; resume: --store DIR [--finish]")
             exit(2)
         }
         let rows = try readTsv(tsv, limit: Int(arg("--limit") ?? "") ?? .max)
@@ -77,19 +166,45 @@ struct AppleEval {
             if p.fraction < 1 { log(String(format: "models %.0f%%", p.fraction * 100)) }
         }
         log(String(format: "models loaded in %.1fs", Date().timeIntervalSince(loadStart)))
-        let store = RecordingStore(baseDirectory: scratch)
+        let store = RecordingStore(baseDirectory: arg("--store").map { URL(fileURLWithPath: $0) } ?? scratch)
+        let gap = Double(arg("--gap") ?? "1.0") ?? 1.0
+        let speed = Double(arg("--speed") ?? "1") ?? 1
+        let reportEvery = Double(arg("--report-every") ?? "60") ?? 60
 
-        if mode == "concat" {
-            let gap = Double(arg("--gap") ?? "1.0") ?? 1.0
-            var audio: [Float] = []
-            for row in rows {
-                audio += try await decode16k(URL(fileURLWithPath: dir).appendingPathComponent(row.file), scratch: scratch)
-                audio += [Float](repeating: 0, count: Int(gap * 16_000))
+        if mode == "live" {
+            let audio = try await concatenate(rows, dir: dir, gap: gap, scratch: scratch)
+            let recording = try await store.addRecording(title: "apple-eval live")
+            let live = try await LiveRecording.open(recording, store: store, engines: engines, mode: .record)
+            try await record(
+                audio[...], into: live, store: store, speed: speed, killAfter: arg("--kill-after").flatMap(Double.init),
+                reportEvery: reportEvery, rows: rows, extra: [:], out: out)
+        } else if mode == "resume" {
+            let audio = try await concatenate(rows, dir: dir, gap: gap, scratch: scratch)
+            guard let recording = await store.all().first(where: { $0.state == .recording }) else {
+                log("no interrupted recording in --store")
+                exit(1)
             }
+            let journal = (try? String(contentsOf: store.journalURL(for: recording.id), encoding: .utf8)) ?? ""
+            let state = readJournal(text: journal)
+            let recorded = try AppendableAudioFile(url: store.analysisURL(for: recording.id)).sampleCount
+            let extra: [String: Any] = [
+                "interrupted_at_s": Double(recorded) / 16_000,
+                "resumed_from_s": Double(state.checkpoint?.resumeSample ?? 0) / 16_000,
+                "kept_segments": state.segments.count,
+            ]
+            log(String(format: "interrupted at %.1f s; journal resumes from %.1f s with %d final segments",
+                       Double(recorded) / 16_000, Double(state.checkpoint?.resumeSample ?? 0) / 16_000, state.segments.count))
+            let finishing = arg("--finish") != nil || CommandLine.arguments.contains("--finish")
+            let live = try await LiveRecording.open(
+                recording, store: store, engines: engines, mode: finishing ? .finish : .record)
+            try await record(
+                audio[min(recorded, audio.count)...].prefix(finishing ? 0 : .max), into: live, store: store, speed: speed,
+                killAfter: nil, reportEvery: reportEvery, rows: rows, extra: extra, out: out)
+        } else if mode == "concat" {
+            var audio = try await concatenate(rows, dir: dir, gap: gap, scratch: scratch)
             let wav = scratch.appendingPathComponent("concat.wav")
             try writeWav(audio, to: wav)
             let secs = Double(audio.count) / 16_000
-            log(String(format: "concatenated %d utterances: %.1f min", rows.count, secs / 60))
             audio = []
 
             let recording = try await store.add(copying: wav)

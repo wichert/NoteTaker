@@ -34,6 +34,38 @@
         }
       }
     },
+    "Afronden": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afronden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish"
+          }
+        }
+      }
+    },
+    "Afronden is niet gelukt. Probeer het later opnieuw.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afronden is niet gelukt. Probeer het later opnieuw."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t finish. Please try again later."
+          }
+        }
+      }
+    },
     "Afspelen": {
       "localizations": {
         "nl": {
@@ -66,6 +98,22 @@
         }
       }
     },
+    "Alles blijft op deze Mac": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alles blijft op deze Mac"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Everything stays on this Mac"
+          }
+        }
+      }
+    },
     "Alles werkt": {
       "localizations": {
         "nl": {
@@ -78,6 +126,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "Everything works"
+          }
+        }
+      }
+    },
+    "Begin maar met praten": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Begin maar met praten"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start talking"
+          }
+        }
+      }
+    },
+    "De microfoon is gestopt. Wat al is opgenomen, is bewaard.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De microfoon is gestopt. Wat al is opgenomen, is bewaard."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The microphone stopped. Everything recorded so far has been kept."
+          }
+        }
+      }
+    },
+    "De microfoon kan niet verder opnemen.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De microfoon kan niet verder opnemen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The microphone can’t continue recording."
           }
         }
       }
@@ -98,6 +194,70 @@
         }
       }
     },
+    "De opname is bewaard, maar nog niet helemaal uitgeschreven.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De opname is bewaard, maar nog niet helemaal uitgeschreven."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording has been saved, but its transcript isn’t complete yet."
+          }
+        }
+      }
+    },
+    "De opname stoppen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De opname stoppen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop the recording"
+          }
+        }
+      }
+    },
+    "De tekst verschijnt hier terwijl er gesproken wordt.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De tekst verschijnt hier terwijl er gesproken wordt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The text appears here as people speak."
+          }
+        }
+      }
+    },
+    "Deze opname is onderbroken": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze opname is onderbroken"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This recording was interrupted"
+          }
+        }
+      }
+    },
     "Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten je Mac nooit.": {
       "localizations": {
         "nl": {
@@ -114,6 +274,38 @@
         }
       }
     },
+    "Doorgaan": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doorgaan"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue"
+          }
+        }
+      }
+    },
+    "Doorgaan met opnemen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doorgaan met opnemen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue Recording"
+          }
+        }
+      }
+    },
     "Een geluids- of videobestand uitschrijven": {
       "localizations": {
         "nl": {
@@ -126,6 +318,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Transcribe an audio or video file"
+          }
+        }
+      }
+    },
+    "Een gesprek opnemen en uitschrijven": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een gesprek opnemen en uitschrijven"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record and transcribe a conversation"
           }
         }
       }
@@ -226,6 +434,22 @@
         }
       }
     },
+    "Het uitschrijven is gestopt. De opname zelf gaat door.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Het uitschrijven is gestopt. De opname zelf gaat door."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcription stopped. The recording itself continues."
+          }
+        }
+      }
+    },
     "Het verslag bewaren als bestand": {
       "localizations": {
         "nl": {
@@ -306,6 +530,22 @@
         }
       }
     },
+    "Neem een gesprek op, of sleep een geluidsbestand hierheen.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neem een gesprek op, of sleep een geluidsbestand hierheen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record a conversation, or drag an audio file here."
+          }
+        }
+      }
+    },
     "Niet gelukt": {
       "localizations": {
         "nl": {
@@ -318,6 +558,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Did not succeed"
+          }
+        }
+      }
+    },
+    "Niet nu": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Niet nu"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Now"
           }
         }
       }
@@ -350,6 +606,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "Getting Note Taker ready"
+          }
+        }
+      }
+    },
+    "Notulist mag de microfoon niet gebruiken": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notulist mag de microfoon niet gebruiken"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note Taker isn’t allowed to use the microphone"
+          }
+        }
+      }
+    },
+    "Notulist werd gesloten tijdens het opnemen. Wat al is opgenomen, is bewaard.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notulist werd gesloten tijdens het opnemen. Wat al is opgenomen, is bewaard."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note Taker closed while recording. Everything recorded so far has been kept."
+          }
+        }
+      }
+    },
+    "OK": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
+          }
+        }
+      }
+    },
+    "Onderbroken": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Onderbroken"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interrupted"
           }
         }
       }
@@ -402,6 +722,22 @@
         }
       }
     },
+    "Opname %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opname %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording %@"
+          }
+        }
+      }
+    },
     "Opnames": {
       "localizations": {
         "nl": {
@@ -414,6 +750,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "Recordings"
+          }
+        }
+      }
+    },
+    "Opnemen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opnemen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record"
+          }
+        }
+      }
+    },
+    "Opnemen is niet gelukt.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opnemen is niet gelukt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t start recording."
           }
         }
       }
@@ -446,22 +814,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pause"
-          }
-        }
-      }
-    },
-    "Sleep een geluidsbestand hierheen, of kies Importeren.": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sleep een geluidsbestand hierheen, of kies Importeren."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Drag an audio file here, or choose Import."
           }
         }
       }
@@ -542,6 +894,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "Getting speech recognition ready…"
+          }
+        }
+      }
+    },
+    "Stoppen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stoppen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop"
+          }
+        }
+      }
+    },
+    "Systeeminstellingen openen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Systeeminstellingen openen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open System Settings"
           }
         }
       }
@@ -674,6 +1058,38 @@
         }
       }
     },
+    "Wordt afgerond": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wordt afgerond"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finishing"
+          }
+        }
+      }
+    },
+    "Wordt afgerond…": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wordt afgerond…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finishing…"
+          }
+        }
+      }
+    },
     "Wordt uitgeschreven": {
       "localizations": {
         "nl": {
@@ -718,6 +1134,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Running self-test…"
+          }
+        }
+      }
+    },
+    "Zet Notulist aan bij Privacy en beveiliging › Microfoon.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zet Notulist aan bij Privacy en beveiliging › Microfoon."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Note Taker in Privacy & Security › Microphone."
           }
         }
       }

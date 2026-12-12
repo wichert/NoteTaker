@@ -15,6 +15,40 @@ public struct ModelProvider: Sendable {
     public static let fake = ModelProvider(isDownloaded: { true }, load: { _ in .fake })
 }
 
+/// Where recordings get their audio. `.microphone` is the Mac's input; tests play samples instead.
+public struct AudioInput: Sendable {
+    public var permission: @Sendable () -> MicrophoneCapture.Permission
+    public var requestPermission: @Sendable () async -> Bool
+    public var makeCapture: @Sendable () -> any AudioCapture
+
+    public static let microphone = AudioInput(
+        permission: { MicrophoneCapture.permission },
+        requestPermission: { await MicrophoneCapture.requestPermission() },
+        makeCapture: { MicrophoneCapture() })
+
+    /// Plays `samples` as the "microphone", then silence until stopped.
+    public static func fake(_ samples: [Float], speed: Double = .infinity, permitted: Bool = true) -> AudioInput {
+        AudioInput(
+            permission: { permitted ? .granted : .denied },
+            requestPermission: { permitted },
+            makeCapture: { FakeAudioCapture(samples: samples, speed: speed) })
+    }
+}
+
+/// The recording being made: what the recording screen shows.
+public struct ActiveRecording: Equatable, Sendable {
+    public let id: UUID
+    public var status = LiveRecording.Status()
+    /// Final and live text by segment id.
+    public var segments: [UInt64: Segment] = [:]
+    public var isPaused = false
+    /// Stop was pressed: the last words are being transcribed.
+    public var isStopping = false
+
+    /// In time order.
+    public var orderedSegments: [Segment] { segments.values.sorted { $0.start < $1.start } }
+}
+
 /// The library: recordings, their imports, and the one-time model setup.
 @MainActor @Observable
 public final class AppModel {
@@ -37,23 +71,41 @@ public final class AppModel {
     public private(set) var queue: [UUID] = []
     /// The recording shown in the window. New imports are selected.
     public var selection: UUID?
+    /// The recording being made, if any.
+    public private(set) var active: ActiveRecording?
+    /// Recording was refused: the microphone is not allowed (the view explains where to allow it).
+    public var microphoneDenied = false
+    /// Something went wrong with a recording, for an alert.
+    public var recordingError: String?
 
     public let store: RecordingStore
     private let models: ModelProvider
+    private let input: AudioInput
+    private var session: LiveRecording?
+    private var capture: (any AudioCapture)?
+    private var captureTask: Task<Void, Never>?
+    private var eventTask: Task<Void, Never>?
     private var engines: Engines?
     private var engineLoad: Task<Engines, Error>?
     private var worker: Task<Void, Never>?
     private var current: (id: UUID, task: Task<Void, Never>)?
     private var transcripts: [UUID: Transcript] = [:]
 
-    public init(store: RecordingStore, models: ModelProvider) {
+    public init(store: RecordingStore, models: ModelProvider, input: AudioInput = .microphone) {
         self.store = store
         self.models = models
+        self.input = input
     }
 
-    /// The app's own folders and the real models.
+    /// The app's own folders and the real models. Debug builds launched with
+    /// `-FakeMicrophoneFile /path/to/audio` record that file instead of the microphone.
     public static func live() -> AppModel {
-        AppModel(store: RecordingStore(), models: .real(SpeechModels()))
+        #if DEBUG
+        if let path = UserDefaults.standard.string(forKey: "FakeMicrophoneFile") {
+            return AppModel(store: RecordingStore(), models: .real(SpeechModels()), input: .playing(URL(fileURLWithPath: path)))
+        }
+        #endif
+        return AppModel(store: RecordingStore(), models: .real(SpeechModels()))
     }
 
     // MARK: Setup
@@ -67,6 +119,8 @@ public final class AppModel {
             setup = .needed
         }
         for r in recordings where r.state == .importing { enqueue(r.id) }
+        // An interrupted recording: show it, with the choice to continue or finish it.
+        if let r = recordings.first(where: { $0.state == .recording }) { selection = r.id }
     }
 
     public func downloadModels() {
@@ -171,6 +225,142 @@ public final class AppModel {
 
     public func audioURL(for recording: Recording) -> URL { store.audioURL(for: recording) }
 
+    // MARK: Recording
+
+    public var canRecord: Bool { setup == .ready && active == nil }
+
+    /// A recording interrupted by a quit or crash: neither being recorded nor being finished.
+    public func isInterrupted(_ recording: Recording) -> Bool {
+        recording.state == .recording && active?.id != recording.id && !queue.contains(recording.id)
+    }
+
+    /// Starts a new recording from the microphone.
+    public func startRecording(now: Date = .now) async {
+        guard canRecord, await microphoneAllowed() else { return }
+        do {
+            let title = String(
+                localized: "Opname \(now.formatted(.dateTime.day().month().hour().minute()))", bundle: .module)
+            let recording = try await store.addRecording(title: title, now: now)
+            recordings.insert(recording, at: 0)
+            selection = recording.id
+            try await record(recording)
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// Records on into an interrupted recording, after what was already captured.
+    public func continueRecording(_ id: UUID) async {
+        guard canRecord, let recording = recording(id), isInterrupted(recording), await microphoneAllowed() else { return }
+        selection = id
+        do {
+            try await record(recording)
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// Transcribes the rest of an interrupted recording and makes it ready, without recording more.
+    public func finishInterrupted(_ id: UUID) {
+        guard let recording = recording(id), isInterrupted(recording) else { return }
+        enqueue(id)
+    }
+
+    public func pauseRecording() {
+        guard active?.isStopping == false else { return }
+        capture?.pause()
+        active?.isPaused = true
+    }
+
+    public func resumeRecording() {
+        guard active?.isStopping == false else { return }
+        do {
+            try capture?.resume()
+            active?.isPaused = false
+        } catch {
+            recordingError = String(localized: "De microfoon kan niet verder opnemen.", bundle: .module)
+        }
+    }
+
+    /// Stops recording and waits for the last words to be transcribed.
+    public func stopRecording() async {
+        guard let id = active?.id, active?.isStopping == false, let session else { return }
+        active?.isStopping = true
+        capture?.stop()
+        await captureTask?.value
+        do {
+            let done = try await session.finish()
+            replace(done)
+            transcripts[id] = nil
+        } catch {
+            // The audio and journal are on disk: it shows as interrupted and can be finished later.
+            recordingError = String(localized: "De opname is bewaard, maar nog niet helemaal uitgeschreven.", bundle: .module)
+        }
+        await eventTask?.value
+        clearRecording()
+    }
+
+    private func microphoneAllowed() async -> Bool {
+        switch input.permission() {
+        case .granted: return true
+        case .denied:
+            microphoneDenied = true
+            return false
+        case .undetermined:
+            let allowed = await input.requestPermission()
+            if !allowed { microphoneDenied = true }
+            return allowed
+        }
+    }
+
+    private func record(_ recording: Recording) async throws {
+        let id = recording.id
+        active = ActiveRecording(id: id)
+        let engines = try await readyEngines()
+        let session = try await LiveRecording.open(recording, store: store, engines: engines, mode: .record)
+        self.session = session
+        for segment in await session.transcript().segments { active?.segments[segment.id] = segment }
+        let capture = input.makeCapture()
+        let stream = try capture.start()
+        self.capture = capture
+        eventTask = Task {
+            for await event in session.events { apply(event) }
+        }
+        captureTask = Task {
+            do {
+                try await session.record(from: stream)
+            } catch {
+                recordingError = String(localized: "De microfoon is gestopt. Wat al is opgenomen, is bewaard.", bundle: .module)
+                Task { await stopRecording() }
+            }
+        }
+    }
+
+    private func apply(_ event: LiveRecording.Event) {
+        switch event {
+        case .status(let status): active?.status = status
+        case .transcript(.updated(let segment)), .transcript(.finalized(let segment)):
+            active?.segments[segment.id] = segment
+        case .transcript(.removed(let id)): active?.segments[id] = nil
+        case .failed:
+            recordingError = String(localized: "Het uitschrijven is gestopt. De opname zelf gaat door.", bundle: .module)
+        }
+    }
+
+    private func fail(_ error: Error) {
+        capture?.stop()
+        clearRecording()
+        recordingError = String(localized: "Opnemen is niet gelukt.", bundle: .module)
+    }
+
+    private func clearRecording() {
+        active = nil
+        session = nil
+        capture = nil
+        captureTask = nil
+        eventTask = nil
+    }
+
     // MARK: Import queue
 
     private func enqueue(_ id: UUID) {
@@ -184,7 +374,9 @@ public final class AppModel {
     private func drain() async {
         while let id = queue.first {
             if let recording = recording(id) {
-                let task = Task { await runImport(recording) }
+                let task = Task {
+                    if recording.state == .recording { await runFinish(recording) } else { await runImport(recording) }
+                }
                 current = (id, task)
                 await task.value
                 current = nil
@@ -217,6 +409,32 @@ public final class AppModel {
         liveSegments[id] = nil
     }
 
+    /// Finishes an interrupted recording, with progress like an import.
+    private func runFinish(_ recording: Recording) async {
+        let id = recording.id
+        do {
+            let engines = try await readyEngines()
+            let session = try await LiveRecording.open(recording, store: store, engines: engines, mode: .finish)
+            importProgress[id] = 0
+            liveSegments[id] = await session.transcript().segments
+            let events = Task {
+                for await event in session.events {
+                    switch event {
+                    case .status(let s) where s.duration > 0: importProgress[id] = 1 - s.backlog / s.duration
+                    case .transcript(.finalized(let segment)): liveSegments[id, default: []].append(segment)
+                    default: break
+                    }
+                }
+            }
+            replace(try await session.finish())
+            await events.value
+        } catch {
+            recordingError = String(localized: "Afronden is niet gelukt. Probeer het later opnieuw.", bundle: .module)
+        }
+        importProgress[id] = nil
+        liveSegments[id] = nil
+    }
+
     private func replace(_ r: Recording) {
         if let i = recordings.firstIndex(where: { $0.id == r.id }) { recordings[i] = r }
     }
@@ -228,3 +446,52 @@ public final class AppModel {
         return String(localized: "Het downloaden is niet gelukt. Probeer het opnieuw.", bundle: .module)
     }
 }
+
+#if DEBUG
+extension AudioInput {
+    /// Plays `file` at real time as the "microphone" (Debug builds: checking the recording screens
+    /// without speaking). Launch with `-FakeMicrophoneFile /path/to/audio`.
+    public static func playing(_ file: URL) -> AudioInput {
+        AudioInput(permission: { .granted }, requestPermission: { true }, makeCapture: { FilePlaybackCapture(file: file) })
+    }
+}
+
+/// Decodes a file, then delivers it like ``FakeAudioCapture`` at real time.
+final class FilePlaybackCapture: AudioCapture, @unchecked Sendable {
+    private let file: URL
+    private let lock = NSLock()
+    private var inner: FakeAudioCapture?
+    private var task: Task<Void, Never>?
+
+    init(file: URL) { self.file = file }
+
+    func start() throws -> AsyncThrowingStream<[Float], Error> {
+        let (stream, continuation) = AsyncThrowingStream<[Float], Error>.makeStream()
+        let file = file
+        let task = Task { [weak self] in
+            do {
+                let raw = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".f32")
+                defer { try? FileManager.default.removeItem(at: raw) }
+                try await AudioDecoder.decode(file, to: raw)
+                let inner = FakeAudioCapture(samples: try MappedAudioFile(url: raw).read(0..<Int.max), speed: 1)
+                self?.lock.withLock { self?.inner = inner }
+                for try await chunk in try inner.start() { continuation.yield(chunk) }
+                continuation.finish()
+            } catch {
+                continuation.finish(throwing: error)
+            }
+        }
+        lock.withLock { self.task = task }
+        continuation.onTermination = { _ in task.cancel() }
+        return stream
+    }
+
+    func pause() { lock.withLock { inner }?.pause() }
+    func resume() throws { try lock.withLock { inner }?.resume() }
+    func stop() {
+        let (inner, task) = lock.withLock { (self.inner, self.task) }
+        inner?.stop()
+        task?.cancel()
+    }
+}
+#endif

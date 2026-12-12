@@ -3,6 +3,9 @@ import Foundation
 /// A recording in the library. Stored as `recording.json` in the recording's folder.
 public struct Recording: Codable, Identifiable, Sendable, Hashable {
     public enum State: String, Codable, Sendable {
+        /// Being recorded. Found in this state at launch, the recording was interrupted (the app
+        /// quit or crashed): it can be continued or finished from its journal.
+        case recording
         /// Being decoded and transcribed. A recording left in this state (the app quit) is resumed.
         case importing
         case ready
@@ -16,8 +19,10 @@ public struct Recording: Codable, Identifiable, Sendable, Hashable {
     public var importedAt: Date
     /// Seconds; 0 until known.
     public var duration: Double
-    /// The imported file, kept as is for playback and export.
+    /// The imported file, kept as is for playback and export; for a recording made in the app,
+    /// `audio.m4a`, written when the recording ends.
     public var audioFileName: String
+    /// Empty for a recording made in the app.
     public var originalFileName: String
     public var state: State
     /// Why the import failed, for the user.
@@ -26,8 +31,9 @@ public struct Recording: Codable, Identifiable, Sendable, Hashable {
 }
 
 /// One folder per recording under `<base>/Recordings/<id>/`:
-/// `recording.json`, `audio.<ext>` (the imported file), `audio-16k.f32` (what the engines read)
-/// and `transcript.json` (the core's transcript document).
+/// `recording.json`, `audio.<ext>` (the imported file, or `audio.m4a` for a recording made here),
+/// `audio-16k.f32` (what the engines read), `transcript.json` (the core's transcript document)
+/// and, while recording, `journal.jsonl` (final segments and checkpoints, for crash recovery).
 public actor RecordingStore {
     public nonisolated let root: URL
     private let encoder: JSONEncoder = {
@@ -51,6 +57,7 @@ public actor RecordingStore {
         folder(for: recording.id).appendingPathComponent(recording.audioFileName)
     }
     public nonisolated func analysisURL(for id: UUID) -> URL { folder(for: id).appendingPathComponent("audio-16k.f32") }
+    public nonisolated func journalURL(for id: UUID) -> URL { folder(for: id).appendingPathComponent("journal.jsonl") }
     nonisolated func transcriptURL(for id: UUID) -> URL { folder(for: id).appendingPathComponent("transcript.json") }
     nonisolated func metadataURL(for id: UUID) -> URL { folder(for: id).appendingPathComponent("recording.json") }
 
@@ -87,6 +94,18 @@ public actor RecordingStore {
             id: id, title: file.deletingPathExtension().lastPathComponent, createdAt: min(created, now),
             importedAt: now, duration: 0, audioFileName: audioName, originalFileName: file.lastPathComponent,
             state: .importing, failure: nil, wordCount: 0)
+        try save(recording)
+        return recording
+    }
+
+    /// A new, empty recording to record into.
+    public func addRecording(title: String, now: Date = .now) throws -> Recording {
+        let id = UUID()
+        try FileManager.default.createDirectory(at: folder(for: id), withIntermediateDirectories: true)
+        let now = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))
+        let recording = Recording(
+            id: id, title: title, createdAt: now, importedAt: now, duration: 0, audioFileName: "audio.m4a",
+            originalFileName: "", state: .recording, failure: nil, wordCount: 0)
         try save(recording)
         return recording
     }
