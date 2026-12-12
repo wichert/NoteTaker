@@ -4,6 +4,7 @@ description = "Native host for stt-core: round-trip benchmark and the Parakeet v
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+repository.workspace = true
 publish = false
 
 [features]

@@ -32,5 +32,6 @@ for t in $targets; do args="$args -library target/$t/$PROFILE/libstt_ffi.a -head
 rm -rf "$KIT/SttCoreFFI.xcframework"
 # shellcheck disable=SC2086
 xcodebuild -create-xcframework $args -output "$KIT/SttCoreFFI.xcframework" >/dev/null
+mkdir -p "$KIT/Sources/SttCoreBindings"
 cp "$GEN/stt_core.swift" "$KIT/Sources/SttCoreBindings/stt_core.swift"
 echo "SttCoreFFI.xcframework built for: $targets"

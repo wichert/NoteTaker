@@ -4,6 +4,7 @@ description = "Packages stt-core with its UniFFI exports as a static library for
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+repository.workspace = true
 publish = false
 
 [lib]
