@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>stt-core WASM round trip</title></head>
+<body>
+<h1>stt-core WASM round trip</h1>
+<pre id="out">running…</pre>
+<script src="roundtrip-lib.cjs"></script>
+<script type="module">
+import init, { WasmCore, syntheticAudio } from '../core/stt-wasm/pkg-web/stt_wasm.js';
+await init();
+const results = [];
+for (let i = 0; i < 3; i++) results.push(run(WasmCore, syntheticAudio, 60, 'wasm-browser'));
+document.getElementById('out').textContent = results.map(r => JSON.stringify(r)).join('\n');
+window.benchDone = results;
+</script>
+</body>
+</html>

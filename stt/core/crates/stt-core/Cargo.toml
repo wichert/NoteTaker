@@ -1,0 +1,15 @@
+[package]
+name = "stt-core"
+description = "Sans-IO speech-to-text pipeline core"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# UniFFI derives on the public types, used by stt-ffi (Swift, later Kotlin).
+uniffi = ["dep:uniffi"]
+
+[dependencies]
+serde.workspace = true
+uniffi = { workspace = true, optional = true }

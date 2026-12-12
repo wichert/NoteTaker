@@ -1,0 +1,57 @@
+//! wasm-bindgen surface for the browser and Node. Objects cross as plain JS values.
+
+use serde::Serialize;
+use stt_core::{AsrResult, Core, CoreConfig};
+use wasm_bindgen::prelude::*;
+
+fn to_js<T: Serialize>(v: &T) -> JsValue {
+    v.serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+        .expect("serializable")
+}
+
+#[wasm_bindgen]
+pub struct WasmCore(Core);
+
+#[wasm_bindgen]
+impl WasmCore {
+    /// `config` is optional; missing means the defaults.
+    #[wasm_bindgen(constructor)]
+    pub fn new(config: JsValue) -> Result<WasmCore, JsError> {
+        let cfg: CoreConfig = if config.is_undefined() || config.is_null() {
+            CoreConfig::default()
+        } else {
+            serde_wasm_bindgen::from_value(config)?
+        };
+        Ok(WasmCore(Core::new(cfg)))
+    }
+
+    #[wasm_bindgen(js_name = pushAudio)]
+    pub fn push_audio(&mut self, samples: &[f32]) -> JsValue {
+        to_js(&self.0.push_audio(samples))
+    }
+
+    #[wasm_bindgen(js_name = submitAsr)]
+    pub fn submit_asr(&mut self, job_id: f64, result: JsValue) -> Result<JsValue, JsError> {
+        let result: AsrResult = serde_wasm_bindgen::from_value(result)?;
+        Ok(to_js(&self.0.submit_asr(job_id as u64, result)))
+    }
+
+    pub fn finish(&mut self) -> JsValue {
+        to_js(&self.0.finish())
+    }
+}
+
+#[wasm_bindgen(js_name = defaultConfig)]
+pub fn default_config() -> JsValue {
+    to_js(&CoreConfig::default())
+}
+
+#[wasm_bindgen(js_name = syntheticAudio)]
+pub fn synthetic_audio(seconds: u32, seed: u32) -> Vec<f32> {
+    stt_core::synth::synthetic_audio(seconds, seed as u64)
+}
+
+#[wasm_bindgen(js_name = fakeAsr)]
+pub fn fake_asr(num_samples: f64) -> JsValue {
+    to_js(&stt_core::synth::fake_asr(num_samples as u64))
+}

@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>On-device Dutch speech-to-text</title>
+<meta name="claude:search" content="A research report and high-level design for an on-device Dutch speech-to-text library for iPhone, Mac and web apps. It compares speech recognition models such as Parakeet, Nemotron, Whisper, Voxtral and Apple's recognizers, and proposes a two-pass pipeline with speaker identification, custom vocabulary, an LLM correction pass and a shared Rust core. Laid out as a long technical design document with tables, an architecture diagram and a pipeline diagram, plus spike results with Dutch word error rates and speed measurements.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0b1726);--ink:light-dark(#10223a,#e6eff7);--muted:light-dark(#46586e,#a3b6c8);
+--band:light-dark(#4fb3e8,#123651);--bandink:light-dark(#0b1a2e,#eef5fb);
+--card:light-dark(#f1f7fb,#10243b);--line:light-dark(#d3e2ec,#24405a);--acc:#ff7a1a;--box:light-dark(#ffffff,#0f2842)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,-apple-system,Segoe UI,sans-serif;overflow-x:clip}
+pre,.scroll{overflow-x:auto}.scroll a{flex:none}code{overflow-wrap:anywhere;font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
+html{scroll-padding-top:72px}
+h1,h2,h3{font-family:Outfit,Inter,sans-serif;font-weight:600;line-height:1.1;margin:0}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05}
+h2{font-size:clamp(24px,3vw,32px);margin:0 0 14px}
+h3{font-size:19px;margin:26px 0 8px}
+p{margin:0 0 14px;max-width:70ch}
+a{color:inherit;text-decoration-color:var(--acc);text-underline-offset:3px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+header{background:var(--band);color:var(--bandink);padding:40px 0 44px}
+.hero{display:grid;grid-template-columns:minmax(0,1fr);gap:28px;align-items:center}
+@media(min-width:960px){.hero{grid-template-columns:minmax(0,5fr) minmax(0,6fr)}}
+.date{font-size:14px;margin-bottom:14px;opacity:.85}
+.lede{font-size:18px;margin:18px 0}
+.figs{display:flex;flex-wrap:wrap;gap:12px 28px;margin-top:22px}
+.figs div{flex:1 1 140px}
+.figs b{display:block;font:600 34px/1.05 Outfit,Inter,sans-serif}
+.figs span{font-size:14px}
+.next{margin-top:22px;padding:14px 16px;background:var(--box);color:var(--ink);border-radius:10px;border-left:5px solid var(--acc)}
+.next p{margin:0}
+figure{margin:0}
+figure svg{width:100%;height:auto;display:block}
+figcaption{font-size:14px;margin-top:8px;color:inherit;opacity:.9}
+nav{border-bottom:1px solid var(--line);background:var(--bg)}
+@media(min-width:900px){nav{position:sticky;top:0;z-index:5}}
+nav .scroll{display:flex;gap:6px;padding:8px 0;white-space:nowrap}
+nav a{padding:10px 12px;border-radius:8px;text-decoration:none;font-size:15px}
+nav a:hover,nav a:focus-visible{background:var(--card)}
+section{padding:44px 0;border-bottom:1px solid var(--line)}
+.two{display:grid;grid-template-columns:minmax(0,1fr);gap:28px}
+@media(min-width:960px){.two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+table{width:100%;border-collapse:collapse;font-size:15px;margin:8px 0 14px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--line)}
+th{font-weight:600;background:var(--card)}
+tr.pick td:first-child{box-shadow:inset 4px 0 0 var(--acc)}
+.no td{color:var(--muted)}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:1px 8px;border-radius:99px;background:var(--acc);color:#1a0d00}
+ul,ol{padding-left:22px;margin:0 0 14px;max-width:75ch}li{margin:4px 0}
+.note{color:var(--muted);font-size:15px}
+pre{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:0 0 14px}
+.code{position:relative}
+.copy{position:absolute;top:8px;right:8px;min-height:36px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:500 14px Inter,sans-serif;cursor:pointer}
+.copy:focus-visible,nav a:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.steps{counter-reset:s;list-style:none;padding:0}
+.steps>li{counter-increment:s;position:relative;padding-left:44px;margin:12px 0}
+.steps>li::before{content:counter(s);position:absolute;left:0;top:0;width:30px;height:30px;border-radius:50%;background:var(--band);color:var(--bandink);font:600 15px/30px Outfit,sans-serif;text-align:center}
+.svgbox{background:var(--card);border-radius:12px;padding:14px}
+svg text{font-family:Inter,system-ui,sans-serif}
+.src li{overflow-wrap:anywhere}
+footer{padding:30px 0 50px;color:var(--muted);font-size:14px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600}.stack td:empty{display:none}tr.pick td:first-child{box-shadow:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header>
+<div class="wrap hero">
+<div>
+<div class="date">Research and high-level design · December 2026</div>
+<h1>On-device Dutch speech-to-text: Parakeet v3 in two passes, on one shared Rust core</h1>
+<p class="lede">NVIDIA's Parakeet TDT 0.6B v3 is the strongest Dutch model that runs on iPhone, Mac and in the browser. A fast live pass is followed by an accurate pass per utterance, with custom vocabulary, speaker labels and an LLM that proposes fixes. All pipeline logic lives in one Rust core; each platform runs the models on its own accelerator.</p>
+<div class="figs">
+<div><b>7.5%</b><span>Dutch word error rate, FLEURS (Parakeet v3)</span></div>
+<div><b>~190×</b><span>real time on an M4 Pro via Core ML</span></div>
+<div><b>1 core</b><span>for iOS, macOS, web, Android and desktop</span></div>
+</div>
+<div class="next"><p><strong>Spike done (Dec 2026):</strong> the Rust core gives identical output from Rust, Swift and WASM at negligible cost, and Parakeet v3 on Core ML reaches 7.6% Dutch WER at 66× real time. <a href="#spike">See the results</a>. Our own fp16 ONNX conversion matches it too, so the web path can reach the same accuracy. In the browser it runs on WebGPU at 45× real time with the same accuracy. Through the WASM core it gives the same segments as the native hosts. Next: our own recordings, and Safari speed.</p></div>
+</div>
+
+<figure class="svgbox">
+<svg viewBox="0 0 720 470" role="img" aria-label="The shared Rust core sends work items to each platform's native engines and gets audio and results back: Swift engines on Apple, TypeScript engines on the web, Rust engines on Android and desktop." style="color:var(--ink)">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+<rect x="10" y="10" width="700" height="170" rx="14" fill="var(--box)" stroke="#ff7a1a" stroke-width="3"/>
+<text x="30" y="42" font-size="19" font-weight="600" fill="currentColor">stt-core · Rust</text>
+<text x="30" y="64" font-size="13" fill="currentColor" opacity=".8">State machine, no threads or I/O: takes audio and results, returns events and work items</text>
+<g font-size="13" fill="currentColor">
+<rect x="30" y="80" width="150" height="34" rx="8" fill="none" stroke="currentColor" opacity=".45"/><text x="105" y="102" text-anchor="middle">Utterance segmenting</text>
+<rect x="196" y="80" width="150" height="34" rx="8" fill="none" stroke="currentColor" opacity=".45"/><text x="271" y="102" text-anchor="middle">Live → final text</text>
+<rect x="362" y="80" width="150" height="34" rx="8" fill="none" stroke="currentColor" opacity=".45"/><text x="437" y="102" text-anchor="middle">Sentences + times</text>
+<rect x="528" y="80" width="162" height="34" rx="8" fill="none" stroke="currentColor" opacity=".45"/><text x="609" y="102" text-anchor="middle">Speaker clustering</text>
+<rect x="30" y="126" width="150" height="34" rx="8" fill="none" stroke="currentColor" opacity=".45"/><text x="105" y="148" text-anchor="middle">Revisions + locks</text>
+<rect x="196" y="126" width="150" height="34" rx="8" fill="none" stroke="currentColor" opacity=".45"/><text x="271" y="148" text-anchor="middle">Vocabulary</text>
+<rect x="362" y="126" width="150" height="34" rx="8" fill="none" stroke="currentColor" opacity=".45"/><text x="437" y="148" text-anchor="middle">CTC keyword spotting</text>
+<rect x="528" y="126" width="162" height="34" rx="8" fill="none" stroke="currentColor" opacity=".45"/><text x="609" y="148" text-anchor="middle">Correction + LLM checks</text>
+</g>
+<g stroke="currentColor" stroke-width="1.6" fill="none">
+<line x1="100" y1="186" x2="100" y2="276" marker-end="url(#ah)"/><line x1="140" y1="276" x2="140" y2="186" marker-end="url(#ah)"/>
+<line x1="340" y1="186" x2="340" y2="276" marker-end="url(#ah)"/><line x1="380" y1="276" x2="380" y2="186" marker-end="url(#ah)"/>
+<line x1="580" y1="186" x2="580" y2="276" marker-end="url(#ah)"/><line x1="620" y1="276" x2="620" y2="186" marker-end="url(#ah)"/>
+</g>
+<g font-size="12" fill="currentColor">
+<text x="94" y="214" text-anchor="end">work items</text><text x="146" y="252">audio, results</text>
+<text x="334" y="214" text-anchor="end">work items</text><text x="386" y="252">audio, results</text>
+<text x="574" y="214" text-anchor="end">work items</text><text x="626" y="252">audio, results</text></g>
+<g fill="var(--box)" stroke="currentColor" stroke-width="1.4">
+<rect x="10" y="282" width="220" height="178" rx="12"/><rect x="250" y="282" width="220" height="178" rx="12"/><rect x="490" y="282" width="220" height="178" rx="12"/>
+</g>
+<g fill="currentColor" font-size="13">
+<text x="26" y="310" font-size="16" font-weight="600">Apple · SttKit</text>
+<text x="26" y="330" opacity=".75">Swift, via UniFFI</text>
+<text x="26" y="360">FluidAudio: Parakeet v3,</text><text x="26" y="378">CTC, pyannote, LS-EEND</text>
+<text x="26" y="402">Core ML on the Neural Engine</text>
+<text x="26" y="426">DictationTranscriber</text>
+<text x="26" y="446">Foundation Models (LLM)</text>
+<text x="266" y="310" font-size="16" font-weight="600">Web · npm package</text>
+<text x="266" y="330" opacity=".75">TypeScript, via wasm-bindgen</text>
+<text x="266" y="360">onnxruntime-web on WebGPU:</text><text x="266" y="378">Parakeet v3, CTC, VAD</text>
+<text x="266" y="402">Runs in a Web Worker</text>
+<text x="266" y="426">AudioWorklet input</text>
+<text x="266" y="446">WebLLM (LLM)</text>
+<text x="506" y="310" font-size="16" font-weight="600">Android · desktop</text>
+<text x="506" y="330" opacity=".75">Rust crate (Kotlin via UniFFI)</text>
+<text x="506" y="360">parakeet-rs: Parakeet v3,</text><text x="506" y="378">Nemotron 3.5, hotwords</text>
+<text x="506" y="402">ONNX Runtime</text>
+<text x="506" y="426">pyannote ONNX</text>
+<text x="506" y="446">llama.cpp (LLM)</text>
+</g>
+</svg>
+<figcaption>Pipeline logic is written once in Rust. Models run natively on each platform, so speed and accuracy match a separate build per platform.</figcaption>
+</figure>
+</div>
+</header>
+
+<nav aria-label="Sections"><div class="wrap scroll">
+<a href="#scope">Scope</a><a href="#models">Models</a><a href="#apple">Apple check</a><a href="#speakers">Speakers</a><a href="#runtimes">Runtimes</a><a href="#llm">LLM</a><a href="#pipeline">Pipeline</a><a href="#data">Data model</a><a href="#corrections">Corrections</a><a href="#core">Rust core</a><a href="#spike">Spike results</a><a href="#risks">Risks</a><a href="#evaluation">Evaluation</a><a href="#sources">Sources</a>
+</div></nav>
+
+<main>
+<section id="scope"><div class="wrap">
+<h2>Every must-have is covered, and every should-have has a clear path</h2>
+<div class="two">
+<div>
+<h3>Scope decisions</h3>
+<table class="stack"><thead><tr><th>Topic</th><th>Decision</th></tr></thead><tbody>
+<tr><td>Platforms</td><td>iOS 27+, macOS 27+, web, and possibly Android or desktop</td></tr>
+<tr><td>Audio</td><td>Meetings (many speakers, over 1 hour) and interviews (2–3 speakers). Good recordings at 44.1 kHz or better, never telephone audio</td></tr>
+<tr><td>Language</td><td>Netherlands Dutch is a must. Dutch/English mixing is a should; lower quality there is acceptable. Flemish is out of scope</td></tr>
+<tr><td>Models</td><td>Downloaded on first use, then cached locally</td></tr>
+<tr><td>LLM correction</td><td>Required</td></tr>
+</tbody></table>
+</div>
+<div>
+<h3>Requirements and how they are met</h3>
+<table class="stack"><thead><tr><th>Requirement</th><th>Level</th><th>How</th></tr></thead><tbody>
+<tr><td>Live audio and complete recordings</td><td>Must</td><td>One pipeline; a file is a source that runs faster than real time</td></tr>
+<tr><td>Streaming output</td><td>Must</td><td>Event stream of live (volatile), then final, segments</td></tr>
+<tr><td>On-device</td><td>Must</td><td>All models run locally; network only for the first download</td></tr>
+<tr><td>Dutch</td><td>Must</td><td>Parakeet v3, with Apple DictationTranscriber for instant start</td></tr>
+<tr><td>Recordings over 1 hour</td><td>Must</td><td>Chunks cut at pauses, checkpoints on disk, resumable</td></tr>
+<tr><td>Speaker identification</td><td>Should</td><td>LS-EEND live, pyannote Community-1 to finalize</td></tr>
+<tr><td>Custom vocabulary</td><td>Should</td><td>CTC keyword-spotting boost in the core, plus engine hotwords</td></tr>
+<tr><td>Start and end time per sentence</td><td>Should</td><td>Word timestamps from the model, grouped into sentences</td></tr>
+<tr><td>Find and fix repeated errors</td><td>Should</td><td>Text, phonetic and acoustic search, then targeted reprocessing</td></tr>
+<tr><td>LLM correction pass</td><td>Must</td><td>Word-level proposals in a fixed schema, with guardrails</td></tr>
+</tbody></table>
+</div>
+</div>
+</div></section>
+
+<section id="models"><div class="wrap">
+<h2>Parakeet v3 is the strongest Dutch model that runs on every target</h2>
+<p>Each candidate below supports Dutch and can run on-device. Parakeet v3 is the only one that combines good Dutch accuracy, native word timestamps, a fast Apple path, vocabulary biasing and a browser build.</p>
+<table class="stack"><thead><tr><th>Model</th><th>Dutch quality</th><th>Streaming</th><th>Timestamps</th><th>Vocabulary biasing</th><th>Size and runtimes</th><th>License</th></tr></thead><tbody>
+<tr class="pick"><td><strong>NVIDIA Parakeet TDT 0.6B v3</strong> <span class="tag">primary</span></td><td>FLEURS 7.5% WER, MLS 12.8%, CoVoST 6.5%</td><td>Chunked (sliding window) only</td><td>Native word and segment</td><td>CTC keyword boost (FluidAudio, batch only); hotwords (parakeet-rs)</td><td>0.6B. Core ML on the Neural Engine via FluidAudio; ONNX int8 and WebGPU builds; parakeet-rs</td><td>CC-BY-4.0</td></tr>
+<tr><td><strong>NVIDIA Nemotron 3.5 ASR streaming 0.6B</strong> (June 2026)</td><td>nl-NL in the top tier; FLEURS 11.5–14.0% depending on latency</td><td>Native, 80 ms–1.12 s chunks</td><td>Not documented</td><td>Hotwords via parakeet-rs</td><td>0.6B. NeMo-Speech.cpp, parakeet-rs; Apple port immature</td><td>OpenMDW-1.1</td></tr>
+<tr><td><strong>OpenAI Whisper large-v3 / v3-turbo</strong></td><td>Strong: MLS ~12.1%, CoVoST ~6.0%; Dutch fine-tunes exist</td><td>Pseudo-streaming over 30 s windows</td><td>Derived after decoding, less precise</td><td>Prompting only; custom vocabulary in Argmax's paid Pro SDK</td><td>0.8–1.6B. WhisperKit, whisper.cpp, transformers.js (word timestamps unreliable on WebGPU)</td><td>MIT</td></tr>
+<tr><td><strong>Mistral Voxtral Mini 4B Realtime</strong></td><td>One of 13 languages; little Dutch evidence, one study favours Whisper</td><td>Native, 80 ms–2.4 s</td><td>Unclear</td><td>No</td><td>4B. Fine on a Mac (MLX, ExecuTorch), heavy for iPhone; WebGPU demo</td><td>Apache-2.0; already deprecated</td></tr>
+<tr><td><strong>Apple DictationTranscriber / SFSpeechRecognizer</strong></td><td>nl-NL on-device (checked on macOS 27.2)</td><td>Native</td><td>Per result or word</td><td>Contextual strings, custom language model</td><td>Built into the OS, no download; Apple only; lower accuracy</td><td>OS</td></tr>
+<tr class="no"><td>Apple SpeechTranscriber</td><td>No Dutch (45 locales on macOS 27.2)</td><td></td><td></td><td></td><td></td><td></td></tr>
+</tbody></table>
+<p class="note">Excluded: Moonshine and Kyutai STT (no Dutch), Vosk (dated accuracy). Most figures come from model cards and the Parakeet paper. On standard Dutch read speech, Whisper large-v3 and Parakeet v3 are within about a point of each other. Parakeet's training data overlaps with MLS and Common Voice, so FLEURS is the fairer comparison. Our own recordings decide the final choice.</p>
+<h3>What this means</h3>
+<ol>
+<li><strong>Parakeet v3 is the primary model:</strong> accuracy, timestamps, long recordings (up to 3 hours per pass), Apple speed, vocabulary biasing and portability.</li>
+<li><strong>One pass can't do it all.</strong> No on-device Dutch setup gives top accuracy, true streaming and vocabulary boosting at once, hence the two-pass design.</li>
+<li><strong>Apple DictationTranscriber covers instant start.</strong> It needs no download, so the app can transcribe while the models download. It is not accurate enough to be the main engine.</li>
+<li><strong>Nemotron 3.5 streaming is the one to watch</strong> for true low-latency Dutch streaming. It stays behind the engine interface as an option.</li>
+</ol>
+</div></section>
+
+<section id="apple"><div class="wrap two">
+<div>
+<h2>Apple's new SpeechTranscriber has no Dutch</h2>
+<p>Checked on this Mac running macOS 27.2. Dutch is only available through DictationTranscriber and the older SFSpeechRecognizer. Contextual strings, Apple's form of custom vocabulary, also only work with DictationTranscriber.</p>
+<table class="stack"><thead><tr><th>Framework</th><th>Dutch on-device</th><th>Notes</th></tr></thead><tbody>
+<tr><td>SpeechTranscriber</td><td>No</td><td>45 locales, none Dutch</td></tr>
+<tr><td>DictationTranscriber</td><td>Yes: nl-NL, nl-BE</td><td>Supports contextual strings</td></tr>
+<tr><td>SFSpeechRecognizer</td><td>Yes: nl-NL</td><td>Older API, on-device supported</td></tr>
+</tbody></table>
+</div>
+<div>
+<h3>Rerun the check</h3>
+<p class="note">Save as <code>check.swift</code> and run <code>swift check.swift</code> on macOS 26 or later.</p>
+<div class="code"><button class="copy" type="button" data-copy="swiftcheck">Copy</button>
+<pre><code id="swiftcheck">import Speech
+import Foundation
+
+if #available(macOS 26.0, *) {
+  let sem = DispatchSemaphore(value: 0)
+  Task {
+    let s = await SpeechTranscriber.supportedLocales.map { $0.identifier(.bcp47) }.sorted()
+    print("SpeechTranscriber nl:", s.filter { $0.hasPrefix("nl") }, "count:", s.count)
+    let d = await DictationTranscriber.supportedLocales.map { $0.identifier(.bcp47) }
+    print("DictationTranscriber nl:", d.filter { $0.hasPrefix("nl") }, "count:", d.count)
+    sem.signal()
+  }
+  sem.wait()
+}
+let r = SFSpeechRecognizer(locale: Locale(identifier: "nl-NL"))
+print("SFSpeechRecognizer nl-NL on-device:", r?.supportsOnDeviceRecognition ?? false)</code></pre></div>
+</div>
+</div></section>
+
+<section id="speakers"><div class="wrap">
+<h2>Speakers: LS-EEND live, pyannote to finalize</h2>
+<p>Speaker identification models don't depend on the language. Meetings can have more than 4 speakers, which rules out Sortformer for live use.</p>
+<table class="stack"><thead><tr><th>Model</th><th>Mode</th><th>Notes</th></tr></thead><tbody>
+<tr class="pick"><td><strong>pyannote Community-1</strong></td><td>Offline</td><td>Most accurate option. Core ML in FluidAudio; ONNX in sherpa-onnx and parakeet-rs. Used at checkpoints and at the end</td></tr>
+<tr class="pick"><td><strong>LS-EEND</strong></td><td>Streaming</td><td>Up to 10 speakers, updates every 100 ms; in FluidAudio. Used for live labels</td></tr>
+<tr><td>NVIDIA Sortformer</td><td>Streaming</td><td>Capped at 4 speakers; NVIDIA Open Model License</td></tr>
+<tr><td>Argmax SpeakerKit</td><td>Offline</td><td>Based on pyannote; exposes speaker embeddings for matching speakers across runs</td></tr>
+</tbody></table>
+</div></section>
+
+<section id="runtimes"><div class="wrap">
+<h2>Most building blocks already exist</h2>
+<table class="stack"><thead><tr><th>Project</th><th>Language</th><th>What it gives us</th></tr></thead><tbody>
+<tr><td><strong>FluidAudio</strong></td><td>Swift, Apache-2.0</td><td>Parakeet v3 in Core ML; voice activity detection (VAD); live and offline speaker identification; vocabulary boost through CTC keyword spotting (1–230 terms, using a second 110M model); iOS and macOS</td></tr>
+<tr><td><strong>parakeet-rs</strong></td><td>Rust, MIT/Apache-2.0, v0.5.0</td><td>Parakeet v3, Nemotron 3.5 streaming, speaker identification; hotword biasing on both models; ONNX Runtime or a pure-Rust backend</td></tr>
+<tr><td><strong>sherpa-onnx</strong></td><td>C++ with Rust and Swift bindings</td><td>iOS, macOS and WASM builds; VAD, speaker identification, hotwords, keyword spotter. Parakeet support for hotwords and keyword spotting is unverified</td></tr>
+<tr><td><strong>WhisperKit / Argmax</strong></td><td>Swift</td><td>Whisper in Core ML, SpeakerKit. Custom vocabulary and live speaker identification are in the paid Pro SDK</td></tr>
+<tr><td><strong>Browser</strong></td><td>JS / WASM</td><td>onnxruntime-web on WebGPU with Parakeet v3 ONNX builds, or transformers.js Whisper. WebGPU needs Chrome, Edge or a recent Safari; the model is a 0.6–1 GB first-use download</td></tr>
+</tbody></table>
+</div></section>
+
+<section id="llm"><div class="wrap">
+<h2>The LLM pass runs on Apple's Foundation Models, with an open-model fallback</h2>
+<div class="two">
+<div>
+<h3>Apple</h3>
+<p>The Foundation Models framework gives apps the on-device model behind Apple Intelligence, including generation into a fixed schema. A secondary source lists Dutch among the 16 Apple Intelligence languages in iOS 27. Confirm with <code>SystemLanguageModel.isSupported</code> on a Dutch-language device. It needs Apple Intelligence hardware, with the feature turned on.</p>
+</div>
+<div>
+<h3>Fallback and web</h3>
+<p>A small open instruct model (1–4B parameters) that handles Dutch: llama.cpp or MLX on native platforms, WebLLM on WebGPU in the browser. The evaluation spike picks the model.</p>
+</div>
+</div>
+</div></section>
+
+<section id="pipeline"><div class="wrap two">
+<div>
+<h2>Two passes: fast live text, then an accurate final per utterance</h2>
+<ul>
+<li><strong>The recording is the source of truth.</strong> The original audio is kept on disk, append-only, for replay and reprocessing. Models get a 16 kHz mono copy.</li>
+<li><strong>Pass 1 (live):</strong> Parakeet v3 over a sliding window by default. Apple DictationTranscriber while the models download, Nemotron 3.5 streaming as a later option.</li>
+<li><strong>Pass 2 (accurate):</strong> Parakeet v3 on each closed utterance, with some earlier context and the custom vocabulary. On the Neural Engine it should finish well under a second after the speaker pauses.</li>
+<li><strong>Complete recordings</strong> skip pass 1. They run pass 2 and offline speaker identification chunk by chunk, emitting results as each chunk finishes.</li>
+<li><strong>Live and file input share one pipeline.</strong> A file is a source that runs faster than real time.</li>
+</ul>
+<h3>Recordings over an hour</h3>
+<ul>
+<li>Work in chunks cut at pauses. The full audio is never held in memory, and the model never processes the whole file at once.</li>
+<li>Save the transcript and speaker state to disk at checkpoints, so processing resumes after the app is killed. This matters on iOS.</li>
+<li>Keep speaker identity consistent with per-speaker voice embeddings. Re-cluster at checkpoints and at the end, and tell the app when labels change.</li>
+<li>On iOS, record live audio in a background audio session, and switch pass 1 to cheaper settings when the device runs hot.</li>
+</ul>
+</div>
+<figure class="svgbox">
+<svg viewBox="0 0 640 720" role="img" aria-label="Pipeline: audio is stored, resampled and split into utterances; a live pass gives provisional text and an accurate pass gives final text with timestamps; then speaker labels, sentences, the transcript store, the LLM pass and the event stream." style="color:var(--ink)">
+<defs><marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+<g fill="var(--box)" stroke="currentColor" stroke-width="1.4">
+<rect x="140" y="10" width="360" height="54" rx="10"/>
+<rect x="140" y="96" width="360" height="54" rx="10"/>
+<rect x="140" y="182" width="360" height="54" rx="10"/>
+<rect x="140" y="268" width="360" height="54" rx="10"/>
+<rect x="20" y="370" width="280" height="62" rx="10"/>
+<rect x="340" y="370" width="280" height="62" rx="10" stroke="#ff7a1a" stroke-width="3"/>
+<rect x="140" y="480" width="360" height="54" rx="10"/>
+<rect x="140" y="566" width="360" height="54" rx="10"/>
+<rect x="140" y="652" width="360" height="54" rx="10"/>
+</g>
+<g fill="currentColor" text-anchor="middle" font-size="13">
+<text x="320" y="34" font-size="15" font-weight="600">Audio source</text><text x="320" y="53">mic, stream or file · 44.1 kHz+</text>
+<text x="320" y="120" font-size="15" font-weight="600">Recording store</text><text x="320" y="139">original audio, append-only, for replay</text>
+<text x="320" y="206" font-size="15" font-weight="600">Resampler</text><text x="320" y="225">16 kHz mono copy for the models</text>
+<text x="320" y="292" font-size="15" font-weight="600">VAD → utterance segmenter</text><text x="320" y="311">cut at pauses, at most ~20–30 s</text>
+<text x="160" y="395" font-size="15" font-weight="600">Pass 1 · live</text><text x="160" y="416">streaming engine → volatile words</text>
+<text x="480" y="395" font-size="15" font-weight="600">Pass 2 · per utterance</text><text x="480" y="416">Parakeet v3 + vocabulary → final</text>
+<text x="320" y="504" font-size="15" font-weight="600">Speakers + sentence builder</text><text x="320" y="523">LS-EEND live, pyannote re-cluster</text>
+<text x="320" y="590" font-size="15" font-weight="600">Transcript store</text><text x="320" y="609">revisions, locked user edits</text>
+<text x="320" y="676" font-size="15" font-weight="600">LLM correction pass → event stream</text><text x="320" y="695">proposals and segment updates to the app</text>
+</g>
+<g stroke="currentColor" stroke-width="1.6" fill="none">
+<line x1="320" y1="64" x2="320" y2="94" marker-end="url(#ah2)"/>
+<line x1="320" y1="150" x2="320" y2="180" marker-end="url(#ah2)"/>
+<line x1="320" y1="236" x2="320" y2="266" marker-end="url(#ah2)"/>
+<path d="M280,322 L160,368" marker-end="url(#ah2)"/>
+<path d="M360,322 L480,368" marker-end="url(#ah2)"/>
+<path d="M160,432 L280,478" marker-end="url(#ah2)"/>
+<path d="M480,432 L360,478" marker-end="url(#ah2)"/>
+<line x1="320" y1="534" x2="320" y2="564" marker-end="url(#ah2)"/>
+<line x1="320" y1="620" x2="320" y2="650" marker-end="url(#ah2)"/>
+</g>
+<g fill="currentColor" font-size="12">
+<text x="196" y="340" text-anchor="end">audio frames</text>
+<text x="444" y="340">closed utterance</text>
+<text x="196" y="462" text-anchor="end">provisional</text>
+<text x="444" y="462">replaces provisional</text>
+</g>
+</svg>
+<figcaption>The live pass gives immediate text. The accurate pass replaces it when each utterance closes, adding the custom vocabulary and exact word timestamps.</figcaption>
+</figure>
+</div></section>
+
+<section id="data"><div class="wrap two">
+<div>
+<h2>The transcript is a document with revisions, not a log</h2>
+<p>Segments move from <code>volatile</code> to <code>final</code> to <code>revised</code>. User edits are locked, so reprocessing and the LLM never overwrite them. One JSON schema is shared by all platforms. A sentence is the replay unit: seek to its start, stop at its end.</p>
+<div class="code"><button class="copy" type="button" data-copy="schema">Copy</button>
+<pre><code id="schema">Recording   { id, sampleRate, duration, audioRef }
+Transcript  { recordingId, revision, vocabularyVersion, speakers[], segments[] }
+Segment     { id, speakerId, start, end, status: volatile|final|revised, locked, sentences[] }
+Sentence    { start, end, text, words[] }
+Word        { id, text, start, end, confidence, source: asr|user|correction|llm }
+Speaker     { id, label, embeddingCentroid }
+Vocabulary  { terms: [{ text, aliases[], weight }] }   // per user or project
+Correction  { id, wrong, right, exampleSpan, origin: user|llm, status: proposed|accepted|rejected }</code></pre></div>
+</div>
+<div>
+<h3>Public API, same shape on every platform</h3>
+<ul>
+<li><code>Session.start(source, options)</code> returns an async event stream: <code>AsyncStream</code> in Swift, <code>ReadableStream</code> in JS, <code>Flow</code> in Kotlin.</li>
+<li>Events: <code>segmentUpdated</code>, <code>segmentFinalized</code>, <code>speakerRelabeled</code>, <code>correctionProposed</code>, <code>progress</code>, <code>error</code>.</li>
+<li><code>transcribe(file, options)</code> returns the same event stream.</li>
+<li><code>vocabulary.add</code> / <code>remove</code>, <code>transcript.edit(span, text)</code>.</li>
+<li><code>corrections.propose(span, rightText)</code> returns candidates; <code>corrections.apply(candidates)</code>.</li>
+<li><code>ModelStore.ensure(models, progress)</code>: first-use download with local caching, checksums and versioning.</li>
+</ul>
+</div>
+</div></section>
+
+<section id="corrections"><div class="wrap two">
+<div>
+<h2>One correction fixes every occurrence</h2>
+<ol class="steps">
+<li><strong>The user fixes one span.</strong> For example, "fluid audio" becomes "FluidAudio". The span is locked.</li>
+<li><strong>The vocabulary learns it.</strong> "FluidAudio" is added, with "fluid audio" as an alias, so future recordings benefit too.</li>
+<li><strong>The system searches the whole recording.</strong> By text: exact, fuzzy and Dutch phonetic matches of the wrong form. By sound: CTC keyword spotting of the new term against the audio, which also finds places where it was misheard differently. The model output this needs is recomputed on demand, or cached at a few MB per hour.</li>
+<li><strong>Only the candidates are reprocessed</strong> with the accurate pass and the updated vocabulary, and the old and new words are compared.</li>
+<li><strong>The user reviews the changes,</strong> or changes above a confidence threshold are applied automatically. Locked segments are never touched.</li>
+</ol>
+</div>
+<div>
+<h3>LLM correction pass</h3>
+<ul>
+<li><strong>When:</strong> per finished block of a few minutes, with the previous block as context, and once more over the whole transcript at the end.</li>
+<li><strong>Input:</strong> segment text with word IDs and confidences, the vocabulary, and corrections accepted earlier.</li>
+<li><strong>Output:</strong> word-span replacements, <code>{ wordIds, replacement, reason }</code>, in a fixed schema. The LLM never rewrites text freely, so timestamps stay valid: replacement words take over the time span of the words they replace.</li>
+<li><strong>Targets:</strong> vocabulary terms the recognizer missed, inconsistent spelling of names, obvious homophone errors, and the casing and punctuation of English terms.</li>
+<li><strong>Flow:</strong> proposals go through the same accept/reject review as user corrections. An accepted proposal starts the same search for other occurrences.</li>
+<li><strong>Guardrails:</strong> locked segments are never touched; a proposal that changes too many words is rejected, as is one whose new words match the audio clearly worse than the old ones.</li>
+</ul>
+</div>
+</div></section>
+
+<section id="core"><div class="wrap">
+<h2>One Rust core, native inference on each platform</h2>
+<p>All pipeline logic lives in a portable Rust core, and the models run natively per platform. Speed and accuracy therefore match a separate build per platform, while behaviour is identical everywhere.</p>
+<div class="two">
+<div>
+<h3>A core that does no I/O</h3>
+<p>The core is a state machine with no threads, no async runtime, and no file or network access.</p>
+<ol>
+<li>The app feeds it audio and engine results.</li>
+<li>The core returns events plus work items: <code>RunAsr</code>, <code>RunDiarization</code>, <code>RunCtc</code>, <code>RunLlm</code>.</li>
+<li>The app runs each work item on its own engine and accelerator, and hands the result back.</li>
+</ol>
+<p>This keeps Rust async code out of the Swift and web bindings, and leaves threading, the Neural Engine or WebGPU, and background execution to each platform.</p>
+</div>
+<div>
+<h3>Engine contracts</h3>
+<table class="stack"><thead><tr><th>Contract</th><th>Shape</th><th>Use</th></tr></thead><tbody>
+<tr><td><code>Asr</code></td><td>audio + hotwords → words with times and confidence</td><td>Pass 1 and pass 2</td></tr>
+<tr><td><code>Ctc</code></td><td>audio → per-frame token scores (top few)</td><td>Vocabulary boost and acoustic search</td></tr>
+<tr><td><code>Vad</code>, <code>Segmentation</code>, <code>SpeakerEmbedding</code></td><td>raw model outputs</td><td>Clustering happens in the core</td></tr>
+<tr><td><code>Llm</code></td><td>prompt + JSON schema → JSON</td><td>Prompts and validation live in the core</td></tr>
+<tr><td><code>Storage</code></td><td>append-only audio and checkpoints</td><td>File system natively, OPFS in the browser</td></tr>
+</tbody></table>
+</div>
+</div>
+<h3>Crates and packages</h3>
+<table class="stack"><thead><tr><th>Package</th><th>Contents</th></tr></thead><tbody>
+<tr><td><strong>stt-core</strong> (Rust)</td><td>Data model and JSON schema; utterance segmentation; live/final stabilization; sentence builder; speaker clustering and relabeling; transcript revisions and locks; vocabulary; correction search (text, Dutch phonetic, CTC keyword spotting); LLM prompts and proposal validation; checkpoint format</td></tr>
+<tr><td><strong>stt-engines-native</strong> (Rust)</td><td>parakeet-rs (Parakeet v3, Nemotron 3.5, hotwords), Silero VAD and pyannote via ONNX Runtime, an LLM via llama.cpp. Used on Android and desktop, and for tests and CI on Linux</td></tr>
+<tr><td><strong>SttKit</strong> (Swift package)</td><td>xcframework via UniFFI, which also gives Kotlin for Android. Swift engines: FluidAudio (Parakeet v3, CTC model, pyannote, LS-EEND), DictationTranscriber, Foundation Models</td></tr>
+<tr><td><strong>npm package</strong> (WASM)</td><td>wasm-bindgen, running in a Web Worker with AudioWorklet input. TypeScript engines: onnxruntime-web on WebGPU (Parakeet v3, CTC, VAD, pyannote) and WebLLM. Worth testing: parakeet-rs compiled to WASM with its pure-Rust GPU backend, which would move web inference into Rust too</td></tr>
+</tbody></table>
+<h3>What we reuse, and the one piece we write</h3>
+<ul>
+<li><strong>parakeet-rs:</strong> Parakeet v3 and Nemotron 3.5 with hotword biasing, on Android and desktop.</li>
+<li><strong>FluidAudio:</strong> the Apple engines, and its Swift keyword-spotting code as the reference for our Rust version.</li>
+<li><strong>The CTC keyword spotter is ours to write.</strong> No Rust version exists. NVIDIA's method (CTC-WS) is small: a token tree plus dynamic programming over the model's per-frame scores. Writing it in the core makes vocabulary boosting and acoustic search identical on every platform.</li>
+<li><strong>sherpa-onnx:</strong> a fallback source of VAD and speaker models.</li>
+<li><strong>Dutch phonetic matching:</strong> a rule-based Dutch phonetic key in Rust, or a grapheme-to-phoneme model. Avoid espeak-ng because of its GPL license.</li>
+</ul>
+<p><strong>Consistency:</strong> one golden test set runs against every platform's engines in CI. Sentences, timestamps and corrections must match within set tolerances.</p>
+</div></section>
+
+<section id="spike"><div class="wrap">
+<h2>Spike: the shared core costs almost nothing, and Core ML hits NVIDIA's Dutch accuracy</h2>
+<p>Run on an M1 Max (64 GB), macOS 27.2, December 2026. Dutch data: FLEURS test, 364 utterances, 58 minutes.</p>
+<div class="two">
+<div>
+<h3>Rust core round trip: one hour of audio in 20 ms chunks</h3>
+<table class="stack"><thead><tr><th>Host</th><th>Per 20 ms chunk</th><th>Per hour of audio</th></tr></thead><tbody>
+<tr><td>Rust (native)</td><td>0.38 µs</td><td>0.07 s</td></tr>
+<tr><td>WASM in Node</td><td>0.92 µs</td><td>0.16 s</td></tr>
+<tr><td>WASM in the browser (Chromium)</td><td>0.9 µs</td><td>0.16 s</td></tr>
+<tr><td>Swift via UniFFI</td><td>4.3 µs</td><td>0.78 s</td></tr>
+</tbody></table>
+<p>All four hosts produced identical segments and words. The real-time budget per chunk is 20,000 µs, so even Swift uses about 0.02% of it.</p>
+</div>
+<div>
+<h3>Parakeet v3 on Dutch, through the core</h3>
+<table class="stack"><thead><tr><th>Engine</th><th>WER</th><th>Direct (whole file)</th><th>Speed</th><th>Memory</th></tr></thead><tbody>
+<tr class="pick"><td><strong>FluidAudio, Core ML</strong></td><td><strong>7.56%</strong></td><td>7.53%</td><td>66× real time</td><td>130 MB</td></tr>
+<tr><td>parakeet-rs, ONNX fp32, CPU</td><td><strong>7.56%</strong></td><td>7.61%</td><td>16× real time</td><td>2.9 GB</td></tr>
+<tr><td>parakeet-rs, ONNX fp16 (our conversion), CPU</td><td><strong>7.55%</strong></td><td>7.61%</td><td>11× real time*</td><td>4.6 GB*</td></tr>
+<tr><td><strong>Browser: ONNX fp16 on WebGPU</strong></td><td><strong>7.51%</strong></td><td>7.60%</td><td>39× real time</td><td></td></tr>
+<tr><td>parakeet-rs, ONNX int8, CPU</td><td>9.66%</td><td>9.41%</td><td>36× real time</td><td>1.5 GB</td></tr>
+</tbody></table>
+<p>NVIDIA publishes 7.48% for this set. Splitting at pauses with 4 s of left context costs almost nothing. *fp16 speed and memory on CPU don't mean much: ONNX Runtime's CPU backend converts fp16 back to fp32 at run time. The browser would run it on WebGPU.</p>
+</div>
+</div>
+<h3>What the spike showed</h3>
+<ul>
+<li><strong>The ONNX path matches Core ML; the published int8 export doesn't.</strong> The fp32 ONNX export scores 7.56% through the same Rust code and core, so the 2-point loss comes from that export's int8 quantization. <strong>Our own fp16 conversion keeps the full accuracy</strong> (7.55%; 359 of 364 transcripts identical to fp32) at half the size, 1.27 GB. It is the candidate model for the browser. Native CPU targets should use fp32 for now. Any future export gets the same check: within about 0.2 points of 7.56% on this test set.</li>
+<li><strong>The browser path works at full accuracy, through the same core.</strong> In Chromium 156 with onnxruntime-web on WebGPU (Apple GPU), the fp16 model driven by the core compiled to WASM scores 7.51% at 39× real time. It produces exactly the same segments and work items as the native hosts. The one-hour recording runs at 34× real time (7.63%), or 10× with the live pass. The decoder loop on WASM takes about a quarter of the time and is the next thing to speed up. Safari 27.2 gives character-for-character the same transcripts; its speed is not measured yet. Also not measured: the 1.27 GB first download over a real network.</li>
+<li><strong>Use native Core ML on Apple, not ONNX Runtime.</strong> parakeet-rs's own source notes that ONNX Runtime's CoreML provider is slower than CPU for Parakeet.</li>
+<li><strong>One hour works.</strong> 64 minutes of continuous audio ran at 59× real time with 8.0% WER (final pass only). With the live pass every 2 s it drops to 19× real time, so the live pass needs a capped window, or a streaming model, before it goes on an iPhone.</li>
+<li><strong>The VAD must be real.</strong> The stand-in energy segmenter lost half a sentence on quiet audio until it was fixed. Silero VAD as a work item stays in the design.</li>
+<li><strong>Not yet covered:</strong> iPhone, Safari speed, speaker identification, vocabulary boosting, the LLM pass, and our own recordings.</li>
+</ul>
+</div></section>
+
+<section id="risks"><div class="wrap">
+<h2>The biggest unknowns are Apple's Dutch LLM support and the cost of the shared core</h2>
+<table class="stack"><thead><tr><th>Risk</th><th>Mitigation</th></tr></thead><tbody>
+<tr><td>Foundation Models' Dutch support and device coverage (needs Apple Intelligence hardware, feature turned on)</td><td>Check <code>isSupported</code> in the spike; keep an open-model fallback</td></tr>
+<tr><td>First-use download: 0.5–1 GB for speech, plus the fallback LLM if used</td><td>Show progress, use DictationTranscriber until the download finishes, cache with versioning</td></tr>
+<tr><td>Licenses</td><td>Parakeet's CC-BY-4.0 needs attribution; review the OpenMDW-1.1 terms for Nemotron</td></tr>
+<tr><td>Web: WebGPU availability; WASM on CPU alone is slow for a 0.6B model</td><td>Detect support, show clear "not supported" states, test Safari early</td></tr>
+<tr><td>Shared-core cost: Rust skills, binding build pipelines, the keyword-spotter port</td><td>Core spike first; keep the platform engine code thin</td></tr>
+<tr><td>Core ML, ONNX and WebGPU versions of the same model give slightly different output</td><td>Measure with the golden test set; set tolerances</td></tr>
+<tr><td>Dutch/English mixing within one sentence is untested</td><td>Accepted as a should; covered by a few test samples</td></tr>
+</tbody></table>
+</div></section>
+
+<section id="evaluation"><div class="wrap two">
+<div>
+<h2>First spike: measure on our own recordings, and prove the core</h2>
+<ul>
+<li><strong>Test set:</strong> our own meeting and interview recordings at 44.1 kHz+, including a meeting of over 1 hour with 5+ speakers and a few Dutch/English mixed samples. Add FLEURS-nl, Common Voice-nl, and the Spoken Dutch Corpus (CGN) if licensed.</li>
+<li><strong>Accuracy:</strong> word error rate, word and sentence timestamp error, speaker error rate.</li>
+<li><strong>Performance:</strong> speed relative to real time and peak memory on iPhone (A17/A18) and M-series Macs; battery and heat over a 1-hour live session.</li>
+<li><strong>Corrections:</strong> how often vocabulary terms come out right; precision and recall of LLM proposals.</li>
+</ul>
+</div>
+<div>
+<h3>What to compare</h3>
+<ul>
+<li>Parakeet v3 on each runtime: FluidAudio (Core ML), parakeet-rs (ONNX), onnxruntime-web (WebGPU).</li>
+<li>Whisper large-v3-turbo (WhisperKit), Apple DictationTranscriber, and Nemotron 3.5 streaming (parakeet-rs).</li>
+<li>A minimal <code>stt-core</code> exposed through UniFFI and WASM, to prove the work-item round trip and measure its overhead on iPhone and in Chrome and Safari.</li>
+<li>Foundation Models' Dutch support and correction quality, against one open fallback model.</li>
+</ul>
+</div>
+</div></section>
+
+<section id="sources"><div class="wrap">
+<h2>Sources</h2>
+<div class="two src">
+<div>
+<h3>Models</h3>
+<ul>
+<li><a href="https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3">Parakeet TDT 0.6B v3 model card</a></li>
+<li><a href="https://arxiv.org/pdf/2509.14128">Canary-1B-v2 and Parakeet-TDT-0.6B-v3 paper</a></li>
+<li><a href="https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b">Nemotron 3.5 ASR streaming model card</a></li>
+<li><a href="https://mistral.ai/news/voxtral-transcribe-2">Voxtral Transcribe 2 announcement</a></li>
+<li><a href="https://huggingface.co/mistralai/Voxtral-Mini-4B-Realtime-2602">Voxtral Mini 4B Realtime model card</a></li>
+<li><a href="https://docs.mistral.ai/models/voxtral-mini-transcribe-realtime">Voxtral deprecation notice</a></li>
+<li><a href="https://arxiv.org/pdf/2508.08684v3">Dutch ASR comparison (Welzijn.AI study)</a></li>
+<li><a href="https://huggingface.co/codesparktech/vlotspraak-dutch-asr">Vlotspraak Dutch Whisper fine-tune (self-reported)</a></li>
+</ul>
+<h3>Apple</h3>
+<ul>
+<li><a href="https://developer.apple.com/videos/play/wwdc2025/277/">WWDC25: SpeechAnalyzer</a></li>
+<li><a href="https://developer.apple.com/documentation/speech/dictationtranscriber">DictationTranscriber documentation</a></li>
+<li><a href="https://developer.apple.com/forums/thread/801877">Contextual strings only work with DictationTranscriber</a></li>
+<li><a href="https://developer.apple.com/forums/thread/795798">audioTimeRange behaviour</a></li>
+<li><a href="https://developer.apple.com/wwdc26/guides/apple-intelligence/">Apple Intelligence for developers (WWDC26)</a></li>
+<li><a href="https://www.macobserver.com/tips/round-ups/apple-intelligence-managed-environment-what-apple-published/">Apple Intelligence languages in iOS 27 (secondary source)</a></li>
+<li><a href="https://developer.apple.com/forums/thread/805378">Foundation Models language restriction (older report)</a></li>
+</ul>
+</div>
+<div>
+<h3>Runtimes and SDKs</h3>
+<ul>
+<li><a href="https://github.com/FluidInference/FluidAudio">FluidAudio</a> and its <a href="https://docs.fluidinference.com/asr/custom-vocabulary.md">custom vocabulary docs</a></li>
+<li><a href="https://docs.rs/crate/parakeet-rs">parakeet-rs</a></li>
+<li><a href="https://k2-fsa.github.io/sherpa/onnx/">sherpa-onnx</a>, its <a href="https://csukuangfj.github.io/sherpa/onnx/hotwords/index.html">hotwords docs</a> and <a href="https://docs.rs/sherpa-onnx">Rust bindings</a></li>
+<li><a href="https://github.com/argmaxinc/WhisperKit">WhisperKit</a> and <a href="https://www.argmaxinc.com/blog/speakerkit">SpeakerKit</a></li>
+<li><a href="https://github.com/huggingface/transformers.js/issues/1590">transformers.js WebGPU timestamp issue</a></li>
+<li><a href="https://www.remotion.dev/docs/whisper-webgpu">Remotion whisper-webgpu</a></li>
+<li><a href="https://huggingface.co/Olicorne/parakeet-tdt-0.6b-v3-ultra-onnx">Parakeet v3 ONNX for the browser</a> and <a href="https://huggingface.co/striimit/parakeet-tdt-0.6b-v3-webgpu">for WebGPU</a></li>
+<li><a href="https://huggingface.co/spaces/shreyask/Voxtral-Mini-Realtime-WebGPU">Voxtral Realtime WebGPU demo</a> and <a href="https://huggingface.co/mlx-community/Voxtral-Mini-4B-Realtime-2602-fp16">MLX build</a></li>
+</ul>
+<h3>Vocabulary biasing</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2406.07096">CTC-based word spotter (CTC-WS)</a></li>
+<li><a href="https://arxiv.org/pdf/2605.18222">Streaming extension of CTC-WS</a></li>
+</ul>
+</div>
+</div>
+</div></section>
+</main>
+
+<footer><div class="wrap">Figures come from model cards, papers and vendor documentation as of December 2026, plus one check run on macOS 27.2. Our own benchmark in the evaluation spike replaces them.</div></footer>
+
+<script>
+{
+  for (const b of document.querySelectorAll('.copy')) {
+    b.addEventListener('click', () => {
+      const t = document.getElementById(b.dataset.copy).textContent;
+      navigator.clipboard.writeText(t).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1500); })
+        .catch(() => { b.textContent = 'Copy failed'; setTimeout(() => { b.textContent = 'Copy'; }, 1500); });
+    });
+  }
+}
+</script>
+</body>
+</html>

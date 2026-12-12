@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Parakeet v3 fp16 on WebGPU</title>
+<style>body { font: 14px/1.4 system-ui, sans-serif; margin: 2em; } pre { white-space: pre-wrap; }</style>
+</head>
+<body>
+<h1>Parakeet v3 fp16 on WebGPU: Dutch FLEURS</h1>
+<pre id="log"></pre>
+<script type="module">
+// Mel features (nemo128) and the TDT decoder run on WASM; the encoder runs on WebGPU.
+// Query: ?mode=direct|core|concat &limit=N &model=parakeet-v3-onnx-fp16 &ep=webgpu|wasm &out=<results name>
+//   direct: each utterance as one file (no core)
+//   core:   each utterance streamed through stt-core (WASM) in 20 ms chunks; &direct=1 adds the direct pass
+//   concat: all utterances joined with &gap=1 s of silence into one stream through stt-core; &live=1 adds the live pass
+import * as ort from '../web/node_modules/onnxruntime-web/dist/ort.all.min.mjs';
+import initCore, { WasmCore, defaultConfig } from '../core/stt-wasm/pkg-web/stt_wasm.js';
+
+const q = new URLSearchParams(location.search);
+const mode = q.get('mode') || 'direct';
+const limit = Number(q.get('limit') || 1e9);
+const modelDir = '../models/' + (q.get('model') || 'parakeet-v3-onnx-fp16');
+const ep = q.get('ep') || 'webgpu';
+const outName = q.get('out') || `webgpu-${mode}`;
+const logEl = document.getElementById('log');
+const log = (s) => { logEl.textContent += s + '\n'; fetch('/log', { method: 'POST', body: s }); };
+const post = (url, obj) => fetch(`${url}?out=${outName}`, { method: 'POST', body: JSON.stringify(obj) });
+const FRAME_S = 0.08; // encoder frame: 10 ms hop × subsampling 8
+
+ort.env.wasm.wasmPaths = location.origin + '/web/node_modules/onnxruntime-web/dist/';
+ort.env.wasm.numThreads = Math.min(8, navigator.hardwareConcurrency || 4);
+
+function readWav(buf) {
+  const v = new DataView(buf);
+  let off = 12, fmt = 1, bits = 16, data = null;
+  while (off + 8 <= v.byteLength) {
+    const id = String.fromCharCode(...new Uint8Array(buf, off, 4)), size = v.getUint32(off + 4, true);
+    if (id === 'fmt ') { fmt = v.getUint16(off + 8, true); bits = v.getUint16(off + 22, true); }
+    if (id === 'data') { data = [off + 8, size]; break; }
+    off += 8 + size + (size & 1);
+  }
+  const [start, size] = data;
+  if (fmt === 3 && bits === 32) return new Float32Array(buf.slice(start, start + size));
+  const n = size / 2, out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = v.getInt16(start + 2 * i, true) / 32768;
+  return out;
+}
+
+async function main() {
+  const adapter = navigator.gpu && (await navigator.gpu.requestAdapter());
+  const gpu = adapter ? `${adapter.info?.vendor || '?'} ${adapter.info?.architecture || ''}`.trim() : 'none';
+  log(`${navigator.userAgent}\nWebGPU adapter: ${gpu}; encoder EP: ${ep}`);
+
+  const vocab = (await (await fetch(modelDir + '/vocab.txt')).text()).trim().split('\n')
+    .map((l) => l.slice(0, l.lastIndexOf(' ')));
+  const blank = vocab.length - 1, V = vocab.length;
+
+  let t = performance.now();
+  const pre = await ort.InferenceSession.create('../models/parakeet-v3-onnx/nemo128.onnx', { executionProviders: ['wasm'] });
+  const enc = await ort.InferenceSession.create(modelDir + '/encoder-model.onnx', {
+    executionProviders: [ep],
+    externalData: [{ path: 'encoder-model.onnx.data', data: modelDir + '/encoder-model.onnx.data' }],
+  });
+  const dec = await ort.InferenceSession.create('../models/parakeet-v3-onnx-fp32/decoder_joint-model.onnx', { executionProviders: ['wasm'] });
+  const loadS = (performance.now() - t) / 1000;
+  log(`models loaded in ${loadS.toFixed(1)}s`);
+
+  async function transcribe(audio) {
+    const times = {};
+    let t0 = performance.now();
+    const p = await pre.run({
+      waveforms: new ort.Tensor('float32', audio, [1, audio.length]),
+      waveforms_lens: new ort.Tensor('int64', BigInt64Array.from([BigInt(audio.length)]), [1]),
+    });
+    times.pre = performance.now() - t0; t0 = performance.now();
+    const e = await enc.run({ audio_signal: p.features, length: p.features_lens });
+    const [, D, T] = e.outputs.dims;
+    const encData = await e.outputs.getData();
+    const frames = Number((await e.encoded_lengths.getData())[0]);
+    times.enc = performance.now() - t0; t0 = performance.now();
+
+    // TDT greedy decoding: one decoder+joint step per frame, durations 0..4 decide the jump.
+    let s1 = new ort.Tensor('float32', new Float32Array(2 * 640), [2, 1, 640]);
+    let s2 = new ort.Tensor('float32', new Float32Array(2 * 640), [2, 1, 640]);
+    let last = blank, emitted = 0, tt = 0;
+    const tokens = [], frame = new Float32Array(D);
+    const tlen = new ort.Tensor('int32', Int32Array.from([1]), [1]);
+    while (tt < frames) {
+      for (let c = 0; c < D; c++) frame[c] = encData[c * T + tt];
+      const o = await dec.run({
+        encoder_outputs: new ort.Tensor('float32', frame, [1, D, 1]),
+        targets: new ort.Tensor('int32', Int32Array.from([last]), [1, 1]),
+        target_length: tlen, input_states_1: s1, input_states_2: s2,
+      });
+      const logits = o.outputs.data;
+      let tok = 0, dur = 0;
+      for (let i = 1; i < V; i++) if (logits[i] > logits[tok]) tok = i;
+      for (let i = V + 1; i < logits.length; i++) if (logits[i] > logits[V + dur]) dur = i - V;
+      if (tok !== blank) {
+        let sum = 0;
+        for (let i = 0; i < V; i++) sum += Math.exp(logits[i] - logits[tok]);
+        tokens.push({ id: tok, start: tt * FRAME_S, end: (tt + Math.max(dur, 1)) * FRAME_S, confidence: 1 / sum });
+        last = tok; s1 = o.output_states_1; s2 = o.output_states_2; emitted++;
+      }
+      if (dur > 0) { tt += dur; emitted = 0; }
+      else if (tok === blank || emitted >= 10) { tt += 1; emitted = 0; }
+    }
+    times.dec = performance.now() - t0;
+    const text = tokens.map((t) => vocab[t.id]).join('').replaceAll('▁', ' ').trim();
+    return { text, times, tokens };
+  }
+
+  // The engine adapter for stt-core: SentencePiece tokens with times relative to the slice.
+  const tot = { audio: 0, pre: 0, enc: 0, dec: 0, core: 0 };
+  async function runJob(job, audio) {
+    const end = Math.min(job.end_sample, audio.length), start = Math.min(job.context_start_sample, end);
+    const r = await transcribe(audio.subarray(start, end));
+    tot.pre += r.times.pre / 1000; tot.enc += r.times.enc / 1000; tot.dec += r.times.dec / 1000;
+    return { kind: 'SentencePiece',
+      tokens: r.tokens.map((t) => ({ text: vocab[t.id], start: t.start, end: t.end, confidence: t.confidence })) };
+  }
+
+  // Drives one WasmCore over a whole audio buffer, like the Rust and Swift drivers.
+  async function runCore(audio, live) {
+    const cfg = defaultConfig();
+    if (!live) cfg.live_interval_ms = 0;
+    const core = new WasmCore(cfg);
+    const finals = [];
+    let jobs = 0, liveJobs = 0;
+    const timed = (f) => { const t0 = performance.now(); const r = f(); tot.core += (performance.now() - t0) / 1000; return r; };
+    async function handle(outs) {
+      const queue = [...outs];
+      while (queue.length) {
+        const o = queue.pop();
+        if (o.type === 'RunAsr') {
+          jobs++; if (o.job.pass === 'Live') liveJobs++;
+          const res = await runJob(o.job, audio);
+          queue.push(...timed(() => core.submitAsr(o.job.job_id, res)));
+        } else if (o.type === 'SegmentFinalized') finals.push(o.segment);
+      }
+    }
+    for (let i = 0; i < audio.length; i += 320) await handle(timed(() => core.pushAudio(audio.subarray(i, i + 320))));
+    await handle(timed(() => core.finish()));
+    core.free();
+    finals.sort((a, b) => a.id - b.id);
+    const sentences = finals.flatMap((s) => s.sentences);
+    return { jobs, liveJobs, finals, sentences, text: sentences.map((s) => s.text).join(' ') };
+  }
+  await initCore();
+
+  const rows = (await (await fetch('../data/fleurs-nl/test.tsv')).text()).trim().split('\n')
+    .map((l) => l.split('\t')).filter((c) => c.length >= 4).slice(0, limit);
+
+  // Warm-up (shader compilation) is timed separately.
+  t = performance.now();
+  await transcribe(new Float32Array(16000 * 5));
+  const warmS = (performance.now() - t) / 1000;
+  log(`warm-up ${warmS.toFixed(1)}s`);
+
+  const loadWav = async (file) => readWav(await (await fetch('../data/fleurs-nl/test/' + file)).arrayBuffer());
+  const engineS = () => tot.pre + tot.enc + tot.dec;
+  const base = { browser: navigator.userAgent, gpu, ep, mode, load_s: loadS, warmup_s: warmS };
+
+  if (mode === 'concat') {
+    const gap = Number(q.get('gap') || 1), live = q.get('live') === '1';
+    const parts = [];
+    for (const [, file] of rows) parts.push(await loadWav(file));
+    const gapN = Math.round(gap * 16000);
+    const audio = new Float32Array(parts.reduce((n, p) => n + p.length + gapN, 0));
+    let off = 0;
+    for (const p of parts) { audio.set(p, off); off += p.length + gapN; }
+    tot.audio = audio.length / 16000;
+    log(`concatenated ${rows.length} utterances: ${(tot.audio / 60).toFixed(1)} min${live ? ', live pass on' : ''}`);
+    const t0 = performance.now();
+    const r = await runCore(audio, live);
+    const wall = (performance.now() - t0) / 1000;
+    const maxSeg = Math.max(...r.finals.map((s) => s.end - s.start));
+    const summary = { ...base, live, audio_s: tot.audio, wall_s: wall, engine_s: engineS(), pre_s: tot.pre, enc_s: tot.enc,
+      dec_s: tot.dec, core_s: tot.core, rtfx: tot.audio / wall, jobs: r.jobs, live_jobs: r.liveJobs,
+      final_segments: r.finals.length, max_segment_s: maxSeg, ref: rows.map((c) => c[2]).join(' '), hyp: r.text };
+    await post('/done', summary);
+    log(`audio ${(tot.audio / 60).toFixed(1)} min, wall ${wall.toFixed(1)}s (${(tot.audio / wall).toFixed(1)}× real time), ` +
+      `engine ${engineS().toFixed(1)}s, core ${tot.core.toFixed(2)}s, ${r.jobs} jobs, ${r.finals.length} segments, max ${maxSeg.toFixed(1)}s`);
+    log('done');
+    return;
+  }
+
+  let directS = 0;
+  for (const [n, [, file, raw, norm]] of rows.entries()) {
+    const audio = await loadWav(file);
+    const audioS = audio.length / 16000;
+    tot.audio += audioS;
+    const rec = { id: file, ref: raw, ref_norm: norm, audio_s: audioS };
+    if (mode === 'core') {
+      const e0 = engineS(), c0 = tot.core;
+      const r = await runCore(audio, false);
+      Object.assign(rec, { hyp: r.text, engine_s: engineS() - e0, core_s: tot.core - c0, segments: r.finals.length,
+        jobs: r.jobs, sentences: r.sentences.map((s) => ({ start: s.start, end: s.end, text: s.text })) });
+    }
+    if (mode === 'direct' || q.get('direct') === '1') {
+      const t0 = performance.now();
+      const r = await transcribe(audio);
+      directS += (performance.now() - t0) / 1000;
+      if (mode === 'direct') {
+        tot.pre += r.times.pre / 1000; tot.enc += r.times.enc / 1000; tot.dec += r.times.dec / 1000;
+        Object.assign(rec, { hyp: r.text, engine_s: (r.times.pre + r.times.enc + r.times.dec) / 1000,
+          pre_s: r.times.pre / 1000, enc_s: r.times.enc / 1000, dec_s: r.times.dec / 1000 });
+      } else rec.hyp_direct = r.text;
+    }
+    await post('/result', rec);
+    if ((n + 1) % 25 === 0 || n + 1 === rows.length)
+      log(`${n + 1}/${rows.length}  encoder ${(tot.audio / tot.enc).toFixed(0)}× real time, total ${(tot.audio / engineS()).toFixed(0)}×`);
+  }
+  const summary = { ...base, utterances: rows.length, audio_s: tot.audio, engine_s: engineS(), pre_s: tot.pre, enc_s: tot.enc,
+    dec_s: tot.dec, core_s: tot.core, direct_s: directS, rtfx_encoder: tot.audio / tot.enc, rtfx_total: tot.audio / engineS() };
+  await post('/done', summary);
+  log('done');
+}
+main().catch((e) => { log('ERROR ' + (e && e.stack || e)); post('/done', { error: String(e) }); });
+</script>
+</body>
+</html>

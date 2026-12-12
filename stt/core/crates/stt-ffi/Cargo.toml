@@ -1,0 +1,13 @@
+[package]
+name = "stt-ffi"
+description = "Packages stt-core with its UniFFI exports as a static library for Swift (and later Kotlin)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["staticlib", "cdylib", "lib"]
+
+[dependencies]
+stt-core = { workspace = true, features = ["uniffi"] }

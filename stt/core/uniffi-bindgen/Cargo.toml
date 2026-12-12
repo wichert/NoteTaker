@@ -1,0 +1,12 @@
+[package]
+name = "uniffi-bindgen"
+edition.workspace = true
+version.workspace = true
+publish = false
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "main.rs"
+
+[dependencies]
+uniffi = { workspace = true, features = ["cli"] }

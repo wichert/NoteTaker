@@ -1,0 +1,20 @@
+[package]
+name = "stt-wasm"
+description = "WebAssembly bindings for stt-core"
+# Literal fields: wasm-pack 0.10 cannot read workspace inheritance.
+edition = "2021"
+version = "0.1.0"
+license = "Apache-2.0"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+stt-core = { path = "../stt-core" }
+serde = "1"
+serde-wasm-bindgen = "0.6"
+wasm-bindgen = "0.2"
+
+[package.metadata.wasm-pack.profile.release]
+# The wasm-opt bundled with wasm-pack 0.10 cannot parse modern WASM.
+wasm-opt = false

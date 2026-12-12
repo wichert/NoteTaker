@@ -1,0 +1,26 @@
+# Build output
+target/
+.build/
+build/
+DerivedData/
+*.xcframework
+stt/apple/SttKit/Sources/SttCoreBindings/stt_core.swift
+node_modules/
+pkg-node/
+pkg-web/
+
+# Xcode user state
+xcuserdata/
+*.xcuserstate
+.swiftpm/
+
+# Downloaded models and evaluation audio (never committed)
+models/
+eval/data/
+eval/recordings/**
+!eval/recordings/README.md
+eval/results/
+
+.DS_Store
+__pycache__/
+research/spike/apple/AppleBench/Sources/SttKit/stt_core.swift

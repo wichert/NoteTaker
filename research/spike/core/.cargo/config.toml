@@ -1,0 +1,7 @@
+# The prebuilt ONNX Runtime (ort) references ___isPlatformVersionAtLeast from clang's
+# runtime, which rustc's -nodefaultlibs link line leaves out.
+[target.aarch64-apple-darwin]
+rustflags = ["-C", "link-arg=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang/21/lib/darwin/libclang_rt.osx.a"]
+
+[env]
+MACOSX_DEPLOYMENT_TARGET = "14.0"

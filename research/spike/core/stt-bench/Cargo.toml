@@ -1,0 +1,19 @@
+[package]
+name = "stt-bench"
+description = "Native host for stt-core: round-trip benchmark and Parakeet v3 (ONNX) engine"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = []
+parakeet = ["dep:parakeet-rs", "dep:hound"]
+coreml = ["parakeet", "parakeet-rs/coreml"]
+
+[dependencies]
+stt-core = { path = "../stt-core" }
+anyhow = "1"
+serde_json = "1"
+parakeet-rs = { version = "0.5", optional = true }
+hound = { version = "3.5", optional = true }

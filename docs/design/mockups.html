@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Note Taker (Notulist): macOS mockups</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css">
+<style>
+:root{--radius:8px;--border:rgba(0,0,0,.08);--border-strong:rgba(0,0,0,.18);--surface-1:#fafaf8;--surface-2:#fff;--surface-popover:#fff;--bg-neutral:#f1efe8;--fill-ghost-selected:rgba(0,0,0,.08);--text-primary:rgba(0,0,0,.9);--text-secondary:rgba(0,0,0,.6);--text-muted:rgba(0,0,0,.45);--text-accent:#185fa5;--fill-accent:#378add;--bg-accent:#e6f1fb;--text-danger:#a32d2d;--fill-danger:#e24b4a;--fill-primary:#191919;--on-primary:#fff;--solid-muted:#b4b2a9;--bg-highlight:#fac77566}
+@media (prefers-color-scheme:dark){:root{--border:rgba(255,255,255,.08);--border-strong:rgba(255,255,255,.2);--surface-1:#191919;--surface-2:#1f1f1f;--surface-popover:#303030;--bg-neutral:#2c2c2a;--fill-ghost-selected:rgba(255,255,255,.12);--text-primary:rgba(255,255,255,.93);--text-secondary:rgba(255,255,255,.6);--text-muted:rgba(255,255,255,.45);--text-accent:#85b7eb;--bg-accent:#0c447c;--text-danger:#f09595;--fill-primary:#efefef;--on-primary:#191919}}
+body{font:14px/1.5 -apple-system,system-ui,sans-serif;color:var(--text-primary);background:var(--surface-1);max-width:760px;margin:2rem auto;padding:0 1rem}
+h1{font-size:22px;font-weight:500} p.lead{color:var(--text-secondary)}
+.win{border:0.5px solid var(--border-strong);border-radius:12px;background:var(--surface-2);overflow:hidden;margin:0 0 1.75rem}
+.bar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:0.5px solid var(--border);font-size:13px}
+.dot{width:11px;height:11px;border-radius:50%;background:var(--bg-neutral);border:0.5px solid var(--border-strong)}
+.cap{font-size:12px;color:var(--text-secondary);margin:0 0 6px}
+.side{width:190px;border-right:0.5px solid var(--border);background:var(--surface-1);padding:10px 8px;font-size:13px}
+.item{padding:7px 8px;border-radius:var(--radius);margin-bottom:2px}
+.sel{background:var(--fill-ghost-selected)}
+.meta{font-size:11px;color:var(--text-secondary)}
+.spk{font-size:12px;font-weight:500;margin:12px 0 2px}
+.t{font-size:14px;line-height:1.6;margin:0}
+.ts{font-size:11px;color:var(--text-muted);margin-left:6px;font-weight:400}
+.chip{display:inline-block;font-size:11px;padding:2px 8px;border-radius:var(--radius);background:var(--bg-neutral);color:var(--text-secondary);margin-right:4px}
+.btn{font-size:12px;padding:4px 10px;border:0.5px solid var(--border-strong);border-radius:var(--radius);display:inline-flex;align-items:center;gap:4px}
+.pri{background:var(--fill-primary);color:var(--on-primary);border-color:transparent}
+</style>
+</head>
+<body>
+<h1>Note Taker (Notulist): macOS mockups</h1>
+<p class="lead">Principles: plain words with no engine terms, one clear action per screen, every fix reviewable and reversible, privacy said once and plainly. Dutch first; English via String Catalogs.</p>
+
+<p class="cap">1 · Bibliotheek en verslag: klik een zin om hem af te spelen</p>
+<div class="win">
+  <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span style="flex:1"></span><span class="btn"><i class="ti ti-upload" aria-hidden="true"></i>Importeren</span><span class="btn pri"><i class="ti ti-microphone" aria-hidden="true"></i>Opnemen</span></div>
+  <div style="display:flex;min-height:330px">
+    <div class="side">
+      <div style="display:flex;align-items:center;gap:6px;padding:4px 8px 10px;color:var(--text-secondary)"><i class="ti ti-search" aria-hidden="true"></i><span style="font-size:12px">Zoeken</span></div>
+      <div class="item sel">Projectoverleg Q1<div class="meta">Vandaag · 52 min</div></div>
+      <div class="item">Interview gemeente<div class="meta">Gisteren · 38 min</div></div>
+      <div class="item">Teamdag notities<div class="meta">10 dec · 1 u 24 min</div></div>
+      <div style="font-size:11px;color:var(--text-muted);padding:12px 8px 4px">Woordenlijsten</div>
+      <div class="item"><i class="ti ti-book" aria-hidden="true"></i> Project Alfa</div>
+    </div>
+    <div style="flex:1;padding:14px 18px;min-width:0">
+      <div style="font-size:18px;font-weight:500">Projectoverleg Q1</div>
+      <div style="margin:4px 0 10px"><span class="chip">Vandaag 10:02</span><span class="chip">52 min</span><span class="chip">3 sprekers</span></div>
+      <div style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--bg-neutral);border-radius:var(--radius);font-size:12px">
+        <i class="ti ti-player-pause" style="font-size:18px" aria-hidden="true"></i>
+        <span>04:12</span><div style="flex:1;height:4px;border-radius:2px;background:var(--border-strong)"><div style="width:8%;height:4px;border-radius:2px;background:var(--fill-accent)"></div></div><span>52:07</span>
+      </div>
+      <p class="spk">Anna<span class="ts">04:05</span></p>
+      <p class="t">Goedemorgen allemaal. <span style="background:var(--bg-accent);border-radius:4px;padding:0 2px">We beginnen met de planning voor het eerste kwartaal.</span> Daarna kijken we naar het budget.</p>
+      <p class="spk">Pieter<span class="ts">04:19</span></p>
+      <p class="t">Prima. Ik heb de cijfers van FluidAudio meegenomen, die sturen we vandaag nog rond.</p>
+      <p class="spk">Spreker 3<span class="ts">04:31</span> <span style="font-size:11px;color:var(--text-accent);font-weight:400">Naam geven</span></p>
+      <p class="t">Moeten we de deadline van maart niet nog eens bespreken?</p>
+    </div>
+  </div>
+</div>
+
+<p class="cap">2 · Opnemen: tekst verschijnt terwijl er gesproken wordt</p>
+<div class="win">
+  <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span style="flex:1"></span>
+    <span style="display:inline-flex;align-items:center;gap:6px;color:var(--text-danger)"><span style="width:9px;height:9px;border-radius:50%;background:var(--fill-danger)"></span>Opname 12:04</span>
+    <span class="btn"><i class="ti ti-player-pause" aria-hidden="true"></i>Pauze</span><span class="btn pri"><i class="ti ti-player-stop" aria-hidden="true"></i>Stoppen</span></div>
+  <div style="padding:14px 18px">
+    <div style="display:flex;align-items:flex-end;gap:2px;height:22px;margin-bottom:6px" aria-hidden="true">
+      <div style="width:3px;height:30%;background:var(--solid-muted)"></div><div style="width:3px;height:70%;background:var(--solid-muted)"></div><div style="width:3px;height:45%;background:var(--solid-muted)"></div><div style="width:3px;height:90%;background:var(--solid-muted)"></div><div style="width:3px;height:55%;background:var(--solid-muted)"></div><div style="width:3px;height:35%;background:var(--solid-muted)"></div><div style="width:3px;height:80%;background:var(--solid-muted)"></div><div style="width:3px;height:40%;background:var(--solid-muted)"></div>
+    </div>
+    <p class="spk">Spreker 1<span class="ts">11:40</span></p>
+    <p class="t">Dan stel ik voor dat we de lancering een week opschuiven.</p>
+    <p class="spk">Spreker 2<span class="ts">11:52</span></p>
+    <p class="t">Dat lijkt me verstandig. <span style="color:var(--text-muted)">Kunnen we dat dan ook aan de klant …</span></p>
+    <p class="meta" style="margin-top:12px"><i class="ti ti-lock" aria-hidden="true"></i> Alles blijft op deze Mac</p>
+  </div>
+</div>
+
+<p class="cap">3 · Een fout overal verbeteren</p>
+<div class="win">
+  <div style="padding:14px 18px">
+    <p class="t">Ik heb de cijfers van <span style="background:var(--bg-highlight);border-radius:3px;padding:0 2px">fluid audio</span> meegenomen, die sturen we vandaag nog rond.</p>
+    <div style="margin:10px 0 0 40px;max-width:400px;border:0.5px solid var(--border-strong);border-radius:12px;background:var(--surface-popover);padding:12px 14px;font-size:13px">
+      <div style="margin-bottom:6px;color:var(--text-secondary)">Verbeteren naar</div>
+      <div style="border:0.5px solid var(--border-strong);border-radius:var(--radius);padding:6px 8px;margin-bottom:10px">FluidAudio</div>
+      <div style="font-weight:500;margin-bottom:6px">Ook gevonden op 5 andere plekken</div>
+      <div style="display:flex;gap:8px;align-items:center;padding:4px 0"><i class="ti ti-square-check" aria-hidden="true"></i><i class="ti ti-player-play" aria-hidden="true"></i><span>08:31 · "…met <u>fluid audio</u> gewerkt…"</span></div>
+      <div style="display:flex;gap:8px;align-items:center;padding:4px 0"><i class="ti ti-square-check" aria-hidden="true"></i><i class="ti ti-player-play" aria-hidden="true"></i><span>17:02 · "…de <u>flu idee</u> versie…"</span></div>
+      <div style="display:flex;gap:8px;align-items:center;padding:4px 0;color:var(--text-secondary)"><i class="ti ti-square" aria-hidden="true"></i><i class="ti ti-player-play" aria-hidden="true"></i><span>23:47 · "…<u>fluïde audio</u> in de zaal…"</span></div>
+      <div class="meta" style="margin:6px 0 10px">en nog 2 · FluidAudio wordt onthouden voor volgende opnames</div>
+      <div style="display:flex;gap:8px;justify-content:flex-end"><span class="btn">Alleen hier</span><span class="btn pri">4 plekken verbeteren</span></div>
+    </div>
+  </div>
+</div>
+
+<p class="cap">4 · Suggesties na afloop</p>
+<div class="win">
+  <div style="padding:14px 18px;font-size:13px">
+    <div style="font-weight:500;margin-bottom:8px"><i class="ti ti-sparkles" aria-hidden="true"></i> 3 suggesties</div>
+    <div style="border:0.5px solid var(--border);border-radius:var(--radius);padding:10px 12px;margin-bottom:8px">
+      <div><s style="color:var(--text-secondary)">Kees</s> → <b style="font-weight:500">Cees</b> <span class="meta">· zo gespeld in de rest van het verslag</span></div>
+      <div style="display:flex;gap:8px;margin-top:8px"><span class="btn"><i class="ti ti-player-play" aria-hidden="true"></i>Beluisteren</span><span style="flex:1"></span><span class="btn">Negeren</span><span class="btn pri">Overnemen</span></div>
+    </div>
+    <div style="border:0.5px solid var(--border);border-radius:var(--radius);padding:10px 12px">
+      <div><s style="color:var(--text-secondary)">de deadline van maar</s> → <b style="font-weight:500">de deadline van maart</b></div>
+      <div style="display:flex;gap:8px;margin-top:8px"><span class="btn"><i class="ti ti-player-play" aria-hidden="true"></i>Beluisteren</span><span style="flex:1"></span><span class="btn">Negeren</span><span class="btn pri">Overnemen</span></div>
+    </div>
+  </div>
+</div>
+
+<p class="cap">5 · Eerste keer starten</p>
+<div class="win">
+  <div style="padding:28px 18px;text-align:center">
+    <i class="ti ti-microphone" style="font-size:24px" aria-hidden="true"></i>
+    <div style="font-size:18px;font-weight:500;margin:8px 0 4px">Notulist klaarmaken</div>
+    <div style="font-size:13px;color:var(--text-secondary);margin-bottom:14px">Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten je Mac nooit.</div>
+    <div style="max-width:320px;margin:0 auto;height:6px;border-radius:3px;background:var(--bg-neutral)"><div style="width:62%;height:6px;border-radius:3px;background:var(--fill-accent)"></div></div>
+    <div class="meta" style="margin-top:6px">Spraakherkenning downloaden · nog ongeveer 1 minuut</div>
+    <div style="margin-top:14px"><span class="btn">Toestemming microfoon geven</span></div>
+  </div>
+</div>
+</body>
+</html>

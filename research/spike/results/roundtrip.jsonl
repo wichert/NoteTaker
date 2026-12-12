@@ -1,0 +1,9 @@
+{"audio_minutes":60,"final_segments":502,"host":"rust-native","jobs":1931,"live_jobs":1429,"pushes":180000,"total_ms":69.543125,"us_per_push":0.3863506944444444,"words":2604}
+{"host":"swift-uniffi","audio_minutes":60,"pushes":180000,"jobs":1931,"final_segments":502,"words":2604,"total_ms":783.84375,"us_per_push":4.3546875}
+{"audio_minutes":60,"final_segments":502,"host":"rust-native","jobs":1931,"live_jobs":1429,"pushes":180000,"total_ms":69.279209,"us_per_push":0.3848844944444444,"words":2604}
+{"host":"swift-uniffi","audio_minutes":60,"pushes":180000,"jobs":1931,"final_segments":502,"words":2604,"total_ms":778.0185,"us_per_push":4.322325}
+{"audio_minutes":60,"final_segments":502,"host":"rust-native","jobs":1931,"live_jobs":1429,"pushes":180000,"total_ms":68.861833,"us_per_push":0.3825657388888889,"words":2604}
+{"host":"swift-uniffi","audio_minutes":60,"pushes":180000,"jobs":1931,"final_segments":502,"words":2604,"total_ms":782.976667,"us_per_push":4.349870372222222}
+{"host":"wasm-node","audio_minutes":60,"pushes":180000,"jobs":1931,"final_segments":502,"words":2604,"total_ms":165.05370800000003,"us_per_push":0.9169650444444447}
+{"host":"wasm-node","audio_minutes":60,"pushes":180000,"jobs":1931,"final_segments":502,"words":2604,"total_ms":166.231459,"us_per_push":0.9235081055555556}
+{"host":"wasm-node","audio_minutes":60,"pushes":180000,"jobs":1931,"final_segments":502,"words":2604,"total_ms":164.35816599999998,"us_per_push":0.9131009222222221}

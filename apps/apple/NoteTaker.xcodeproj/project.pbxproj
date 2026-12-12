@@ -1,0 +1,511 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		556719E37F2B8AF5981AE600 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2D56A386E7409CBE85E591EA /* Assets.xcassets */; };
+		673E528A1FF16259AAC69810 /* NoteTakerUI in Frameworks */ = {isa = PBXBuildFile; productRef = 131E66451DDB131D86136132 /* NoteTakerUI */; };
+		6C7E8DDC9868FD6AE73866FD /* SttKit in Frameworks */ = {isa = PBXBuildFile; productRef = AFC41CDDDAFAA16B5F6923FA /* SttKit */; };
+		73041ACC33ECF1DEAF7E6ED7 /* NoteTakerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BC3B38CFD6847AC1FBE2267 /* NoteTakerApp.swift */; };
+		9FF194FCC813844C755AAA00 /* NoteTakerAppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B7A158CABC51805AD2F7454 /* NoteTakerAppTests.swift */; };
+		BC87CE27B841051393299A8D /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = FD7805147348567689183BB0 /* InfoPlist.xcstrings */; };
+		D1390058C9818590020E6754 /* NoteTakerUI in Frameworks */ = {isa = PBXBuildFile; productRef = 3A52DED455AFD625E147D8DC /* NoteTakerUI */; };
+		D91A0264B3C9BE240C3C3025 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 84B84558878AF0FDC0F44793 /* Localizable.xcstrings */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		411DE1B4BDB173852E70A59E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 57CC81B9D9D7A54FD1452E93 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 06E2918709EAE2FC228E7B7E;
+			remoteInfo = "NoteTaker-macOS";
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		00C4F8558597F39E18696713 /* NoteTaker-macOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "NoteTaker-macOSTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+		2D56A386E7409CBE85E591EA /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		46192B222162805DF572B9A6 /* NoteTakerUI */ = {isa = PBXFileReference; lastKnownFileType = folder; name = NoteTakerUI; path = Packages/NoteTakerUI; sourceTree = SOURCE_ROOT; };
+		4B7A158CABC51805AD2F7454 /* NoteTakerAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteTakerAppTests.swift; sourceTree = "<group>"; };
+		4BC3B38CFD6847AC1FBE2267 /* NoteTakerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteTakerApp.swift; sourceTree = "<group>"; };
+		67E65DA411090CD642265939 /* NoteTaker.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NoteTaker.entitlements; sourceTree = "<group>"; };
+		84B84558878AF0FDC0F44793 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		8DEC90D9C0873DA96F813CDF /* SttKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SttKit; path = ../../stt/apple/SttKit; sourceTree = SOURCE_ROOT; };
+		D8CD9D3DE43BA30239F6BB0B /* NoteTaker-macOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "NoteTaker-macOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		FD7805147348567689183BB0 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		08C1BCC70FFCD7F45076E053 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				673E528A1FF16259AAC69810 /* NoteTakerUI in Frameworks */,
+				6C7E8DDC9868FD6AE73866FD /* SttKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AB1643D616327FE128160709 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D1390058C9818590020E6754 /* NoteTakerUI in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		3AA64E30B0287EE0AAE4927C /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				46192B222162805DF572B9A6 /* NoteTakerUI */,
+				8DEC90D9C0873DA96F813CDF /* SttKit */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
+		7E127891D9219DD2D4E13F3B = {
+			isa = PBXGroup;
+			children = (
+				A0A1DD24C745E9F03221019E /* macOS */,
+				98A45520C60AF05482765C3D /* macOSTests */,
+				3AA64E30B0287EE0AAE4927C /* Packages */,
+				86A9DC7E127A5961A48169A8 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		86A9DC7E127A5961A48169A8 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				D8CD9D3DE43BA30239F6BB0B /* NoteTaker-macOS.app */,
+				00C4F8558597F39E18696713 /* NoteTaker-macOSTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		98A45520C60AF05482765C3D /* macOSTests */ = {
+			isa = PBXGroup;
+			children = (
+				4B7A158CABC51805AD2F7454 /* NoteTakerAppTests.swift */,
+			);
+			path = macOSTests;
+			sourceTree = "<group>";
+		};
+		A0A1DD24C745E9F03221019E /* macOS */ = {
+			isa = PBXGroup;
+			children = (
+				2D56A386E7409CBE85E591EA /* Assets.xcassets */,
+				FD7805147348567689183BB0 /* InfoPlist.xcstrings */,
+				84B84558878AF0FDC0F44793 /* Localizable.xcstrings */,
+				67E65DA411090CD642265939 /* NoteTaker.entitlements */,
+				4BC3B38CFD6847AC1FBE2267 /* NoteTakerApp.swift */,
+			);
+			path = macOS;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		06E2918709EAE2FC228E7B7E /* NoteTaker-macOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A77CE63913A0A28936ABEF40 /* Build configuration list for PBXNativeTarget "NoteTaker-macOS" */;
+			buildPhases = (
+				BA13E32845C22075E37B3D57 /* Sources */,
+				B470F5D3B1C63AB039DC5833 /* Resources */,
+				08C1BCC70FFCD7F45076E053 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "NoteTaker-macOS";
+			packageProductDependencies = (
+				131E66451DDB131D86136132 /* NoteTakerUI */,
+				AFC41CDDDAFAA16B5F6923FA /* SttKit */,
+			);
+			productName = "NoteTaker-macOS";
+			productReference = D8CD9D3DE43BA30239F6BB0B /* NoteTaker-macOS.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A6736533A5AE5D1579421AFB /* NoteTaker-macOSTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F0988DE113822DDC3416D17B /* Build configuration list for PBXNativeTarget "NoteTaker-macOSTests" */;
+			buildPhases = (
+				22ECA893F9BA32641E7E8824 /* Sources */,
+				AB1643D616327FE128160709 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A5FEB82D9FB734D8AEAFD1F5 /* PBXTargetDependency */,
+			);
+			name = "NoteTaker-macOSTests";
+			packageProductDependencies = (
+				3A52DED455AFD625E147D8DC /* NoteTakerUI */,
+			);
+			productName = "NoteTaker-macOSTests";
+			productReference = 00C4F8558597F39E18696713 /* NoteTaker-macOSTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		57CC81B9D9D7A54FD1452E93 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					06E2918709EAE2FC228E7B7E = {
+						DevelopmentTeam = RW4C3Y8FJF;
+					};
+					A6736533A5AE5D1579421AFB = {
+						DevelopmentTeam = RW4C3Y8FJF;
+					};
+				};
+			};
+			buildConfigurationList = 1D3B11AB3FECF64E0ED064EF /* Build configuration list for PBXProject "NoteTaker" */;
+			developmentRegion = nl;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+				nl,
+			);
+			mainGroup = 7E127891D9219DD2D4E13F3B;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				0846617B4FFF6B31043A47D5 /* XCLocalSwiftPackageReference "Packages/NoteTakerUI" */,
+				97993E3AEB72244057C11EFD /* XCLocalSwiftPackageReference "../../stt/apple/SttKit" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 86A9DC7E127A5961A48169A8 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				06E2918709EAE2FC228E7B7E /* NoteTaker-macOS */,
+				A6736533A5AE5D1579421AFB /* NoteTaker-macOSTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		B470F5D3B1C63AB039DC5833 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				556719E37F2B8AF5981AE600 /* Assets.xcassets in Resources */,
+				BC87CE27B841051393299A8D /* InfoPlist.xcstrings in Resources */,
+				D91A0264B3C9BE240C3C3025 /* Localizable.xcstrings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		22ECA893F9BA32641E7E8824 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9FF194FCC813844C755AAA00 /* NoteTakerAppTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BA13E32845C22075E37B3D57 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				73041ACC33ECF1DEAF7E6ED7 /* NoteTakerApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A5FEB82D9FB734D8AEAFD1F5 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 06E2918709EAE2FC228E7B7E /* NoteTaker-macOS */;
+			targetProxy = 411DE1B4BDB173852E70A59E /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		403572423D85E845AF5F6CA4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = macOS/NoteTaker.entitlements;
+				CODE_SIGN_IDENTITY = "Developer ID Application";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Note Taker";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Note Taker uses the microphone to record and transcribe your conversations. Everything stays on this Mac.";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = biz.simplon.notetaker;
+				PRODUCT_MODULE_NAME = NoteTaker;
+				PRODUCT_NAME = "Note Taker";
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		6CFB3BA3ED650C48EDA872D2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = RW4C3Y8FJF;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		9CAFBA68C65628F4A0B190EC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = macOS/NoteTaker.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Note Taker";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Note Taker uses the microphone to record and transcribe your conversations. Everything stays on this Mac.";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = biz.simplon.notetaker;
+				PRODUCT_MODULE_NAME = NoteTaker;
+				PRODUCT_NAME = "Note Taker";
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		E71F48969B3FFB23CA97D9F1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "-";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = biz.simplon.notetaker.tests;
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Note Taker.app/Contents/MacOS/Note Taker";
+			};
+			name = Release;
+		};
+		E745169AF31F5B16A41BF2F5 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "-";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = biz.simplon.notetaker.tests;
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Note Taker.app/Contents/MacOS/Note Taker";
+			};
+			name = Debug;
+		};
+		F8619035DBD114C44EFB1BDE /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = RW4C3Y8FJF;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1D3B11AB3FECF64E0ED064EF /* Build configuration list for PBXProject "NoteTaker" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6CFB3BA3ED650C48EDA872D2 /* Debug */,
+				F8619035DBD114C44EFB1BDE /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A77CE63913A0A28936ABEF40 /* Build configuration list for PBXNativeTarget "NoteTaker-macOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9CAFBA68C65628F4A0B190EC /* Debug */,
+				403572423D85E845AF5F6CA4 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F0988DE113822DDC3416D17B /* Build configuration list for PBXNativeTarget "NoteTaker-macOSTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E745169AF31F5B16A41BF2F5 /* Debug */,
+				E71F48969B3FFB23CA97D9F1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		0846617B4FFF6B31043A47D5 /* XCLocalSwiftPackageReference "Packages/NoteTakerUI" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/NoteTakerUI;
+		};
+		97993E3AEB72244057C11EFD /* XCLocalSwiftPackageReference "../../stt/apple/SttKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../../stt/apple/SttKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		131E66451DDB131D86136132 /* NoteTakerUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = NoteTakerUI;
+		};
+		3A52DED455AFD625E147D8DC /* NoteTakerUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = NoteTakerUI;
+		};
+		AFC41CDDDAFAA16B5F6923FA /* SttKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SttKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 57CC81B9D9D7A54FD1452E93 /* Project object */;
+}
