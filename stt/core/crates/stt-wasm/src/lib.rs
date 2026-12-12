@@ -57,6 +57,24 @@ impl WasmCore {
         Ok(to_js(&self.0.submit_asr(job_id as u64, result)))
     }
 
+    /// `embeddings`: one array of numbers per window of the embedding job.
+    #[wasm_bindgen(js_name = submitEmbedding)]
+    pub fn submit_embedding(
+        &mut self,
+        job_id: f64,
+        embeddings: JsValue,
+    ) -> Result<JsValue, JsError> {
+        let embeddings: Vec<Vec<f32>> = serde_wasm_bindgen::from_value(embeddings)?;
+        Ok(to_js(&self.0.submit_embedding(job_id as u64, embeddings)))
+    }
+
+    /// `turns`: `[{start, end, speaker}]`, seconds and the host's speaker numbers.
+    #[wasm_bindgen(js_name = submitDiarization)]
+    pub fn submit_diarization(&mut self, job_id: f64, turns: JsValue) -> Result<JsValue, JsError> {
+        let turns: Vec<stt_core::SpeakerTurn> = serde_wasm_bindgen::from_value(turns)?;
+        Ok(to_js(&self.0.submit_diarization(job_id as u64, turns)))
+    }
+
     #[wasm_bindgen(js_name = submitVad)]
     pub fn submit_vad(&mut self, job_id: f64, probabilities: Vec<f32>) -> JsValue {
         to_js(&self.0.submit_vad(job_id as u64, probabilities))
@@ -81,16 +99,18 @@ pub fn import_config() -> JsValue {
     to_js(&CoreConfig::import())
 }
 
-/// `format`: "text", "markdown", "srt", "web_vtt" or "json".
+/// `format`: "text", "markdown", "srt", "web_vtt" or "json". `speakerLabel` names unnamed
+/// speakers, e.g. "Spreker {}".
 #[wasm_bindgen(js_name = exportTranscript)]
 pub fn export_transcript(
     transcript: JsValue,
     format: JsValue,
     title: &str,
+    speaker_label: &str,
 ) -> Result<String, JsError> {
     let t: Transcript = serde_wasm_bindgen::from_value(transcript)?;
     let f: ExportFormat = serde_wasm_bindgen::from_value(format)?;
-    Ok(stt_core::export(&t, f, title))
+    Ok(stt_core::export(&t, f, title, speaker_label))
 }
 
 #[wasm_bindgen(js_name = transcriptParagraphs)]

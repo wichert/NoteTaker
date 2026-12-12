@@ -5,6 +5,9 @@
 //! 2. runs every work item on its own engines, slicing the requested sample range from its
 //!    own recording store: [`Output::RunVad`] on a voice activity detector (answered with
 //!    [`Core::submit_vad`]) and [`Output::RunAsr`] on a speech recognizer ([`Core::submit_asr`]),
+//!    With speakers on, also [`Output::RunEmbedding`] (voice embeddings for live labels, answered
+//!    with [`Core::submit_embedding`]) and, once all audio is in, [`Output::RunDiarization`] (who
+//!    speaks when in the whole recording, answered with [`Core::submit_diarization`]),
 //! 3. shows the [`Output::SegmentUpdated`] / [`Output::SegmentFinalized`] events, or reads the
 //!    whole [`Transcript`] with [`Core::transcript`].
 //!
@@ -21,12 +24,14 @@ pub mod export;
 #[cfg(feature = "uniffi")]
 mod ffi;
 mod journal;
+pub mod speakers;
 pub mod synth;
 pub mod text;
 mod transcript;
 
 pub use export::{export, ExportFormat};
 pub use journal::{journal_checkpoint_line, journal_segment_line, read_journal, JournalState};
+pub use speakers::{Speaker, SpeakerCentroid, SpeakerTurn};
 pub use transcript::{CoreError, Paragraph, Transcript, TRANSCRIPT_SCHEMA_VERSION};
 
 /// Sample rate of all audio the core sees.
@@ -89,6 +94,19 @@ pub struct CoreConfig {
     pub live_window_ms: u32,
     /// Vocabulary terms passed along with every ASR work item.
     pub hotwords: Vec<String>,
+    /// Ask the host who speaks when ([`Output::RunDiarization`]) once all audio is in.
+    pub speakers: bool,
+    /// Label speakers while recording: each final utterance's voice is matched against the
+    /// voices so far ([`Output::RunEmbedding`]).
+    pub live_speakers: bool,
+    /// Length of the windows a final utterance is cut into for live labels.
+    pub speaker_window_ms: u32,
+    /// A window at least this long may start a new speaker; shorter ones join the closest voice.
+    pub speaker_min_new_ms: u32,
+    /// Cosine similarity a window needs to join a voice heard before. 0.25 suits FluidAudio's
+    /// WeSpeaker embeddings (eval/README.md, "Speakers (M3)"): 0.3 and up split people into
+    /// several labels, 0.2 merges different people.
+    pub speaker_threshold: f32,
 }
 
 impl Default for CoreConfig {
@@ -110,25 +128,33 @@ impl Default for CoreConfig {
             live_interval_ms: 2_000,
             live_window_ms: 6_000,
             hotwords: Vec::new(),
+            speakers: false,
+            live_speakers: false,
+            speaker_window_ms: 3_000,
+            speaker_min_new_ms: 1_500,
+            speaker_threshold: 0.25,
         }
     }
 }
 
 impl CoreConfig {
-    /// For transcribing a finished file: VAD segments, final pass only.
+    /// For transcribing a finished file: VAD segments, final pass only, then speakers.
     pub fn import() -> Self {
         CoreConfig {
             segmenter: Segmenter::Vad,
             live_interval_ms: 0,
+            speakers: true,
             ..CoreConfig::default()
         }
     }
 
     /// For a recording in progress: VAD segments, live text while someone speaks, then the
-    /// final pass per utterance.
+    /// final pass and a live speaker label per utterance; speakers again at the end.
     pub fn live() -> Self {
         CoreConfig {
             segmenter: Segmenter::Vad,
+            speakers: true,
+            live_speakers: true,
             ..CoreConfig::default()
         }
     }
@@ -149,6 +175,9 @@ pub struct Checkpoint {
     pub next_segment_id: u64,
     /// End of the utterance before `resume_sample`, for splitting context words.
     pub last_closed_end_sample: Option<u64>,
+    /// The voices heard before `resume_sample`, for live speaker labels.
+    #[serde(default)]
+    pub speakers: Vec<SpeakerCentroid>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -214,6 +243,9 @@ pub struct Sentence {
     pub end: f64,
     pub text: String,
     pub words: Vec<Word>,
+    /// Who says it (see [`Transcript::speakers`]); `None` until known.
+    #[serde(default)]
+    pub speaker: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -240,6 +272,34 @@ pub struct AsrJob {
     pub hotwords: Vec<String>,
 }
 
+/// A range of the host's recording, in samples.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct SampleRange {
+    pub start_sample: u64,
+    pub end_sample: u64,
+}
+
+/// Work item: a voice embedding (any fixed length, the same model throughout) for each window
+/// of a final utterance, answered with [`Core::submit_embedding`]. An empty vector means "no
+/// voice found".
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct EmbedJob {
+    pub job_id: u64,
+    pub segment_id: u64,
+    pub windows: Vec<SampleRange>,
+}
+
+/// Work item: who speaks when in `[0, end_sample)` of the host's recording, answered with
+/// [`Core::submit_diarization`]. Asked once, when all audio is in.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct DiarizeJob {
+    pub job_id: u64,
+    pub end_sample: u64,
+}
+
 /// Work item: voice activity probabilities for `[start_sample, end_sample)`, one per
 /// `frame_samples` (the last frame may be shorter). Jobs cover consecutive ranges and must be
 /// run in order on one detector, so its state carries over.
@@ -262,6 +322,12 @@ pub enum Output {
     RunAsr {
         job: AsrJob,
     },
+    RunEmbedding {
+        job: EmbedJob,
+    },
+    RunDiarization {
+        job: DiarizeJob,
+    },
     SegmentUpdated {
         segment: Segment,
     },
@@ -272,6 +338,8 @@ pub enum Output {
     SegmentRemoved {
         segment_id: u64,
     },
+    /// The final speaker labels are in: read the whole [`Transcript`] again.
+    SpeakersUpdated,
 }
 
 struct OpenUtterance {
@@ -330,6 +398,23 @@ struct PendingJob {
     end_sample: u64,
 }
 
+/// A final utterance waiting for its live speaker label.
+struct PendingEmbed {
+    job_id: u64,
+    segment: Segment,
+    windows: Vec<(u64, u64)>,
+    start_sample: u64,
+    prev_closed_end: Option<u64>,
+    answer: Option<Vec<Vec<f32>>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Diarization {
+    NotAsked,
+    Asked(u64),
+    Done,
+}
+
 /// The sans-IO pipeline state machine.
 pub struct Core {
     cfg: CoreConfig,
@@ -355,6 +440,13 @@ pub struct Core {
     /// `finish` was called; close the open utterance once all VAD answers are in.
     finishing: bool,
     segments: BTreeMap<u64, Segment>,
+    /// Voices heard so far (live labels).
+    voices: speakers::OnlineSpeakers,
+    /// Final utterances waiting for their live label, by segment id; applied in that order.
+    embeds: BTreeMap<u64, PendingEmbed>,
+    diarization: Diarization,
+    /// The diarization answer, kept until every final utterance is in.
+    turns: Option<Vec<SpeakerTurn>>,
 }
 
 impl Core {
@@ -376,6 +468,10 @@ impl Core {
             vad_cursor: 0,
             finishing: false,
             segments: BTreeMap::new(),
+            voices: speakers::OnlineSpeakers::default(),
+            embeds: BTreeMap::new(),
+            diarization: Diarization::NotAsked,
+            turns: None,
         }
     }
 
@@ -389,6 +485,7 @@ impl Core {
         core.vad_cursor = at;
         core.next_segment = checkpoint.next_segment_id.max(1);
         core.last_closed_end = checkpoint.last_closed_end_sample;
+        core.voices.centroids = checkpoint.speakers.clone();
         for segment in segments {
             if segment.id < core.next_segment && segment.status == SegmentStatus::Final {
                 core.finalized.insert(segment.id);
@@ -405,9 +502,15 @@ impl Core {
             .jobs
             .values()
             .filter(|j| j.pass == Pass::Final)
-            .min_by_key(|j| j.start_sample);
+            .map(|j| (j.start_sample, j.segment_id, j.prev_closed_end))
+            .chain(
+                self.embeds
+                    .iter()
+                    .map(|(id, e)| (e.start_sample, *id, e.prev_closed_end)),
+            )
+            .min_by_key(|j| j.0);
         let (at, next_segment_id, last_closed_end_sample) = match (earliest_final, &self.utt) {
-            (Some(job), _) => (job.start_sample, job.segment_id, job.prev_closed_end),
+            (Some(job), _) => job,
             (None, Some(u)) => (u.start, u.id, self.last_closed_end),
             (None, None) => (self.pos, self.next_segment, self.last_closed_end),
         };
@@ -424,6 +527,7 @@ impl Core {
             resume_sample,
             next_segment_id,
             last_closed_end_sample,
+            speakers: self.voices.centroids.clone(),
         }
     }
 
@@ -567,12 +671,212 @@ impl Core {
         };
         self.segments.insert(segment.id, segment.clone());
         match job.pass {
+            Pass::Final if self.cfg.live_speakers => {
+                self.finalized.insert(job.segment_id);
+                let windows = speakers::windows(
+                    job.start_sample,
+                    job.end_sample,
+                    ms_to_samples(self.cfg.speaker_window_ms),
+                );
+                let job_id = self.next_job;
+                self.next_job += 1;
+                let mut out = vec![Output::RunEmbedding {
+                    job: EmbedJob {
+                        job_id,
+                        segment_id: segment.id,
+                        windows: windows
+                            .iter()
+                            .map(|&(start_sample, end_sample)| SampleRange {
+                                start_sample,
+                                end_sample,
+                            })
+                            .collect(),
+                    },
+                }];
+                self.embeds.insert(
+                    segment.id,
+                    PendingEmbed {
+                        job_id,
+                        segment,
+                        windows,
+                        start_sample: job.start_sample,
+                        prev_closed_end: job.prev_closed_end,
+                        answer: None,
+                    },
+                );
+                self.apply_embeddings(&mut out);
+                out
+            }
             Pass::Final => {
                 self.finalized.insert(job.segment_id);
-                vec![Output::SegmentFinalized { segment }]
+                let mut out = vec![Output::SegmentFinalized { segment }];
+                self.apply_embeddings(&mut out);
+                out
             }
             Pass::Live => vec![Output::SegmentUpdated { segment }],
         }
+    }
+
+    /// Hand back one voice embedding per window of an [`EmbedJob`].
+    pub fn submit_embedding(&mut self, job_id: u64, embeddings: Vec<Vec<f32>>) -> Vec<Output> {
+        let mut out = Vec::new();
+        if let Some(e) = self.embeds.values_mut().find(|e| e.job_id == job_id) {
+            e.answer = Some(embeddings);
+            self.apply_embeddings(&mut out);
+        }
+        out
+    }
+
+    /// Hand back who speaks when for a [`DiarizeJob`]. Speaker numbers are the host's own.
+    pub fn submit_diarization(&mut self, job_id: u64, turns: Vec<SpeakerTurn>) -> Vec<Output> {
+        let mut out = Vec::new();
+        if self.diarization == Diarization::Asked(job_id) {
+            self.turns = Some(turns);
+            self.apply_final_speakers(&mut out);
+        }
+        out
+    }
+
+    /// Labels final utterances in the order they were spoken, so the voices learnt so far never
+    /// depend on how fast the host answered (and a checkpoint covers exactly the ones applied).
+    fn apply_embeddings(&mut self, out: &mut Vec<Output>) {
+        while let Some((&id, e)) = self.embeds.iter().next() {
+            let earlier_final_pending = self
+                .jobs
+                .values()
+                .any(|j| j.pass == Pass::Final && j.segment_id < id);
+            if e.answer.is_none() || earlier_final_pending {
+                break;
+            }
+            let e = self.embeds.remove(&id).expect("first exists");
+            let segment = self.label_live(e);
+            self.segments.insert(segment.id, segment.clone());
+            out.push(Output::SegmentFinalized { segment });
+        }
+        self.apply_final_speakers(out);
+    }
+
+    fn label_live(&mut self, e: PendingEmbed) -> Segment {
+        let answer = e.answer.unwrap_or_default();
+        let min_new = ms_to_samples(self.cfg.speaker_min_new_ms);
+        let fallback = self
+            .segments
+            .range(..e.segment.id)
+            .rev()
+            .flat_map(|(_, s)| s.sentences.iter().rev())
+            .find_map(|s| s.speaker);
+        let mut previous = fallback;
+        let mut labels = Vec::new();
+        for (i, &(start, end)) in e.windows.iter().enumerate() {
+            let embedding = answer.get(i).map(Vec::as_slice).unwrap_or(&[]);
+            let label = self
+                .voices
+                .assign(
+                    embedding,
+                    self.cfg.speaker_threshold,
+                    end - start >= min_new,
+                )
+                .or(previous);
+            labels.push(((samples_to_secs(start), samples_to_secs(end)), label));
+            previous = label;
+        }
+        // A leading window without a voice takes the first one found.
+        let first = labels.iter().find_map(|l| l.1);
+        let label_at = |w: &Word| {
+            let mid = (w.start + w.end) / 2.0;
+            labels
+                .iter()
+                .find(|((s, e), _)| mid >= *s && mid < *e)
+                .or(if mid < labels.first().map_or(0.0, |l| l.0 .0) {
+                    labels.first()
+                } else {
+                    labels.last()
+                })
+                .and_then(|l| l.1)
+                .or(first)
+        };
+        let words = e
+            .segment
+            .sentences
+            .into_iter()
+            .flat_map(|s| s.words)
+            .collect();
+        Segment {
+            sentences: speakers::assign_words(text::build_sentences(words), label_at),
+            ..e.segment
+        }
+    }
+
+    /// Once all audio is in, asks the host for the final speakers...
+    fn request_diarization(&mut self, out: &mut Vec<Output>) {
+        if self.cfg.speakers && self.diarization == Diarization::NotAsked {
+            let job_id = self.next_job;
+            self.next_job += 1;
+            self.diarization = Diarization::Asked(job_id);
+            out.push(Output::RunDiarization {
+                job: DiarizeJob {
+                    job_id,
+                    end_sample: self.pushed,
+                },
+            });
+        }
+    }
+
+    /// ...and applies them once every utterance is final.
+    fn apply_final_speakers(&mut self, out: &mut Vec<Output>) {
+        let Diarization::Asked(_) = self.diarization else {
+            return;
+        };
+        let all_final = !self.jobs.values().any(|j| j.pass == Pass::Final)
+            && self.embeds.is_empty()
+            && self.utt.is_none()
+            && self.vad_jobs.is_empty();
+        if !all_final {
+            return;
+        }
+        let Some(turns) = self.turns.take() else {
+            return;
+        };
+        self.diarization = Diarization::Done;
+        if turns.is_empty() {
+            return; // no voices found: keep the live labels
+        }
+        let live: Vec<(f64, f64, u32)> = self
+            .segments
+            .values()
+            .flat_map(|s| &s.sentences)
+            .filter_map(|s| s.speaker.map(|id| (s.start, s.end, id)))
+            .collect();
+        let map = speakers::match_labels(&turns, &live);
+        let turns: Vec<SpeakerTurn> = turns
+            .into_iter()
+            .map(|t| SpeakerTurn {
+                speaker: map[&t.speaker],
+                ..t
+            })
+            .collect();
+        for segment in self.segments.values_mut() {
+            let words = std::mem::take(&mut segment.sentences)
+                .into_iter()
+                .flat_map(|s| s.words)
+                .collect();
+            segment.sentences = speakers::assign_words(text::build_sentences(words), |w| {
+                speakers::speaker_at(&turns, w.start, w.end)
+            });
+        }
+        // Number the speakers 1, 2, 3… in the order in which they first speak. Live labels the
+        // final pass dropped would otherwise leave gaps ("Spreker 1, 4, 5"), and a speaker the
+        // live labels missed would get a number out of order.
+        let renumber = speakers::renumber(
+            self.segments
+                .values()
+                .flat_map(|s| &s.sentences)
+                .filter_map(|s| s.speaker.map(|id| (s.start, id))),
+        );
+        for sentence in self.segments.values_mut().flat_map(|s| &mut s.sentences) {
+            sentence.speaker = sentence.speaker.map(|id| renumber[&id]);
+        }
+        out.push(Output::SpeakersUpdated);
     }
 
     /// Drops a live job the host will not run (it is behind, and the text would be stale). The
@@ -588,18 +892,25 @@ impl Core {
 
     /// Number of work items handed out and not yet answered.
     pub fn pending_jobs(&self) -> usize {
-        self.jobs.len() + self.vad_jobs.len()
+        let diarization = matches!(self.diarization, Diarization::Asked(_)) as usize;
+        self.jobs.len()
+            + self.vad_jobs.len()
+            + self.embeds.values().filter(|e| e.answer.is_none()).count()
+            + diarization
     }
 
     /// Everything transcribed so far, in time order.
     pub fn transcript(&self) -> Transcript {
         let mut segments: Vec<Segment> = self.segments.values().cloned().collect();
         segments.sort_by(|a, b| a.start.total_cmp(&b.start));
-        Transcript {
+        let mut transcript = Transcript {
             schema_version: TRANSCRIPT_SCHEMA_VERSION,
             duration: samples_to_secs(self.pushed),
             segments,
-        }
+            speakers: Vec::new(),
+        };
+        transcript.refresh_speakers();
+        transcript
     }
 
     /// One frame of audio: decided right away (energy), or queued for the host's VAD.
@@ -651,6 +962,8 @@ impl Core {
             let end = (u.last_speech_end + ms_to_samples(self.cfg.post_roll_ms)).min(self.pos);
             self.close(u, end, out);
         }
+        self.request_diarization(out);
+        self.apply_final_speakers(out);
     }
 
     fn energy_frame(&mut self, rms: f32, out: &mut Vec<Output>) {
@@ -898,7 +1211,10 @@ mod tests {
 
     /// Feeds `secs` of audio in 1 s pushes; the "detector" says speech for frames in `speech`.
     fn run_vad(secs: f64, speech: std::ops::Range<u64>) -> (Core, Vec<Output>) {
-        let mut core = Core::new(CoreConfig::import());
+        let mut core = Core::new(CoreConfig {
+            speakers: false,
+            ..CoreConfig::import()
+        });
         let audio = tone(secs, 0.1);
         let mut outs = Vec::new();
         let answer = |core: &mut Core, new: Vec<Output>, outs: &mut Vec<Output>| {
@@ -1198,63 +1514,92 @@ mod tests {
     /// Runs `audio` in 20 ms pushes, answering every job at once; returns the final segments.
     /// With `crash_at`, stops after the first push past that sample that asks for a final pass,
     /// leaving it unanswered, and returns the checkpoint as well.
-    fn run_answering(
+    /// Answers every work item at once with the fakes, slicing `audio` (the whole recording).
+    fn drain(core: &mut Core, outs: Vec<Output>, audio: &[f32], finals: &mut Vec<Segment>) -> bool {
+        drain_with(core, outs, audio, finals, &|turns| turns)
+    }
+
+    /// [`drain`], with the speaker turns of the final pass changed by `diarized`.
+    fn drain_with(
         core: &mut Core,
+        outs: Vec<Output>,
         audio: &[f32],
-        offset: usize,
-        crash_at: Option<usize>,
-    ) -> (Vec<Segment>, Option<Checkpoint>) {
-        let mut finals = Vec::new();
-        let mut i = 0;
-        while i < audio.len() {
-            let end = (i + 320).min(audio.len());
-            let mut queue: std::collections::VecDeque<Output> =
-                core.push_audio(&audio[i..end]).into();
-            i = end;
-            if crash_at.is_some_and(|c| offset + i >= c)
-                && !final_jobs(&Vec::from(queue.clone())).is_empty()
-            {
-                return (finals, Some(core.checkpoint()));
-            }
-            while let Some(o) = queue.pop_front() {
-                match o {
-                    Output::RunAsr { job } => queue.extend(core.submit_asr(
-                        job.job_id,
-                        crate::synth::fake_asr(job.end_sample - job.context_start_sample),
-                    )),
-                    Output::SegmentFinalized { segment } => finals.push(segment),
-                    _ => {}
-                }
-            }
-        }
-        let mut queue: std::collections::VecDeque<Output> = core.finish().into();
+        finals: &mut Vec<Segment>,
+        diarized: &dyn Fn(Vec<SpeakerTurn>) -> Vec<SpeakerTurn>,
+    ) -> bool {
+        let mut speakers_updated = false;
+        let mut queue: std::collections::VecDeque<Output> = outs.into();
         while let Some(o) = queue.pop_front() {
             match o {
                 Output::RunAsr { job } => queue.extend(core.submit_asr(
                     job.job_id,
                     crate::synth::fake_asr(job.end_sample - job.context_start_sample),
                 )),
+                Output::RunEmbedding { job } => {
+                    let embeddings = job
+                        .windows
+                        .iter()
+                        .map(|w| {
+                            crate::synth::fake_embedding(
+                                &audio[w.start_sample as usize..w.end_sample as usize],
+                            )
+                        })
+                        .collect();
+                    queue.extend(core.submit_embedding(job.job_id, embeddings))
+                }
+                Output::RunDiarization { job } => queue.extend(core.submit_diarization(
+                    job.job_id,
+                    diarized(crate::synth::fake_diarization(
+                        &audio[..job.end_sample as usize],
+                    )),
+                )),
                 Output::SegmentFinalized { segment } => finals.push(segment),
+                Output::SpeakersUpdated => speakers_updated = true,
                 _ => {}
             }
         }
+        speakers_updated
+    }
+
+    /// Pushes `audio[from..]` in 20 ms chunks and answers everything; stops (crashes) at the
+    /// first final job at or after `crash_at`, returning the checkpoint.
+    fn run_answering(
+        core: &mut Core,
+        audio: &[f32],
+        from: usize,
+        crash_at: Option<usize>,
+    ) -> (Vec<Segment>, Option<Checkpoint>) {
+        let mut finals = Vec::new();
+        let mut i = from;
+        while i < audio.len() {
+            let end = (i + 320).min(audio.len());
+            let outs = core.push_audio(&audio[i..end]);
+            i = end;
+            if crash_at.is_some_and(|c| i >= c) && !final_jobs(&outs).is_empty() {
+                return (finals, Some(core.checkpoint()));
+            }
+            drain(core, outs, audio, &mut finals);
+        }
+        let outs = core.finish();
+        drain(core, outs, audio, &mut finals);
+        assert_eq!(core.pending_jobs(), 0);
         (finals, None)
     }
 
-    #[test]
-    fn resume_from_checkpoint_matches_an_uninterrupted_run() {
-        let audio = crate::synth::synthetic_audio(180, 7);
-        let (whole, _) = run_answering(&mut Core::new(CoreConfig::default()), &audio, 0, None);
-        for crash in [40 * 16_000, 95 * 16_000, 150 * 16_000] {
-            let mut core = Core::new(CoreConfig::default());
-            let (before, checkpoint) = run_answering(&mut core, &audio, 0, Some(crash));
+    fn assert_resume_matches(cfg: CoreConfig, audio: &[f32], crashes: &[usize]) {
+        let mut core = Core::new(cfg.clone());
+        let (whole, _) = run_answering(&mut core, audio, 0, None);
+        let whole_transcript = core.transcript();
+        for &crash in crashes {
+            let mut core = Core::new(cfg.clone());
+            let (before, checkpoint) = run_answering(&mut core, audio, 0, Some(crash));
             let checkpoint = checkpoint.expect("crashed");
             // What the host stored survives the round trip through JSON.
             let checkpoint: Checkpoint =
                 serde_json::from_str(&serde_json::to_string(&checkpoint).unwrap()).unwrap();
-            let mut resumed = Core::resume(CoreConfig::default(), &checkpoint, before.clone());
+            let mut resumed = Core::resume(cfg.clone(), &checkpoint, before.clone());
             let at = checkpoint.resume_sample as usize;
-            let (after, _) = run_answering(&mut resumed, &audio[at..], at, None);
+            let (after, _) = run_answering(&mut resumed, audio, at, None);
             let mut combined: Vec<Segment> = before
                 .into_iter()
                 .filter(|s| s.id < checkpoint.next_segment_id)
@@ -1262,12 +1607,299 @@ mod tests {
                 .collect();
             combined.sort_by_key(|s| s.id);
             assert_eq!(combined, whole, "crash at {} s", crash / 16_000);
-            assert_eq!(resumed.transcript().segments, whole);
+            assert_eq!(
+                resumed.transcript(),
+                whole_transcript,
+                "crash at {} s",
+                crash / 16_000
+            );
             assert_eq!(
                 resumed.transcript().duration,
                 samples_to_secs(audio.len() as u64)
             );
         }
+    }
+
+    #[test]
+    fn resume_from_checkpoint_matches_an_uninterrupted_run() {
+        let audio = crate::synth::synthetic_audio(180, 7);
+        assert_resume_matches(
+            CoreConfig::default(),
+            &audio,
+            &[40 * 16_000, 95 * 16_000, 150 * 16_000],
+        );
+    }
+
+    fn speaker_config() -> CoreConfig {
+        CoreConfig {
+            speakers: true,
+            live_speakers: true,
+            ..CoreConfig::default()
+        }
+    }
+
+    #[test]
+    fn resume_with_speakers_matches_an_uninterrupted_run() {
+        let (audio, _) = crate::synth::synthetic_conversation(180, 5, 3);
+        assert_resume_matches(
+            speaker_config(),
+            &audio,
+            &[40 * 16_000, 95 * 16_000, 150 * 16_000],
+        );
+    }
+
+    /// Share of words whose speaker matches the truth, under the best one-to-one mapping.
+    fn speaker_agreement(t: &Transcript, truth: &[SpeakerTurn]) -> f64 {
+        let words: Vec<(&Word, Option<u32>)> = t
+            .segments
+            .iter()
+            .flat_map(|s| &s.sentences)
+            .flat_map(|s| s.words.iter().map(move |w| (w, s.speaker)))
+            .collect();
+        let ids: Vec<u32> = t.speakers.iter().map(|s| s.id).collect();
+        let true_ids: Vec<u32> = {
+            let mut v: Vec<u32> = truth.iter().map(|t| t.speaker).collect();
+            v.sort_unstable();
+            v.dedup();
+            v
+        };
+        let mut counts = vec![vec![0.0; true_ids.len()]; ids.len()];
+        for (w, s) in &words {
+            let (Some(s), Some(r)) = (s, speakers::speaker_at(truth, w.start, w.end)) else {
+                continue;
+            };
+            let i = ids.iter().position(|x| x == s).unwrap();
+            let j = true_ids.iter().position(|x| *x == r).unwrap();
+            counts[i][j] += 1.0;
+        }
+        let m = speakers::max_weight_matching(&counts);
+        let hits: f64 = m
+            .iter()
+            .enumerate()
+            .filter_map(|(i, j)| j.map(|j| counts[i][j]))
+            .sum();
+        hits / words.len() as f64
+    }
+
+    #[test]
+    fn imported_audio_gets_its_speakers_at_the_end() {
+        let (audio, truth) = crate::synth::synthetic_conversation(300, 3, 3);
+        let cfg = CoreConfig {
+            speakers: true,
+            ..CoreConfig::default()
+        };
+        let mut core = Core::new(cfg);
+        let mut finals = Vec::new();
+        for chunk in audio.chunks(16_000) {
+            let outs = core.push_audio(chunk);
+            drain(&mut core, outs, &audio, &mut finals);
+        }
+        // Utterances are final without speakers; the speakers come with the last answer.
+        assert!(finals
+            .iter()
+            .flat_map(|s| &s.sentences)
+            .all(|s| s.speaker.is_none()));
+        let outs = core.finish();
+        assert!(outs
+            .iter()
+            .any(|o| matches!(o, Output::RunDiarization { .. })));
+        assert!(drain(&mut core, outs, &audio, &mut finals));
+        assert_eq!(core.pending_jobs(), 0);
+        let t = core.transcript();
+        assert_eq!(
+            t.speakers.iter().map(|s| s.id).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        assert!(t
+            .segments
+            .iter()
+            .flat_map(|s| &s.sentences)
+            .all(|s| s.speaker.is_some()));
+        let agreement = speaker_agreement(&t, &truth);
+        assert!(agreement > 0.95, "agreement {agreement}");
+        // The first voice heard is speaker 1.
+        assert_eq!(t.segments[0].sentences[0].speaker, Some(1));
+    }
+
+    #[test]
+    fn live_labels_follow_voices_and_keep_their_numbers() {
+        let (audio, truth) = crate::synth::synthetic_conversation(300, 11, 4);
+        let mut core = Core::new(speaker_config());
+        let mut finals = Vec::new();
+        for chunk in audio.chunks(320) {
+            let outs = core.push_audio(chunk);
+            assert!(!outs
+                .iter()
+                .any(|o| matches!(o, Output::RunDiarization { .. })));
+            drain(&mut core, outs, &audio, &mut finals);
+        }
+        // Every final utterance arrived with live speakers.
+        assert!(finals
+            .iter()
+            .flat_map(|s| &s.sentences)
+            .all(|s| s.speaker.is_some()));
+        let live = core.transcript();
+        assert_eq!(live.speakers.len(), 4);
+        let live_agreement = speaker_agreement(&live, &truth);
+        assert!(live_agreement > 0.9, "live agreement {live_agreement}");
+
+        let outs = core.finish();
+        assert!(drain(&mut core, outs, &audio, &mut finals));
+        let fin = core.transcript();
+        assert!(speaker_agreement(&fin, &truth) > 0.95);
+        // Each live label became one final speaker: the final pass refines the labels, it does
+        // not reshuffle them. (The numbers may change: they follow who speaks first.)
+        let label = |t: &Transcript| -> Vec<Option<u32>> {
+            t.segments
+                .iter()
+                .flat_map(|s| &s.sentences)
+                .flat_map(|s| s.words.iter().map(move |_| s.speaker))
+                .collect()
+        };
+        let (a, b) = (label(&live), label(&fin));
+        let mut pairs: HashMap<(Option<u32>, Option<u32>), usize> = HashMap::new();
+        for pair in a.iter().copied().zip(b.iter().copied()) {
+            *pairs.entry(pair).or_default() += 1;
+        }
+        let mut best: HashMap<Option<u32>, usize> = HashMap::new();
+        for ((l, _), n) in &pairs {
+            let e = best.entry(*l).or_default();
+            *e = (*e).max(*n);
+        }
+        let same: usize = best.values().sum();
+        assert!(
+            same as f64 / a.len() as f64 > 0.9,
+            "kept {same} of {}",
+            a.len()
+        );
+        assert_eq!(first_appearances(&fin), [1, 2, 3, 4]);
+    }
+
+    /// Speaker numbers in the order they first appear in the transcript.
+    fn first_appearances(t: &Transcript) -> Vec<u32> {
+        let mut seen: Vec<u32> = Vec::new();
+        for s in t.segments.iter().flat_map(|s| &s.sentences) {
+            if let Some(id) = s.speaker.filter(|id| !seen.contains(id)) {
+                seen.push(id);
+            }
+        }
+        seen
+    }
+
+    #[test]
+    fn speakers_are_numbered_by_first_appearance_after_the_final_pass() {
+        let (audio, _) = crate::synth::synthetic_conversation(120, 5, 3);
+        let mut core = Core::new(speaker_config());
+        let mut finals = Vec::new();
+        for chunk in audio.chunks(320) {
+            let outs = core.push_audio(chunk);
+            drain(&mut core, outs, &audio, &mut finals);
+        }
+        let live = core.transcript();
+        assert_eq!(
+            live.speakers.iter().map(|s| s.id).collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        let live_at = |t: f64| {
+            live.segments
+                .iter()
+                .flat_map(|s| &s.sentences)
+                .find(|s| s.start <= t && t <= s.end)
+                .and_then(|s| s.speaker)
+        };
+        // The final pass hears "Spreker 2" as "Spreker 1": number 2 is gone.
+        let clusters = crate::synth::fake_diarization(&audio);
+        let cluster_of = |label: u32| {
+            clusters
+                .iter()
+                .find(|t| live_at((t.start + t.end) / 2.0) == Some(label))
+                .map(|t| t.speaker)
+                .expect("speaks")
+        };
+        let (one, two) = (cluster_of(1), cluster_of(2));
+        let merge = move |turns: Vec<SpeakerTurn>| {
+            turns
+                .into_iter()
+                .map(|t| SpeakerTurn {
+                    speaker: if t.speaker == two { one } else { t.speaker },
+                    ..t
+                })
+                .collect()
+        };
+        let outs = core.finish();
+        assert!(drain_with(&mut core, outs, &audio, &mut finals, &merge));
+        let fin = core.transcript();
+        assert_eq!(
+            fin.speakers.iter().map(|s| s.id).collect::<Vec<_>>(),
+            [1, 2]
+        );
+        assert_eq!(first_appearances(&fin), [1, 2]);
+        // "Spreker 3" is now "Spreker 2".
+        let three = live
+            .segments
+            .iter()
+            .flat_map(|s| &s.sentences)
+            .find(|s| s.speaker == Some(3));
+        let three = three.expect("Spreker 3 speaks");
+        let now = fin
+            .segments
+            .iter()
+            .flat_map(|s| &s.sentences)
+            .find(|s| s.start <= three.start + 0.01 && three.start + 0.01 <= s.end)
+            .and_then(|s| s.speaker);
+        assert_eq!(now, Some(2));
+    }
+
+    #[test]
+    fn embeddings_answered_out_of_order_are_applied_in_order() {
+        let (audio, _) = crate::synth::synthetic_conversation(60, 2, 2);
+        let mut core = Core::new(speaker_config());
+        let mut embed_jobs = Vec::new();
+        let mut finals = Vec::new();
+        let mut queue: std::collections::VecDeque<Output> = std::collections::VecDeque::new();
+        for chunk in audio.chunks(16_000) {
+            queue.extend(core.push_audio(chunk));
+        }
+        queue.extend(core.finish());
+        while let Some(o) = queue.pop_front() {
+            match o {
+                Output::RunAsr { job } => queue.extend(core.submit_asr(
+                    job.job_id,
+                    crate::synth::fake_asr(job.end_sample - job.context_start_sample),
+                )),
+                Output::RunEmbedding { job } => embed_jobs.push(job),
+                Output::SegmentFinalized { segment } => finals.push(segment.id),
+                _ => {}
+            }
+        }
+        assert!(embed_jobs.len() > 3);
+        assert!(finals.is_empty());
+        let before = core.checkpoint();
+        // Answer the last one first: nothing becomes final until the first is answered.
+        let last = embed_jobs.pop().unwrap();
+        let w = |j: &EmbedJob| -> Vec<Vec<f32>> {
+            j.windows
+                .iter()
+                .map(|w| {
+                    crate::synth::fake_embedding(
+                        &audio[w.start_sample as usize..w.end_sample as usize],
+                    )
+                })
+                .collect()
+        };
+        assert!(core.submit_embedding(last.job_id, w(&last)).is_empty());
+        assert_eq!(core.checkpoint(), before);
+        for job in embed_jobs {
+            for o in core.submit_embedding(job.job_id, w(&job)) {
+                if let Output::SegmentFinalized { segment } = o {
+                    finals.push(segment.id);
+                }
+            }
+        }
+        let mut sorted = finals.clone();
+        sorted.sort_unstable();
+        assert_eq!(finals, sorted);
+        assert_eq!(finals.last(), Some(&last.segment_id));
     }
 
     #[test]

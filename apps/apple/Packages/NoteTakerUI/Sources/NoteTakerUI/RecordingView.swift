@@ -39,8 +39,13 @@ struct RecordingView: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityHidden(true)
             if active.isStopping {
-                ProgressView().controlSize(.small)
-                Text("Wordt afgerond…", bundle: .module).foregroundStyle(.secondary)
+                if let p = active.speakerProgress {
+                    ProgressView(value: p).frame(width: 80)
+                    Text("Sprekers herkennen…", bundle: .module).foregroundStyle(.secondary)
+                } else {
+                    ProgressView().controlSize(.small)
+                    Text("Wordt afgerond…", bundle: .module).foregroundStyle(.secondary)
+                }
             } else {
                 if active.isPaused {
                     Button { model.resumeRecording() } label: {
@@ -83,26 +88,46 @@ private struct LevelMeter: View {
     }
 }
 
-/// The text so far, following the newest words.
+/// The text so far, following the newest words, by speaker as they become known.
 private struct LiveTranscript: View {
     let segments: [Segment]
 
-    /// Segments grouped into paragraphs at pauses of 2 seconds or more, as in the finished
-    /// transcript.
-    private var paragraphs: [[Segment]] {
-        var out: [[Segment]] = []
+    /// A run of text by one speaker (or not yet known), as in the finished transcript.
+    struct Block: Identifiable {
+        let id: String
+        var speaker: UInt32?
+        var start: Double
+        var end: Double
+        var parts: [(text: String, final: Bool)]
+    }
+
+    /// Sentences grouped at a change of speaker or a pause of 2 seconds or more. Text without a
+    /// speaker yet (still being spoken) joins the block before it.
+    private var blocks: [Block] {
+        var out: [Block] = []
         for segment in segments {
-            if let last = out.last?.last, segment.start - last.end < 2 {
-                out[out.count - 1].append(segment)
-            } else {
-                out.append([segment])
+            let final = segment.status == .final
+            for (i, sentence) in segment.sentences.enumerated() where !sentence.text.isEmpty {
+                if var last = out.last,
+                    sentence.start - last.end < 2,
+                    sentence.speaker == nil || sentence.speaker == last.speaker || last.speaker == nil
+                {
+                    last.speaker = last.speaker ?? sentence.speaker
+                    last.end = max(last.end, sentence.end)
+                    last.parts.append((sentence.text, final))
+                    out[out.count - 1] = last
+                } else {
+                    out.append(Block(
+                        id: "\(segment.id)-\(i)", speaker: sentence.speaker, start: sentence.start,
+                        end: sentence.end, parts: [(sentence.text, final)]))
+                }
             }
         }
         return out
     }
 
     var body: some View {
-        if segments.isEmpty {
+        if segments.allSatisfy({ $0.sentences.isEmpty }) {
             ContentUnavailableView {
                 Label { Text("Begin maar met praten", bundle: .module) } icon: { Image(systemName: "waveform") }
             } description: {
@@ -111,13 +136,20 @@ private struct LiveTranscript: View {
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
-                    ForEach(paragraphs, id: \.first!.id) { paragraph in
+                    ForEach(blocks) { block in
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(verbatim: Formatting.clock(paragraph.first!.start))
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
-                                .monospacedDigit()
-                            Text(text(paragraph))
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                if let speaker = block.speaker {
+                                    Text(verbatim: AppModel.speakerFallback.replacingOccurrences(of: "{}", with: "\(speaker)"))
+                                        .font(.callout.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Text(verbatim: Formatting.clock(block.start))
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                                    .monospacedDigit()
+                            }
+                            Text(text(block))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -132,14 +164,12 @@ private struct LiveTranscript: View {
         }
     }
 
-    private func text(_ paragraph: [Segment]) -> AttributedString {
+    private func text(_ block: Block) -> AttributedString {
         var out = AttributedString()
-        for segment in paragraph {
-            let words = segment.sentences.map(\.text).joined(separator: " ")
-            guard !words.isEmpty else { continue }
-            var part = AttributedString((out.characters.isEmpty ? "" : " ") + words)
-            if segment.status != .final { part.foregroundColor = .secondary }
-            out += part
+        for part in block.parts {
+            var piece = AttributedString((out.characters.isEmpty ? "" : " ") + part.text)
+            if !part.final { piece.foregroundColor = .secondary }
+            out += piece
         }
         return out
     }

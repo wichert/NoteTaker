@@ -44,6 +44,8 @@ public struct ActiveRecording: Equatable, Sendable {
     public var isPaused = false
     /// Stop was pressed: the last words are being transcribed.
     public var isStopping = false
+    /// After Stop: how far telling the speakers apart is, 0...1.
+    public var speakerProgress: Double?
 
     /// In time order.
     public var orderedSegments: [Segment] { segments.values.sorted { $0.start < $1.start } }
@@ -89,7 +91,9 @@ public final class AppModel {
     private var engineLoad: Task<Engines, Error>?
     private var worker: Task<Void, Never>?
     private var current: (id: UUID, task: Task<Void, Never>)?
-    private var transcripts: [UUID: Transcript] = [:]
+    /// Transcripts read so far (see ``transcript(for:)``), updated by edits.
+    public private(set) var transcripts: [UUID: Transcript] = [:]
+    private var saving: Task<Void, Never>?
 
     public init(store: RecordingStore, models: ModelProvider, input: AudioInput = .microphone) {
         self.store = store
@@ -225,6 +229,76 @@ public final class AppModel {
 
     public func audioURL(for recording: Recording) -> URL { store.audioURL(for: recording) }
 
+    // MARK: Speakers
+
+    /// "Spreker 3", or the name the user gave.
+    nonisolated public static func speakerName(_ id: UInt32, in transcript: Transcript) -> String {
+        transcriptSpeakerLabel(transcript: transcript, id: id, fallback: speakerFallback)
+    }
+
+    /// How unnamed speakers are called; `{}` becomes the number.
+    nonisolated static var speakerFallback: String {
+        String(localized: "Spreker {}", bundle: .module, comment: "An unnamed speaker; {} is their number")
+    }
+
+    /// Names a speaker everywhere in the recording. If someone else already has that name, nothing
+    /// changes yet and their number is returned: ask whether they are the same person
+    /// (``mergeSpeakers(_:from:into:name:undo:)``), or rename anyway with `force`.
+    @discardableResult
+    public func renameSpeaker(
+        _ id: UUID, speaker: UInt32, to name: String, force: Bool = false, undo: UndoManager? = nil
+    ) async -> UInt32? {
+        guard let t = await transcript(for: id) else { return nil }
+        if !force, let other = transcriptSpeakerNamed(transcript: t, name: name, except: speaker) { return other }
+        await edit(id, undo: undo, action: String(localized: "Naam geven", bundle: .module)) {
+            transcriptRenameSpeaker(transcript: $0, id: speaker, name: name)
+        }
+        return nil
+    }
+
+    /// Everything `from` says becomes `into`'s (two names for one person).
+    public func mergeSpeakers(_ id: UUID, from: UInt32, into: UInt32, undo: UndoManager? = nil) async {
+        await edit(id, undo: undo, action: String(localized: "Sprekers samenvoegen", bundle: .module)) {
+            transcriptMergeSpeakers(transcript: $0, from: from, into: into)
+        }
+    }
+
+    /// Gives a paragraph to another speaker, or to a new one (`nil`).
+    public func setSpeaker(_ id: UUID, of paragraph: Paragraph, to speaker: UInt32?, undo: UndoManager? = nil) async {
+        await edit(id, undo: undo, action: String(localized: "Andere spreker", bundle: .module)) { t in
+            transcriptSetSpeaker(
+                transcript: t, start: paragraph.start, end: paragraph.end,
+                speaker: speaker ?? transcriptNewSpeakerId(transcript: t))
+        }
+    }
+
+    /// Changes a stored transcript, saves it, and makes the change undoable.
+    private func edit(_ id: UUID, undo: UndoManager?, action: String, _ change: (Transcript) -> Transcript) async {
+        guard let old = await transcript(for: id) else { return }
+        let new = change(old)
+        guard new != old else { return }
+        replaceTranscript(id, with: new, undo: undo, action: action)
+    }
+
+    /// Shows `new` at once and registers the way back (synchronously, so undo and redo pair up);
+    /// saves happen in the order made.
+    private func replaceTranscript(_ id: UUID, with new: Transcript, undo: UndoManager?, action: String) {
+        guard let old = transcripts[id] else { return }
+        transcripts[id] = new
+        let store = store, previous = saving
+        saving = Task {
+            await previous?.value
+            try? await store.saveTranscript(new, for: id)
+        }
+        undo?.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated { model.replaceTranscript(id, with: old, undo: undo, action: action) }
+        }
+        undo?.setActionName(action)
+    }
+
+    /// Waits until every edit is on disk.
+    public func saved() async { await saving?.value }
+
     // MARK: Recording
 
     public var canRecord: Bool { setup == .ready && active == nil }
@@ -339,6 +413,8 @@ public final class AppModel {
     private func apply(_ event: LiveRecording.Event) {
         switch event {
         case .status(let status): active?.status = status
+        case .speakers(let p): active?.speakerProgress = p
+        case .transcript(.speakersUpdated): break
         case .transcript(.updated(let segment)), .transcript(.finalized(let segment)):
             active?.segments[segment.id] = segment
         case .transcript(.removed(let id)): active?.segments[id] = nil

@@ -85,7 +85,7 @@ pub fn build_sentences(words: Vec<Word>) -> Vec<Sentence> {
     sentences
 }
 
-fn make_sentence(words: Vec<Word>) -> Sentence {
+pub(crate) fn make_sentence(words: Vec<Word>) -> Sentence {
     Sentence {
         start: words.first().map(|w| w.start).unwrap_or(0.0),
         end: words.last().map(|w| w.end).unwrap_or(0.0),
@@ -95,6 +95,7 @@ fn make_sentence(words: Vec<Word>) -> Sentence {
             .collect::<Vec<_>>()
             .join(" "),
         words,
+        speaker: None,
     }
 }
 

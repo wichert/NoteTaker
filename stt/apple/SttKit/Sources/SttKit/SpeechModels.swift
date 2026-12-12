@@ -5,17 +5,22 @@ import Foundation
 public struct Engines: Sendable {
     public let asr: any AsrEngine
     public let vad: any VoiceActivityDetector
+    /// Without one, transcripts have no speakers.
+    public let speakers: (any SpeakerEngine)?
 
-    public init(asr: any AsrEngine, vad: any VoiceActivityDetector) {
+    public init(asr: any AsrEngine, vad: any VoiceActivityDetector, speakers: (any SpeakerEngine)? = nil) {
         self.asr = asr
         self.vad = vad
+        self.speakers = speakers
     }
 
     /// Placeholder engines for tests and previews.
-    public static let fake = Engines(asr: FakeAsrEngine(), vad: FakeVoiceActivityDetector())
+    public static let fake = Engines(
+        asr: FakeAsrEngine(), vad: FakeVoiceActivityDetector(), speakers: FakeSpeakerEngine())
 }
 
-/// Downloads (once), caches and loads the speech models: Parakeet v3 and Silero VAD, both Core ML.
+/// Downloads (once), caches and loads the speech models, all Core ML: Parakeet v3, Silero VAD and
+/// the speaker models (pyannote segmentation, WeSpeaker).
 ///
 /// Layout: `<base>/Models/<FluidAudio repo folder>/…`, so models can be checked and removed per repo.
 public actor SpeechModels {
@@ -58,6 +63,7 @@ public actor SpeechModels {
     public nonisolated var isDownloaded: Bool {
         AsrModels.modelsExist(at: asrDirectory, version: .v3)
             && FileManager.default.fileExists(atPath: vadModelURL.path)
+            && FluidSpeakerEngine.modelsExist(in: modelsDirectory)
     }
 
     /// Bytes the models take on disk.
@@ -73,19 +79,23 @@ public actor SpeechModels {
     public func load(progress: @escaping @Sendable (Progress) -> Void = { _ in }) async throws -> Engines {
         if let loaded { return loaded }
         if let loading { return try await loading.value }
-        let base = baseDirectory, asrDir = asrDirectory
+        let base = baseDirectory, asrDir = asrDirectory, modelsDir = modelsDirectory
         let task = Task<Engines, Error> {
             try FileManager.default.createDirectory(at: base.appendingPathComponent("Models"), withIntermediateDirectories: true)
-            // VAD is ~2 MB, the recognizer ~0.5 GB: weigh the progress accordingly.
+            // VAD is ~2 MB, speakers ~22 MB, the recognizer ~0.5 GB: weigh the progress accordingly.
             let vad = try await SileroVoiceActivityDetector.load(baseDirectory: base) { p in
-                progress(Progress(fraction: 0.02 * p.fractionCompleted, stage: .downloading))
+                progress(Progress(fraction: 0.005 * p.fractionCompleted, stage: .downloading))
+            }
+            let speakers = try await FluidSpeakerEngine.load(modelsDirectory: modelsDir) { p in
+                let stage: Stage = if case .compiling = p.phase { .preparing } else { .downloading }
+                progress(Progress(fraction: 0.005 + 0.045 * p.fractionCompleted, stage: stage))
             }
             let asr = try await ParakeetAsrEngine.load(modelsDirectory: asrDir) { p in
                 let stage: Stage = if case .compiling = p.phase { .preparing } else { .downloading }
-                progress(Progress(fraction: 0.02 + 0.98 * p.fractionCompleted, stage: stage))
+                progress(Progress(fraction: 0.05 + 0.95 * p.fractionCompleted, stage: stage))
             }
             progress(Progress(fraction: 1, stage: .preparing))
-            return Engines(asr: asr, vad: vad)
+            return Engines(asr: asr, vad: vad, speakers: speakers)
         }
         loading = task
         do {

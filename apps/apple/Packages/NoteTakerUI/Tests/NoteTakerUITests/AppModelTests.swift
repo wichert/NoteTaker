@@ -166,3 +166,91 @@ struct RecordingTests {
         #expect(model.recording(recording.id)?.state == .ready)
     }
 }
+
+@MainActor
+struct SpeakerTests {
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent("NoteTakerUISpk-\(UUID().uuidString)")
+
+    func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(condition())
+    }
+
+    /// Records a synthetic three-person conversation and returns the finished recording's id.
+    func recorded() async throws -> (AppModel, UUID) {
+        let conversation = syntheticConversation(seconds: 60, seed: 3, speakers: 3)
+        let model = AppModel(store: RecordingStore(baseDirectory: base), models: .fake, input: .fake(conversation.audio))
+        await model.start()
+        await model.startRecording()
+        let id = try #require(model.active?.id)
+        try await waitUntil { (model.active?.status.duration ?? 0) >= 60 }
+        // Live labels arrive with the final text.
+        try await waitUntil {
+            model.active?.orderedSegments.contains { $0.sentences.contains { $0.speaker != nil } } == true
+        }
+        await model.stopRecording()
+        return (model, id)
+    }
+
+    func speakers(_ model: AppModel, _ id: UUID) -> [UInt32] { model.transcripts[id]?.speakers.map(\.id) ?? [] }
+
+    /// An undo manager outside an event loop: each change is its own undo step.
+    func undoManager() -> UndoManager {
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        return undo
+    }
+
+    func step(_ undo: UndoManager, _ change: () async -> Void) async {
+        undo.beginUndoGrouping()
+        await change()
+        undo.endUndoGrouping()
+    }
+
+    @Test func aRecordingHasSpeakersThatCanBeNamed() async throws {
+        let (model, id) = try await recorded()
+        let t = try #require(await model.transcript(for: id))
+        #expect(t.speakers.map(\.id) == [1, 2, 3])
+        #expect(AppModel.speakerName(2, in: t) == "Spreker 2" || AppModel.speakerName(2, in: t) == "Speaker 2")
+        let undo = undoManager()
+        await step(undo) { #expect(await model.renameSpeaker(id, speaker: 1, to: "Anna", undo: undo) == nil) }
+        #expect(AppModel.speakerName(1, in: model.transcripts[id]!) == "Anna")
+        // Saved, so it is there after a relaunch.
+        await model.saved()
+        let stored = try #require(try await model.store.transcript(for: id))
+        #expect(stored.speakers.first?.name == "Anna")
+        undo.undo()
+        #expect(model.transcripts[id]?.speakers.first?.name == nil)
+        undo.redo()
+        #expect(model.transcripts[id]?.speakers.first?.name == "Anna")
+        undo.undo()
+        await model.saved()
+        #expect(try await model.store.transcript(for: id)?.speakers.first?.name == nil)
+    }
+
+    @Test func theSameNameTwiceAsksToMerge() async throws {
+        let (model, id) = try await recorded()
+        await model.renameSpeaker(id, speaker: 1, to: "Anna")
+        // Speaker 3 is also Anna: nothing changes until the user says what they mean.
+        #expect(await model.renameSpeaker(id, speaker: 3, to: " anna ") == 1)
+        #expect(model.transcripts[id]?.speakers.first { $0.id == 3 }?.name == nil)
+        await model.mergeSpeakers(id, from: 3, into: 1)
+        #expect(speakers(model, id) == [1, 2])
+        // Or two people with the same name.
+        #expect(await model.renameSpeaker(id, speaker: 2, to: "Anna", force: true) == nil)
+        #expect(model.transcripts[id]?.speakers.map(\.name) == ["Anna", "Anna"])
+    }
+
+    @Test func aParagraphCanGoToSomeoneElse() async throws {
+        let (model, id) = try await recorded()
+        let t = try #require(await model.transcript(for: id))
+        let paragraph = try #require(transcriptParagraphs(transcript: t).first { $0.speaker == 2 })
+        let undo = undoManager()
+        await step(undo) { await model.setSpeaker(id, of: paragraph, to: nil, undo: undo) }
+        #expect(speakers(model, id).contains(4))
+        let moved = transcriptParagraphs(transcript: model.transcripts[id]!).first { $0.start == paragraph.start }
+        #expect(moved?.speaker == 4)
+        undo.undo()
+        #expect(!speakers(model, id).contains(4))
+    }
+}

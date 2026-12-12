@@ -14,6 +14,14 @@
 //   apple-eval resume --tsv T --audio-dir D --out O.json --store DIR [--finish] [--speed 1]
 //       Picks up the recording a killed `live` run left in --store, as the app does after a
 //       relaunch: records the rest of the audio into it, or with --finish only finishes it.
+//   apple-eval diarize --audio A[,B...] --out DIR [--live] [--speed 10]
+//       Who speaks when, for eval/der.py. Per file (id: its name up to the first dot):
+//       DIR/turns/<id>.rttm   the speaker engine on the whole file (no transcription),
+//       DIR/final/<id>.rttm   the speakers of the transcript's words after an import,
+//       with --live also
+//       DIR/live/<id>.rttm    the labels shown while "recording" it at --speed × real time,
+//       DIR/live-final/<id>.rttm  the same recording's words after Stop.
+//       DIR/summary.json: durations and timings.
 //
 // --models: the app's support folder (default ~/Library/Application Support/Note Taker).
 import AVFoundation
@@ -78,6 +86,123 @@ func concatenate(_ rows: [Row], dir: String, gap: Double, scratch: URL) async th
 }
 
 /// Resident memory of this process, in MB.
+/// RTTM lines for the transcript's words: one turn per run of words by one speaker, joined
+/// across pauses shorter than half a second.
+func rttm(_ segments: [Segment], id: String) -> String {
+    var turns: [(start: Double, end: Double, speaker: UInt32)] = []
+    for sentence in segments.sorted(by: { $0.start < $1.start }).flatMap(\.sentences) {
+        guard let speaker = sentence.speaker else { continue }
+        for w in sentence.words {
+            if let last = turns.last, last.speaker == speaker, w.start - last.end < 0.5 {
+                turns[turns.count - 1].end = max(last.end, w.end)
+            } else {
+                turns.append((w.start, w.end, speaker))
+            }
+        }
+    }
+    return rttm(turns, id: id)
+}
+
+func rttm(_ turns: [(start: Double, end: Double, speaker: UInt32)], id: String) -> String {
+    turns.map {
+        String(format: "SPEAKER %@ 1 %.3f %.3f <NA> <NA> S%u <NA> <NA>\n", id, $0.start, $0.end - $0.start, $0.speaker)
+    }.joined()
+}
+
+/// The `diarize` mode (see the top of this file).
+func diarize(files: [URL], out: URL, live: Bool, speed: Double, engines: Engines, scratch: URL) async throws {
+    guard let speakers = engines.speakers else { log("no speaker engine"); exit(1) }
+    for sub in ["turns", "final"] + (live ? ["live", "live-final"] : []) {
+        try FileManager.default.createDirectory(at: out.appendingPathComponent(sub), withIntermediateDirectories: true)
+    }
+    func write(_ text: String, _ sub: String, _ id: String) throws {
+        try text.write(to: out.appendingPathComponent(sub).appendingPathComponent("\(id).rttm"), atomically: true, encoding: .utf8)
+    }
+    var summary: [[String: Any]] = []
+    for file in files {
+        let id = String(file.lastPathComponent.split(separator: ".").first ?? "")
+        let samples = try await decode16k(file, scratch: scratch)
+        let audio = InMemoryAudio(samples)
+        let secs = Double(samples.count) / 16_000
+        var row: [String: Any] = ["id": id, "audio_s": secs]
+
+        if CommandLine.arguments.contains("--live-only") {
+            row["audio_s"] = secs
+        }
+        var clock = Date()
+        let turns = CommandLine.arguments.contains("--live-only")
+            ? [] : try await speakers.diarize(audio, upTo: samples.count) { _ in }
+        let diarizeS = Date().timeIntervalSince(clock)
+        try write(rttm(turns.map { ($0.start, $0.end, $0.speaker) }, id: id), "turns", id)
+        row["diarize_s"] = diarizeS
+        row["engine_speakers"] = Set(turns.map(\.speaker)).count
+        log(String(format: "%@: %.1f min, speakers %.1fs (%.0f× real time), %d speakers",
+                   id, secs / 60, diarizeS, secs / diarizeS, Set(turns.map(\.speaker)).count))
+
+        clock = Date()
+        var transcript: Transcript?
+        var stats: SessionHost.Stats?
+        let skipImport = CommandLine.arguments.contains("--live-only")
+        for try await event in FileTranscription.transcribe(
+            skipImport ? InMemoryAudio([]) : audio, asr: engines.asr, vad: engines.vad, speakers: speakers) {
+            if case .finished(let t, let s) = event { transcript = t; stats = s }
+        }
+        let importS = Date().timeIntervalSince(clock)
+        guard let transcript else { exit(1) }
+        try write(rttm(transcript.segments, id: id), "final", id)
+        row["import_s"] = importS
+        row["import_speakers"] = transcript.speakers.count
+        row["import_asr_s"] = stats?.engineSeconds ?? 0
+        log(String(format: "%@: import with speakers %.1fs (%.0f× real time), %d speakers",
+                   id, importS, secs / importS, transcript.speakers.count))
+
+        if live {
+            let store = RecordingStore(baseDirectory: scratch.appendingPathComponent(id))
+            let recording = try await store.addRecording(title: id)
+            var config = liveConfig()
+            if let t = arg("--speaker-threshold").flatMap(Float.init) { config.speakerThreshold = t }
+            if let w = arg("--speaker-window").flatMap(UInt32.init) { config.speakerWindowMs = w }
+            if let m = arg("--speaker-min-new").flatMap(UInt32.init) { config.speakerMinNewMs = m }
+            let session = try await LiveRecording.open(
+                recording, store: store, engines: engines, mode: .record, config: config)
+            let capture = FakeAudioCapture(samples: samples, speed: speed)
+            let stream = try capture.start()
+            // One reader of the events: it keeps the final segments and stops the capture at the end.
+            let collector = Task { () -> [UInt64: Segment] in
+                var finals: [UInt64: Segment] = [:]
+                for await event in session.events {
+                    switch event {
+                    case .transcript(.finalized(let s)): finals[s.id] = s
+                    case .status(let s) where s.duration >= secs - 0.01: capture.stop()
+                    default: break
+                    }
+                }
+                return finals
+            }
+            try await session.record(from: stream)
+            let stopped = Date()
+            let done = try await session.finish()
+            let afterStop = Date().timeIntervalSince(stopped)
+            let finals = await collector.value
+            try write(rttm(Array(finals.values), id: id), "live", id)
+            guard let saved = try await store.transcript(for: done.id) else { exit(1) }
+            try write(rttm(saved.segments, id: id), "live-final", id)
+            let liveStats = await session.stats()
+            row["live_speakers"] = Set(finals.values.flatMap(\.sentences).compactMap(\.speaker)).count
+            row["live_final_speakers"] = saved.speakers.count
+            row["finish_after_stop_s"] = afterStop
+            row["embed_jobs"] = liveStats.embedJobs
+            row["embed_s"] = liveStats.embedSeconds
+            row["max_backlog_s"] = await session.maxBacklog
+            log(String(format: "%@: live %d speakers, after Stop %d; %d embeddings in %.1fs; finished %.1fs after Stop",
+                       id, row["live_speakers"] as! Int, saved.speakers.count, liveStats.embedJobs,
+                       liveStats.embedSeconds, afterStop))
+        }
+        summary.append(row)
+        try json(summary).write(to: out.appendingPathComponent("summary.json"), atomically: true, encoding: .utf8)
+    }
+}
+
 func residentMB() -> Double {
     var info = mach_task_basic_info()
     var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<natural_t>.size)
@@ -148,6 +273,24 @@ func record(
 struct AppleEval {
     static func main() async throws {
         let mode = CommandLine.arguments.dropFirst().first ?? ""
+        if mode == "diarize" {
+            guard let audio = arg("--audio"), let out = arg("--out") else {
+                log("usage: apple-eval diarize --audio A[,B...] --out DIR [--live] [--speed 10] [--models DIR]")
+                exit(2)
+            }
+            let base = arg("--models").map { URL(fileURLWithPath: $0) } ?? SpeechModels.defaultBaseDirectory
+            let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("apple-eval-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: scratch) }
+            let engines = try await SpeechModels(baseDirectory: base).load { p in
+                if p.fraction < 1 { log(String(format: "models %.0f%%", p.fraction * 100)) }
+            }
+            try await diarize(
+                files: audio.split(separator: ",").map { URL(fileURLWithPath: String($0)) },
+                out: URL(fileURLWithPath: out), live: CommandLine.arguments.contains("--live"),
+                speed: Double(arg("--speed") ?? "10") ?? 10, engines: engines, scratch: scratch)
+            return
+        }
         guard ["concat", "fleurs", "live", "resume"].contains(mode), let tsv = arg("--tsv"), let dir = arg("--audio-dir"),
               let out = arg("--out"), mode != "resume" || arg("--store") != nil
         else {

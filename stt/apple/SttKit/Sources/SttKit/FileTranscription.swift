@@ -1,3 +1,4 @@
+import os
 import Foundation
 
 /// Progress and results of transcribing a finished recording.
@@ -14,23 +15,43 @@ public enum FileTranscription {
     /// smooth progress and quick cancellation.
     public static let stepSeconds = 30
 
-    /// Transcribes `audio` with the import settings (voice activity segments, final pass only).
+    /// Share of the progress bar for transcribing when speakers are told apart alongside it.
+    static let transcribeShare = 0.6
+
+    /// Transcribes `audio` with the import settings (voice activity segments, final pass only) and,
+    /// with a speaker engine, tells the speakers apart at the same time.
     public static func transcribe(
         _ audio: any AudioSource, asr: any AsrEngine, vad: any VoiceActivityDetector,
-        config: CoreConfig = importConfig()
+        speakers: (any SpeakerEngine)? = nil, config: CoreConfig = importConfig()
     ) -> AsyncThrowingStream<FileTranscriptionEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    let host = try SessionHost(asr: asr, vad: vad, config: config, source: audio)
+                    let host = try SessionHost(
+                        asr: asr, vad: vad, speakers: speakers, config: config, source: audio)
+                    let share = speakers != nil && config.speakers ? transcribeShare : 1
+                    let parts = OSAllocatedUnfairLock(initialState: (transcribed: 0.0, speakers: 0.0))
+                    let report: @Sendable () -> Void = {
+                        let p = parts.withLock { share * $0.transcribed + (1 - share) * $0.speakers }
+                        continuation.yield(.progress(p))
+                    }
+                    if share < 1 {
+                        await host.onSpeakerProgress { p in
+                            parts.withLock { $0.speakers = max($0.speakers, p) }
+                            report()
+                        }
+                        await host.startDiarization()
+                    }
                     let total = audio.sampleCount
                     let step = stepSeconds * 16_000
-                    continuation.yield(.progress(0))
+                    report()
                     var end = 0
                     while end < total {
                         end = min(end + step, total)
                         for event in try await host.feed(upTo: end) { continuation.yield(.transcript(event)) }
-                        continuation.yield(.progress(Double(end) / Double(max(total, 1))))
+                        let done = Double(end) / Double(max(total, 1))
+                        parts.withLock { $0.transcribed = done }
+                        report()
                     }
                     for event in try await host.finish() { continuation.yield(.transcript(event)) }
                     continuation.yield(.finished(await host.transcript(), await host.stats))

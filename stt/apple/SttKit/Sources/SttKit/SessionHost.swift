@@ -8,6 +8,8 @@ public enum TranscriptEvent: Sendable, Equatable {
     case finalized(Segment)
     /// A segment shown earlier turned out to be noise.
     case removed(segmentId: UInt64)
+    /// The final speakers are known: read the whole transcript again.
+    case speakersUpdated
 }
 
 public enum SessionHostError: Error, Equatable {
@@ -29,12 +31,21 @@ public actor SessionHost {
         public var vadSeconds = 0.0
         /// Live passes not run because transcription was behind the recording.
         public var skippedLiveJobs = 0
+        /// Voice embeddings for live speaker labels.
+        public var embedJobs = 0
+        public var embedSeconds = 0.0
+        /// Telling speakers apart in the whole recording, at the end.
+        public var diarizationSeconds = 0.0
     }
 
     public private(set) var stats = Stats()
     private let core: SttCore
     private let asr: any AsrEngine
     private let vad: (any VoiceActivityDetector)?
+    private let speakers: (any SpeakerEngine)?
+    private var speakerProgress: (@Sendable (Double) -> Void)?
+    /// A diarization of the whole source started early (see ``startDiarization()``).
+    private var earlyDiarization: Task<[SpeakerTurn], Error>?
     private var vadStream: (any VadStream)?
     /// Where work items read their audio: a file, or what was pushed so far.
     private let source: (any AudioSource)?
@@ -50,8 +61,11 @@ public actor SessionHost {
     ///     from there: its segments are kept and ``feed(upTo:)`` starts at the checkpoint.
     ///   - liveBacklogLimit: skip live passes whose audio ends more than this many samples before
     ///     the end of `source` (transcription is behind): the text would be out of date.
+    ///   - speakers: tells speakers apart when the configuration asks for it. Without one, the
+    ///     transcript has no speakers.
     public init(
         asr: any AsrEngine, vad: (any VoiceActivityDetector)? = nil,
+        speakers: (any SpeakerEngine)? = nil,
         config: CoreConfig = defaultConfig(), source: (any AudioSource)? = nil,
         resume: JournalState? = nil, liveBacklogLimit: Int? = nil
     ) throws {
@@ -59,6 +73,7 @@ public actor SessionHost {
         self.liveBacklogLimit = liveBacklogLimit
         self.asr = asr
         self.vad = vad
+        self.speakers = speakers
         self.source = source
         if let resume, let checkpoint = resume.checkpoint {
             precondition(source != nil, "resuming needs the recording's audio")
@@ -71,6 +86,19 @@ public actor SessionHost {
 
     /// Where a new host could pick up after a crash; store it with the final segments.
     public func checkpoint() -> Checkpoint { core.checkpoint() }
+
+    /// Reports how far telling speakers apart is, 0...1, while ``finish()`` waits for it.
+    public func onSpeakerProgress(_ progress: @escaping @Sendable (Double) -> Void) {
+        speakerProgress = progress
+    }
+
+    /// Starts telling speakers apart in the whole source now, alongside transcription, for a
+    /// finished file whose audio is all there. ``finish()`` uses the result.
+    public func startDiarization() {
+        guard let speakers, let source, earlyDiarization == nil else { return }
+        let progress = speakerProgress ?? { _ in }
+        earlyDiarization = Task { try await speakers.diarize(source, upTo: source.sampleCount, progress: progress) }
+    }
 
     /// Feeds 16 kHz mono samples (any chunk size) and returns the events they caused.
     public func push(_ samples: [Float]) async throws -> [TranscriptEvent] {
@@ -102,6 +130,8 @@ public actor SessionHost {
         return Array(memory[range.clamped(to: 0..<memory.count)])
     }
 
+    private var audio: any AudioSource { source ?? InMemoryAudio(memory) }
+
     private func run(_ outputs: [Output]) async throws -> [TranscriptEvent] {
         var queue = outputs[...]
         var events: [TranscriptEvent] = []
@@ -131,6 +161,31 @@ public actor SessionHost {
                 let result = try await asr.transcribe(samples)
                 stats.engineSeconds += (ContinuousClock.now - clock).seconds
                 queue.append(contentsOf: core.submitAsr(jobId: job.jobId, result: result))
+            case .runEmbedding(let job):
+                stats.embedJobs += 1
+                let clock = ContinuousClock.now
+                let ranges = job.windows.map { Int($0.startSample)..<Int($0.endSample) }
+                let embeddings = try await speakers?.embed(audio, ranges: ranges) ?? []
+                stats.embedSeconds += (ContinuousClock.now - clock).seconds
+                queue.append(contentsOf: core.submitEmbedding(jobId: job.jobId, embeddings: embeddings))
+            case .runDiarization(let job):
+                let clock = ContinuousClock.now
+                let turns: [SpeakerTurn]
+                if let earlyDiarization, Int(job.endSample) == source?.sampleCount {
+                    turns = try await earlyDiarization.value
+                } else if let speakers {
+                    // Say at once that speakers are being recognized: the engine's first report
+                    // can take a while.
+                    speakerProgress?(0)
+                    turns = try await speakers.diarize(
+                        audio, upTo: Int(job.endSample), progress: speakerProgress ?? { _ in })
+                } else {
+                    turns = []
+                }
+                stats.diarizationSeconds += (ContinuousClock.now - clock).seconds
+                queue.append(contentsOf: core.submitDiarization(jobId: job.jobId, turns: turns))
+            case .speakersUpdated:
+                events.append(.speakersUpdated)
             case .segmentUpdated(let segment):
                 events.append(.updated(segment))
             case .segmentFinalized(let segment):

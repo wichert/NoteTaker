@@ -5,10 +5,19 @@ import SwiftUI
 struct RecordingDetailView: View {
     let model: AppModel
     let recording: Recording
-    @State private var transcript: Transcript?
     @State private var player: PlayerModel?
     @State private var title = ""
     @State private var exporting: ExportFormat?
+    /// The speaker being named, and the name typed so far.
+    @State private var naming: UInt32?
+    @State private var name = ""
+    /// The name typed is someone else's: ask whether they are the same person.
+    @State private var sameName: (speaker: UInt32, other: UInt32, name: String)?
+    @Environment(\.undoManager) private var undoManager
+
+    private var transcript: Transcript? {
+        recording.state == .ready ? model.transcripts[recording.id] : nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -44,10 +53,69 @@ struct RecordingDetailView: View {
             if player == nil && recording.state != .recording {
                 player = PlayerModel(url: model.audioURL(for: recording), duration: recording.duration)
             }
-            if recording.state == .ready { transcript = await model.transcript(for: recording.id) }
+            if recording.state == .ready { _ = await model.transcript(for: recording.id) }
         }
         .onChange(of: recording.duration) { _, new in if new > 0 { player?.duration = new } }
         .onDisappear { player?.pause() }
+        .alert(
+            Text("Naam geven", bundle: .module),
+            isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })
+        ) {
+            TextField(text: $name) { Text("Naam", bundle: .module) }
+            Button { saveName() } label: { Text("Bewaren", bundle: .module) }
+            Button(role: .cancel) {} label: { Text("Annuleren", bundle: .module) }
+        } message: {
+            Text("De naam komt overal in deze opname te staan.", bundle: .module)
+        }
+        .confirmationDialog(
+            Text("Is dit dezelfde persoon?", bundle: .module),
+            isPresented: Binding(get: { sameName != nil }, set: { if !$0 { sameName = nil } }),
+            presenting: sameName
+        ) { same in
+            Button { merge(same) } label: { Text("Ja, samenvoegen", bundle: .module) }
+            Button { keepApart(same) } label: { Text("Nee, apart houden", bundle: .module) }
+            Button(role: .cancel) {} label: { Text("Annuleren", bundle: .module) }
+        } message: { same in
+            Text("Er is al iemand die \(same.name) heet. Samengevoegd wordt alles wat ze zeggen aan één persoon gegeven.", bundle: .module)
+        }
+    }
+
+    private func askName(_ speaker: UInt32) {
+        name = transcript?.speakers.first { $0.id == speaker }?.name ?? ""
+        naming = speaker
+    }
+
+    private func saveName() {
+        guard let speaker = naming else { return }
+        let typed = name
+        Task {
+            if let other = await model.renameSpeaker(recording.id, speaker: speaker, to: typed, undo: undoManager) {
+                // Quote the name as the other speaker has it ("Anna", not "anna").
+                let existing = model.transcripts[recording.id]?.speakers.first { $0.id == other }?.name
+                sameName = (speaker, other, existing ?? typed.trimmingCharacters(in: .whitespaces))
+            }
+        }
+    }
+
+    private func merge(_ same: (speaker: UInt32, other: UInt32, name: String)) {
+        Task { await model.mergeSpeakers(recording.id, from: same.speaker, into: same.other, undo: undoManager) }
+    }
+
+    private func keepApart(_ same: (speaker: UInt32, other: UInt32, name: String)) {
+        Task {
+            await model.renameSpeaker(recording.id, speaker: same.speaker, to: same.name, force: true, undo: undoManager)
+        }
+    }
+
+    private var speakerActions: SpeakerActions? {
+        guard let transcript else { return nil }
+        let model = model, id = recording.id, undo = undoManager
+        return SpeakerActions(
+            transcript: transcript,
+            rename: { askName($0) },
+            move: { paragraph, speaker in
+                Task { await model.setSpeaker(id, of: paragraph, to: speaker, undo: undo) }
+            })
     }
 
     private func rename(to new: String) {
@@ -60,6 +128,9 @@ struct RecordingDetailView: View {
             if recording.duration > 0 { Chip(Formatting.length(recording.duration)) }
             if let transcript, recording.state == .ready {
                 Chip(String(localized: "\(Int(transcriptWordCount(transcript: transcript))) woorden", bundle: .module))
+                if transcript.speakers.count > 1 {
+                    Chip(String(localized: "\(transcript.speakers.count) sprekers", bundle: .module))
+                }
             }
             Spacer()
         }
@@ -76,7 +147,9 @@ struct RecordingDetailView: View {
                         Text("In deze opname is niemand te horen.", bundle: .module)
                     }
                 } else {
-                    TranscriptView(paragraphs: transcriptParagraphs(transcript: transcript), player: player)
+                    TranscriptView(
+                        paragraphs: transcriptParagraphs(transcript: transcript), player: player,
+                        speakers: speakerActions)
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -89,7 +162,7 @@ struct RecordingDetailView: View {
                 let segments = model.liveSegments[recording.id] ?? []
                 TranscriptView(
                     paragraphs: transcriptParagraphs(transcript: Transcript(
-                        schemaVersion: 1, duration: recording.duration, segments: segments)),
+                        schemaVersion: 2, duration: recording.duration, segments: segments, speakers: [])),
                     player: player)
             }
         case .recording:
@@ -102,8 +175,10 @@ struct RecordingDetailView: View {
                         .padding(.vertical, 10)
                     TranscriptView(
                         paragraphs: transcriptParagraphs(transcript: Transcript(
-                            schemaVersion: 1, duration: 0, segments: model.liveSegments[recording.id] ?? [])),
-                        player: nil)
+                            schemaVersion: 2, duration: 0, segments: model.liveSegments[recording.id] ?? [],
+                            speakers: [])),
+                        player: nil, speakers: SpeakerActions(transcript: Transcript(
+                            schemaVersion: 2, duration: 0, segments: [], speakers: [])))
                 }
             } else {
                 ContentUnavailableView {
