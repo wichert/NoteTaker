@@ -160,7 +160,18 @@ M4 results, M1 Max, December 2026, FLEURS-nl test joined into one 64.2-minute fi
 
 - **No WER regression:** a list lowers the WER, also with 207 names that are never said.
 - **Boost 4 is the default.** 6 writes 9 more names right, but twice as many where they were not said.
-- **Speed:** scoring runs the Parakeet decoder and joint as matrix products (Accelerate), for each frame and prefix of each candidate (ADR 0003). With 273 names it adds 34 s per hour of audio, an import takes 1.5× as long. 20 s of that re-encodes the audio. With Core ML calls it was 105 s (23× real time with 273 names, 14× with 480). At 36× real time a live recording should keep up; that is not measured yet.
+- **Speed:** scoring runs the Parakeet decoder and joint as matrix products (Accelerate), for each frame and prefix of each candidate (ADR 0003). With 273 names it adds 34 s per hour of audio, an import takes 1.5× as long. 20 s of that re-encodes the audio. With Core ML calls it was 105 s (23× real time with 273 names, 14× with 480). At 36× real time a live recording keeps up:
+
+**Recording with a word list:** the first 137 utterances (25.2 min) recorded at real time with the 273 names, `apple-eval live --limit 137 --speed 1 --vocabulary eval/results/m4/fleurs-names.txt`.
+
+| | |
+|---|---|
+| Backlog | **flat**: 0.1 s at most minute marks, 0.5 s twice; largest 1.6 s |
+| Live passes | 517, none skipped |
+| Engine load | 84.7 s for 1,513 s of audio (5.6%) |
+| Memory | 293–394 MB resident, no growth |
+| Final text | **6.94% WER**, 110 of 153 names written right (71.9%), 5 extra: the same as importing those 25 minutes |
+| Done after Stop | 9.2 s |
 - **Misses** are mostly names that are also words and differ only in case ("Minister-president", "Middeleeuwen", "Koude Oorlog"), and names the model hears very differently ("Brzezinksi", "Españolagrondvink"). The first need the audio to favor the name; the second need an alternative in the list.
 
 **Your recordings** set the real target: a `words.txt` next to them, see `recordings/README.md`.

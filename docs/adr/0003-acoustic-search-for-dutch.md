@@ -68,7 +68,7 @@ A TDT joint is conditioned on the previous token. After the start token it predi
 - **Same results.** The outputs match Core ML within fp16 rounding (`ParakeetMatrixTests`). The joint now normalizes over the whole vocabulary instead of Core ML's top 64: one name less is written right, with the same boost.
 - **If the weights cannot be read** (another model layout), the host falls back to Core ML.
 - **The core's candidate search** computes sound keys once per span and term (12 s less per hour with 273 terms).
-- This is a final-pass cost only: live text is unchanged. With 480 terms the final pass runs at 36× real time, so a recording should keep up (not measured with `apple-eval live` yet).
+- This is a final-pass cost only: live text is unchanged. With 480 terms the final pass runs at 36× real time. A 25-minute recording at real time with the 273 names kept up: the largest backlog was 1.6 s, and it was done 9.2 s after Stop, with the same text as an import (`eval/README.md`).
 
 **Fallback.** The Dutch character-level CTC model is not needed.
 
