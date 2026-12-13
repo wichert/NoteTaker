@@ -1,0 +1,193 @@
+import Foundation
+import Testing
+@testable import SttKit
+
+/// What is left after a crash, a power cut or a full disk can always be continued or finished,
+/// and nothing that cannot be read is lost (docs/release/crash-safety.md).
+struct CrashSafetyTests {
+    let live = LiveRecordingTests()
+    var store: RecordingStore { live.store }
+    var audio: [Float] { live.audio }
+
+    @Test func aTornJournalLineLosesNothingAfterIt() async throws {
+        let recording = try await live.crashHalfway()
+        let url = store.journalURL(for: recording.id)
+        let before = readJournal(text: try String(contentsOf: url, encoding: .utf8))
+        // The crash cut the last line short.
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(#"{"type":"segment","segment":{"id":99,"st"#.utf8))
+        try handle.close()
+
+        let second = try await LiveRecording.open(recording, store: store, engines: .fake, mode: .record)
+        #expect(await second.transcript().segments.count == before.segments.count)
+        try await live.record(audio[(60 * 16_000)..<(90 * 16_000)], into: second)
+        for await event in second.events {
+            if case .status(let s) = event, s.duration == 90, s.backlog == 0 { break }
+        }
+        await second.abandon()
+        // The lines written after the torn one are all there.
+        let after = readJournal(text: try String(contentsOf: url, encoding: .utf8))
+        #expect(after.segments.count > before.segments.count)
+        #expect((after.checkpoint?.resumeSample ?? 0) > (before.checkpoint?.resumeSample ?? 0))
+
+        let finishing = try await LiveRecording.open(recording, store: store, engines: .fake, mode: .finish)
+        _ = try await finishing.finish()
+        let saved = try #require(try await store.transcript(for: recording.id))
+        #expect(live.text(saved.segments) == live.text(try await live.reference(Array(audio[..<(90 * 16_000)]))))
+    }
+
+    @Test func aCheckpointPastTheAudioStartsOver() async throws {
+        // A power cut before the last audio reached the disk (older builds did not sync it).
+        let recording = try await live.crashHalfway()
+        try AppendableAudioFile(url: store.analysisURL(for: recording.id)).truncate(to: 20 * 16_000)
+        let finishing = try await LiveRecording.open(recording, store: store, engines: .fake, mode: .finish)
+        let done = try await finishing.finish()
+        #expect(abs(done.duration - 20) < 0.01)
+        let saved = try #require(try await store.transcript(for: recording.id))
+        #expect(live.text(saved.segments) == live.text(try await live.reference(Array(audio[..<(20 * 16_000)]))))
+    }
+
+    @Test func aFullDiskStopsTheRecordingAndKeepsIt() async throws {
+        let free = Locked<Int64>(10_000_000_000)
+        let space = DiskSpace { _ in free.value }
+        let recording = try await store.addRecording(title: "Overleg")
+        let session = try await LiveRecording.open(recording, store: store, engines: .fake, mode: .record, space: space)
+        try await live.record(audio[..<(45 * 16_000)], into: session)
+        free.mutate { $0 = 50_000_000 }
+        // Checked once a minute of audio: the recording stops at the next check.
+        await #expect(throws: RecordingError.diskFull) {
+            try await live.record(audio[(45 * 16_000)...], into: session)
+        }
+        let done = try await session.finish()
+        #expect(done.state == .ready)
+        #expect(abs(done.duration - 60) < 0.2)
+        #expect(space.level(at: base) == .full)
+        free.mutate { $0 = 300_000_000 }
+        #expect(space.level(at: base) == .low)
+        #expect(DiskSpace.fixed(2_000_000_000).level(at: base) == .enough)
+        #expect(DiskSpace { _ in nil }.level(at: base) == .enough)
+        #expect(DiskSpace.system.available(base.appendingPathComponent("not/there/yet")) != nil)
+    }
+
+    @Test func anEncodeStoppedByACrashLeavesNothingBehind() async throws {
+        let recording = try await live.crashHalfway()
+        // A crash during the encode at the end left its temporary file.
+        let left = store.folder(for: recording.id).appendingPathComponent(".\(UUID().uuidString).m4a")
+        try Data(count: 1_000).write(to: left)
+        let finishing = try await LiveRecording.open(recording, store: store, engines: .fake, mode: .finish)
+        _ = try await finishing.finish()
+        let files = try FileManager.default.contentsOfDirectory(atPath: store.folder(for: recording.id).path)
+        #expect(files.sorted() == ["audio-16k.f32", "audio.m4a", "recording.json", "transcript.json"])
+    }
+
+    @Test func aResumedRecordingHearsSpeechAsAnUninterruptedOneDoes() async throws {
+        // A detector with memory, like Silero: started afresh at the checkpoint, it would hear
+        // the next utterance start later than the uninterrupted recording did.
+        let engines = Engines(asr: FakeAsrEngine(), vad: WarmingUpVoiceActivityDetector())
+        let whole = try await store.addRecording(title: "Heel")
+        let uninterrupted = try await LiveRecording.open(whole, store: store, engines: engines, mode: .record)
+        try await live.record(live.audio[...], into: uninterrupted)
+        _ = try await uninterrupted.finish()
+        let reference = try #require(try await store.transcript(for: whole.id))
+
+        let recording = try await live.crashHalfway(engines: engines)
+        let journal = try String(contentsOf: store.journalURL(for: recording.id), encoding: .utf8)
+        let checkpoint = try #require(readJournal(text: journal).checkpoint)
+        let kept = LiveRecording.detectorState(in: journal, at: checkpoint)
+        #expect(kept != nil)
+        let second = try await LiveRecording.open(recording, store: store, engines: engines, mode: .record)
+        try await live.record(live.audio[(60 * 16_000)...], into: second)
+        _ = try await second.finish()
+        let resumed = try #require(try await store.transcript(for: recording.id))
+        #expect(resumed.segments.map(\.start) == reference.segments.map(\.start))
+        #expect(live.text(resumed.segments) == live.text(reference.segments))
+    }
+
+    @Test func diskFullErrorsAreRecognized() {
+        #expect(RecordingError.diskFull.isDiskFull)
+        #expect(CocoaError(.fileWriteOutOfSpace).isDiskFull)
+        #expect(POSIXError(.ENOSPC).isDiskFull)
+        #expect(NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)).isDiskFull)
+        #expect(!CocoaError(.fileNoSuchFile).isDiskFull)
+    }
+
+    @Test func onlyOneAppUsesALibrary() throws {
+        var first = LibraryLock.acquire(store)
+        #expect(first != nil)
+        #expect(LibraryLock.acquire(store) == nil)
+        first = nil
+        #expect(LibraryLock.acquire(store) != nil)
+    }
+
+    @Test func aDamagedRecordingStaysInTheLibrary() async throws {
+        let good = try await store.addRecording(title: "Overleg")
+        let bad = try await store.addRecording(title: "Kapot")
+        try Data("{ niet af".utf8).write(to: store.metadataURL(for: bad.id))
+        let all = await store.all()
+        #expect(all.count == 2)
+        let damaged = try #require(all.first { $0.id == bad.id })
+        #expect(damaged.isDamaged == true && damaged.state == .failed)
+        #expect(all.first { $0.id == good.id }?.isDamaged == nil)
+        // Saving the stand-in never replaces the file; deleting it moves the folder to the Trash.
+        try await store.save(damaged)
+        #expect(try Data(contentsOf: store.metadataURL(for: bad.id)) == Data("{ niet af".utf8))
+        try await store.delete(bad.id)
+        #expect(await store.all().map(\.id) == [good.id])
+        // A good recording never writes the key.
+        let json = try String(contentsOf: store.metadataURL(for: good.id), encoding: .utf8)
+        #expect(!json.contains("isDamaged"))
+    }
+
+    @Test func anUnfinishedImportFolderIsRemoved() async throws {
+        let id = UUID()
+        let folder = store.folder(for: id)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(count: 1_000).write(to: folder.appendingPathComponent("audio.wav"))
+        let empty = store.folder(for: UUID())
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        // A folder with more in it than a partial copy is kept, as damaged.
+        let kept = UUID()
+        try FileManager.default.createDirectory(at: store.folder(for: kept), withIntermediateDirectories: true)
+        try Data(count: 400).write(to: store.analysisURL(for: kept))
+        let all = await store.all()
+        #expect(all.map(\.id) == [kept])
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(!FileManager.default.fileExists(atPath: empty.path))
+    }
+
+    @Test func damagedWordListsAreKeptAside() async throws {
+        try await store.saveWordLists([WordList(title: "Team", terms: [WordListTerm(text: "Kees")])])
+        let url = store.wordListsURL
+        try Data("[{ niet af".utf8).write(to: url)
+        #expect(await store.wordLists().isEmpty)
+        let aside = url.deletingLastPathComponent().appendingPathComponent("word-lists.damaged.json")
+        #expect(try Data(contentsOf: aside) == Data("[{ niet af".utf8))
+        try await store.saveWordLists([])
+        #expect(try Data(contentsOf: aside) == Data("[{ niet af".utf8))
+    }
+
+    var base: URL { store.root }
+}
+
+/// Like the fake detector, but hears nothing in a new stream's first three frames: a detector with
+/// memory, whose answers after a fresh start differ from those of one that went on.
+struct WarmingUpVoiceActivityDetector: VoiceActivityDetector {
+    func makeStream() async -> any VadStream { Stream(seen: 0) }
+    func makeStream(restoring state: [Float]) async -> any VadStream { Stream(seen: Int(state.first ?? 0)) }
+
+    actor Stream: VadStream {
+        var seen: Int
+        init(seen: Int) { self.seen = seen }
+
+        func probabilities(_ frames: [[Float]]) async throws -> [Float] {
+            let heard = try await FakeVoiceActivityDetector().makeStream().probabilities(frames)
+            return heard.map { p in
+                seen += 1
+                return seen > 3 ? p : 0.05
+            }
+        }
+
+        func state() async -> [Float]? { [Float(seen)] }
+    }
+}

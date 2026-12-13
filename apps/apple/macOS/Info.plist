@@ -19,5 +19,12 @@
 			</array>
 		</dict>
 	</array>
+	<!-- Updates (ADR 0008): the appcast in the public releases repository, and the public half of
+	     the update signing key (Sparkle's generate_keys, docs/release.md). Without a key the app
+	     never looks for updates. -->
+	<key>SUFeedURL</key>
+	<string>https://github.com/wichert/NoteTaker-releases/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string></string>
 </dict>
 </plist>

@@ -62,14 +62,19 @@ public actor LiveRecording {
     /// Opens `recording` (state `.recording`) for recording or finishing. An existing journal and
     /// audio are picked up from the last checkpoint, with the recording's word list. `config`
     /// replaces the mode's settings and the word list (for measurements).
+    /// `space` is checked every minute while recording; see ``RecordingError/diskFull``.
     public static func open(
-        _ recording: Recording, store: RecordingStore, engines: Engines, mode: Mode, config: CoreConfig? = nil
+        _ recording: Recording, store: RecordingStore, engines: Engines, mode: Mode, config: CoreConfig? = nil,
+        space: DiskSpace = .system
     ) async throws -> LiveRecording {
         let audio = try AppendableAudioFile(url: store.analysisURL(for: recording.id))
         let journalURL = store.journalURL(for: recording.id)
-        let text = (try? String(contentsOf: journalURL, encoding: .utf8)) ?? ""
+        let text = try repairJournal(at: journalURL)
         let state = readJournal(text: text)
-        let resume = state.checkpoint == nil ? nil : state
+        // A checkpoint past the end of the audio (the audio's last part never reached the disk)
+        // cannot be resumed from: transcribe the audio that is there from the start.
+        let usable = state.checkpoint.map { Int($0.resumeSample) <= audio.sampleCount } ?? false
+        let resume = usable ? state : nil
         if resume == nil {
             // Nothing to keep: start the journal (and the transcription) over.
             try Data().write(to: journalURL)
@@ -78,20 +83,24 @@ public actor LiveRecording {
             asr: engines.asr, vad: engines.vad, speakers: engines.speakers,
             config: config ?? (mode == .record ? liveConfig() : importConfig()).with(wordList: recording.wordList ?? []),
             source: audio, resume: resume,
-            liveBacklogLimit: mode == .record ? liveBacklogLimit : nil)
+            liveBacklogLimit: mode == .record ? liveBacklogLimit : nil,
+            detectorState: resume?.checkpoint.flatMap { detectorState(in: text, at: $0) },
+            keepsDetectorStates: true)
         let journal = try FileHandle(forWritingTo: journalURL)
         try journal.seekToEnd()
         let live = LiveRecording(
             recording: recording, store: store, audio: audio, host: host, journal: journal,
-            fed: Int(resume?.checkpoint?.resumeSample ?? 0))
+            fed: Int(resume?.checkpoint?.resumeSample ?? 0), space: space)
         await live.start()
         return live
     }
 
     private init(
         recording: Recording, store: RecordingStore, audio: AppendableAudioFile, host: SessionHost,
-        journal: FileHandle, fed: Int
+        journal: FileHandle, fed: Int, space: DiskSpace
     ) {
+        self.space = space
+        nextSpaceCheck = audio.sampleCount
         self.recording = recording
         self.store = store
         self.audio = audio
@@ -106,6 +115,53 @@ public actor LiveRecording {
     }
 
     private var pendingWakeups: AsyncStream<Void>?
+    private let space: DiskSpace
+    /// Sample count at which free space is checked next (every minute of audio).
+    private var nextSpaceCheck: Int
+
+    /// A journal line of the host's own, before each checkpoint line: the voice activity detector's
+    /// state at the checkpoint (`at`, its resume sample) as little-endian Float32s in base64.
+    /// The core skips lines it doesn't know.
+    struct DetectorLine: Codable {
+        var type = "detector"
+        var at: UInt64
+        var state: String
+    }
+
+    static func detectorLine(at sample: UInt64, state: [Float]) -> String {
+        let bytes = state.map(\.bitPattern.littleEndian).withUnsafeBytes { Data($0) }
+        let line = DetectorLine(at: sample, state: bytes.base64EncodedString())
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return String(decoding: try! encoder.encode(line), as: UTF8.self) + "\n"
+    }
+
+    /// The detector state stored with `checkpoint` in `journal`, if any.
+    static func detectorState(in journal: String, at checkpoint: Checkpoint) -> [Float]? {
+        for line in journal.split(separator: "\n").reversed() where line.contains(#""type":"detector""#) {
+            guard let entry = try? JSONDecoder().decode(DetectorLine.self, from: Data(line.utf8)),
+                entry.at == checkpoint.resumeSample, let bytes = Data(base64Encoded: entry.state),
+                bytes.count % 4 == 0
+            else { continue }
+            return stride(from: 0, to: bytes.count, by: 4).map { i in
+                Float(bitPattern: UInt32(littleEndian: bytes[(bytes.startIndex + i)..<(bytes.startIndex + i + 4)]
+                    .withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }))
+            }
+        }
+        return nil
+    }
+
+    /// The journal as written, without a last line cut off by a crash or power cut: otherwise
+    /// the next line written would be glued to it and lost as well.
+    static func repairJournal(at url: URL) throws -> String {
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return "" }
+        guard data.last != UInt8(ascii: "\n") else { return String(decoding: data, as: UTF8.self) }
+        let keep = data.lastIndex(of: UInt8(ascii: "\n")).map { $0 + 1 } ?? 0
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: UInt64(keep))
+        return String(decoding: data[..<keep], as: UTF8.self)
+    }
 
     private func start() {
         guard let wakeups = pendingWakeups else { return }
@@ -130,10 +186,19 @@ public actor LiveRecording {
     /// Everything final so far plus the live text, in time order.
     public func transcript() async -> Transcript { await host.transcript() }
 
-    /// Adds captured audio (16 kHz mono).
+    /// Adds captured audio (16 kHz mono). Throws ``RecordingError/diskFull`` when the disk is
+    /// (nearly) full; everything appended before stays.
     public func append(_ samples: [Float]) throws {
         guard !finished else { return }
-        try audio.append(samples)
+        if audio.sampleCount >= nextSpaceCheck {
+            nextSpaceCheck = audio.sampleCount + 60 * 16_000
+            if space.level(at: store.folder(for: recording.id)) == .full { throw RecordingError.diskFull }
+        }
+        do {
+            try audio.append(samples)
+        } catch where error.isDiskFull {
+            throw RecordingError.diskFull
+        }
         updateStatus(level: Self.level(samples))
         wake.yield()
     }
@@ -203,7 +268,16 @@ public actor LiveRecording {
             output.yield(.transcript(event))
         }
         if finalized {
-            try journal.write(contentsOf: Data(journalCheckpointLine(checkpoint: await host.checkpoint()).utf8))
+            // On disk in this order, so after a power cut a checkpoint never points past the
+            // audio: the samples (fsync), then the journal lines. F_FULLFSYNC flushes the drive's
+            // own cache too, audio included.
+            try audio.synchronize()
+            let checkpoint = await host.checkpoint()
+            if let state = await host.detectorState(at: checkpoint) {
+                try journal.write(contentsOf: Data(Self.detectorLine(at: checkpoint.resumeSample, state: state).utf8))
+            }
+            try journal.write(contentsOf: Data(journalCheckpointLine(checkpoint: checkpoint).utf8))
+            _ = fcntl(journal.fileDescriptor, F_FULLFSYNC)
         }
     }
 

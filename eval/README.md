@@ -239,3 +239,19 @@ M6 results, M1 Max, December 2026, the same 64.2-minute FLEURS-nl recording (8,3
 - **The 16 "other" kept ones** change a misrecognition into another, sometimes closer ("Pohukawa" → "Pohukawai" for pohutukawa) and sometimes not ("Mety" → "Media" for METI). They replace no right word, but cost the person a look.
 - **Effect:** taking over all 48 kept suggestions leaves 634 word errors (7.56% WER, from 7.86%). The right ones fix 28 errors, 4.2% of all: the language model finds misspelled words and names, not the bulk of the errors.
 - **Time:** 124 s for the hour (121 s language model, 2.8 s scoring), 1.9 minutes per hour of audio, in the background after a recording.
+
+## Release checks (M7)
+
+`apple-eval live` also reports, every `--report-every` seconds, the physical footprint (what Activity Monitor shows) and CPU time.
+- After Stop, it reports the CPU and time the finishing took, and the peak footprint.
+- `--suggest` runs the suggestion pass after Stop, as the app does, and samples the Mac's memory in use while the system language model runs.
+- A full disk stops the recording and finishes it, as in the app. `--no-space-check` leaves out the free-space check, so recording goes on until a write fails.
+
+```bash
+$E live --tsv eval/data/fleurs-nl/test.tsv --audio-dir eval/data/fleurs-nl/test --speed 1 --suggest --out eval/results/m7/hour.json
+taskpolicy -b $E live --tsv eval/data/fleurs-nl/test.tsv --audio-dir eval/data/fleurs-nl/test --limit 110 --speed 1 --out eval/results/m7/slow-cpu.json
+eval/crash/kill-runs.sh && eval/crash/phase-kills.sh   # kills while finishing, compared with an uninterrupted finish
+eval/crash/full-runs.sh                                # recordings on a small disk image until it is full
+```
+
+The results, and what they mean for a base M1 with 8 GB, are in `docs/release/base-m1.md` and `docs/release/crash-safety.md`.

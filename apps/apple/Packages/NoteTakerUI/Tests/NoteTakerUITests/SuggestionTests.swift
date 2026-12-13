@@ -60,7 +60,7 @@ struct SuggestionTests {
         #expect(fix.words(model, id)[2].text == "Woorden.")
         #expect(fix.words(model, id)[2].edited)
         #expect(Suggestions.list(model.transcripts[id]!).isEmpty)
-        #expect(["Suggestie overnemen", "Take Suggestion"].contains(undo.undoActionName))
+        #expect(["Suggestie overnemen", "Accept Suggestion"].contains(undo.undoActionName))
         undo.undo()
         #expect(Suggestions.list(model.transcripts[id]!).count == 1)
         #expect(fix.words(model, id)[2].text == "woordem.")

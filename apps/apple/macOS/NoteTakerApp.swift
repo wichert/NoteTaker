@@ -1,11 +1,13 @@
 import AppKit
 import NoteTakerUI
+import Sparkle
 import SwiftUI
 
 @main
 struct NoteTakerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = AppModel.live()
+    @StateObject private var updates = Updates()
 
     var body: some Scene {
         Window(Text("Notulist"), id: "library") {
@@ -16,7 +18,10 @@ struct NoteTakerApp: App {
                     delegate.open = { urls in Task { await model.importFiles(urls) } }
                 }
         }
-        .commands { HelpCommands() }
+        .commands {
+            UpdateCommands(updates: updates)
+            HelpCommands()
+        }
 
         Window(Text("Zelftest"), id: "self-test") {
             SelfTestView()
@@ -26,7 +31,7 @@ struct NoteTakerApp: App {
 }
 
 /// Files opened with the app (Finder's Open With, or dropped on the Dock icon) are imported.
-/// Quitting during a recording ends it properly first.
+/// Quitting during a recording ends it properly first, and waits for changes still being saved.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var model: AppModel?
@@ -44,9 +49,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let model, model.active != nil else { return .terminateNow }
+        guard let model else { return .terminateNow }
         Task {
-            await model.stopRecording()
+            if model.active != nil { await model.stopRecording() }
+            await model.saved()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
@@ -59,6 +65,50 @@ private struct HelpCommands: Commands {
     var body: some Commands {
         CommandGroup(after: .help) {
             Button("Zelftest uitvoeren") { openWindow(id: "self-test") }
+        }
+    }
+}
+
+/// Automatic updates (ADR 0008): Sparkle reads the appcast in `SUFeedURL` (Info.plist) and checks
+/// each update's signature with `SUPublicEDKey`. It runs only in Release builds and never under
+/// tests, so a Debug build or a test run never looks for updates.
+@MainActor
+final class Updates: ObservableObject {
+    static let enabled: Bool = {
+        #if DEBUG
+        return false
+        #else
+        return NSClassFromString("XCTestCase") == nil
+            && !(Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? "").isEmpty
+        #endif
+    }()
+
+    private let controller: SPUStandardUpdaterController?
+    @Published private(set) var canCheck = false
+
+    init() {
+        guard Self.enabled else {
+            controller = nil
+            return
+        }
+        let controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        self.controller = controller
+        controller.updater.publisher(for: \.canCheckForUpdates).assign(to: &$canCheck)
+    }
+
+    func check() { controller?.checkForUpdates(nil) }
+}
+
+/// "Zoeken naar updates…" in the app menu, below "Over Notulist".
+struct UpdateCommands: Commands {
+    @ObservedObject var updates: Updates
+
+    var body: some Commands {
+        if Updates.enabled {
+            CommandGroup(after: .appInfo) {
+                Button("Zoeken naar updates…") { updates.check() }
+                    .disabled(!updates.canCheck)
+            }
         }
     }
 }
