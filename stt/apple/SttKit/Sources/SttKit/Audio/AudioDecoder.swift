@@ -14,7 +14,8 @@ public enum AudioDecoderError: Error, LocalizedError, Equatable {
 }
 
 /// Turns any audio or video file AVFoundation reads (m4a, mp3, wav, aac, caf, mp4, mov, …) into the
-/// 16 kHz mono Float32 the engines use, written as a raw file for ``MappedAudioFile``.
+/// 16 kHz mono Float32 the engines use, written as a raw file for ``MappedAudioFile``. Several audio
+/// tracks are mixed into one.
 public enum AudioDecoder {
     public static let sampleRate = 16_000.0
 
@@ -40,8 +41,7 @@ public enum AudioDecoder {
         do { reader = try AVAssetReader(asset: asset) } catch {
             throw AudioDecoderError.unreadable(error.localizedDescription)
         }
-        // The mix output downmixes every audio track and resamples to the requested format.
-        let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: [
+        let settings: [String: Any] = [
             AVFormatIDKey: kAudioFormatLinearPCM,
             AVSampleRateKey: sampleRate,
             AVNumberOfChannelsKey: 1,
@@ -49,7 +49,14 @@ public enum AudioDecoder {
             AVLinearPCMIsFloatKey: true,
             AVLinearPCMIsNonInterleaved: false,
             AVLinearPCMIsBigEndianKey: false,
-        ])
+        ]
+        // One track (nearly every file) is converted on its own. Only several tracks go through the
+        // mix output, which downmixes them: it renders with an offline audio queue, and several of
+        // those at once can wait on each other forever (seen on CI's virtual Macs).
+        let output: AVAssetReaderOutput =
+            tracks.count == 1
+            ? AVAssetReaderTrackOutput(track: tracks[0], outputSettings: settings)
+            : AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: settings)
         guard reader.canAdd(output) else { throw AudioDecoderError.unreadable("output") }
         let provider = reader.outputProvider(for: output)
         do { try reader.start() } catch { throw AudioDecoderError.unreadable(error.localizedDescription) }
