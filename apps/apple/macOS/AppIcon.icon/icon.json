@@ -1,0 +1,69 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "srgb:0.29412,0.58431,0.87843,1.00000",
+      "srgb:0.10588,0.34118,0.63922,1.00000"
+    ]
+  },
+  "groups": [
+    {
+      "name": "quill",
+      "layers": [
+        {
+          "image-name": "quill.png",
+          "name": "quill",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "name": "ink",
+      "layers": [
+        {
+          "image-name": "ink.png",
+          "name": "ink",
+          "glass": false
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "name": "book",
+      "layers": [
+        {
+          "image-name": "book.png",
+          "name": "book",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}
