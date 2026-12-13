@@ -10,6 +10,33 @@ eval/recordings/
 
 - Leave the reference text empty if there is none. You still get speed, segments and transcripts, but no WER.
 
+## Word list (for the term hit rate)
+
+`eval/recordings/words.txt`: the names and jargon of your recordings, one per line. Other ways the word gets written or said go after a `|`, separated by `|` too:
+
+```
+# people
+Anna de Vries
+Simplon
+FluidAudio | fluid audio | Fluid Audio
+Notulist | notulist
+```
+
+- Write each term exactly as it should appear: case and hyphens count.
+- An alternative is replaced without listening again, so only list what can mean nothing else. For a term that merely sounds alike, no alternative is needed: those are checked against the audio.
+- Lines starting with `#` are comments.
+
+Run without and with the list, and compare:
+
+```bash
+E=apps/apple/Tools/apple-eval/.build/release/apple-eval
+R=(--tsv eval/recordings/test.tsv --audio-dir eval/recordings/audio)
+$E fleurs $R --out eval/results/recordings-none.jsonl
+$E fleurs $R --out eval/results/recordings-words.jsonl --vocabulary eval/recordings/words.txt
+python3 -I eval/vocab.py hits --list eval/recordings/words.txt eval/results/recordings-{none,words}.jsonl
+python3 -I eval/wer.py eval/results/recordings-words.jsonl
+```
+
 ## Who speaks when (speaker reference, for DER)
 
 Per recording, one label file in `eval/recordings/speakers/`, named after the recording's id: `meeting-01.txt` or `meeting-01.rttm`. Either format works; `eval/der.py` reads both.

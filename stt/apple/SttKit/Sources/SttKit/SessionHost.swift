@@ -36,6 +36,9 @@ public actor SessionHost {
         public var embedSeconds = 0.0
         /// Telling speakers apart in the whole recording, at the end.
         public var diarizationSeconds = 0.0
+        /// Scoring word-list candidates against the audio.
+        public var scoringJobs = 0
+        public var scoringSeconds = 0.0
     }
 
     public private(set) var stats = Stats()
@@ -82,6 +85,7 @@ public actor SessionHost {
         } else {
             core = SttCore(config: config)
         }
+        if !config.vocabulary.isEmpty { core.setTokenPieces(pieces: asr.tokenPieces) }
     }
 
     /// Where a new host could pick up after a crash; store it with the final segments.
@@ -184,6 +188,13 @@ public actor SessionHost {
                 }
                 stats.diarizationSeconds += (ContinuousClock.now - clock).seconds
                 queue.append(contentsOf: core.submitDiarization(jobId: job.jobId, turns: turns))
+            case .runScoring(let job):
+                stats.scoringJobs += 1
+                let clock = ContinuousClock.now
+                let audio = try read(Int(job.audio.startSample)..<Int(job.audio.endSample))
+                let scores = try await asr.score(job, audio: audio)
+                stats.scoringSeconds += (ContinuousClock.now - clock).seconds
+                queue.append(contentsOf: core.submitScores(jobId: job.jobId, scores: scores))
             case .speakersUpdated:
                 events.append(.speakersUpdated)
             case .segmentUpdated(let segment):

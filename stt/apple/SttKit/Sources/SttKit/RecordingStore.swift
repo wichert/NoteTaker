@@ -28,6 +28,9 @@ public struct Recording: Codable, Identifiable, Sendable, Hashable {
     /// Why the import failed, for the user.
     public var failure: String?
     public var wordCount: Int
+    /// The word list it is transcribed with: the lists in use when it was made. Kept, so an
+    /// interrupted recording or import goes on with the same words.
+    public var wordList: [WordListTerm]?
 }
 
 /// One folder per recording under `<base>/Recordings/<id>/`:
@@ -74,7 +77,7 @@ public actor RecordingStore {
     }
 
     /// Copies `file` into a new recording folder. The caller holds any security-scoped access.
-    public func add(copying file: URL, now: Date = .now) throws -> Recording {
+    public func add(copying file: URL, wordList: [WordListTerm] = [], now: Date = .now) throws -> Recording {
         let id = UUID()
         let folder = folder(for: id)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -93,21 +96,38 @@ public actor RecordingStore {
         let recording = Recording(
             id: id, title: file.deletingPathExtension().lastPathComponent, createdAt: min(created, now),
             importedAt: now, duration: 0, audioFileName: audioName, originalFileName: file.lastPathComponent,
-            state: .importing, failure: nil, wordCount: 0)
+            state: .importing, failure: nil, wordCount: 0, wordList: wordList.isEmpty ? nil : wordList)
         try save(recording)
         return recording
     }
 
     /// A new, empty recording to record into.
-    public func addRecording(title: String, now: Date = .now) throws -> Recording {
+    public func addRecording(title: String, wordList: [WordListTerm] = [], now: Date = .now) throws -> Recording {
         let id = UUID()
         try FileManager.default.createDirectory(at: folder(for: id), withIntermediateDirectories: true)
         let now = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))
         let recording = Recording(
             id: id, title: title, createdAt: now, importedAt: now, duration: 0, audioFileName: "audio.m4a",
-            originalFileName: "", state: .recording, failure: nil, wordCount: 0)
+            originalFileName: "", state: .recording, failure: nil, wordCount: 0,
+            wordList: wordList.isEmpty ? nil : wordList)
         try save(recording)
         return recording
+    }
+
+    nonisolated var wordListsURL: URL {
+        root.deletingLastPathComponent().appendingPathComponent("word-lists.json")
+    }
+
+    /// The user's word lists, in their order.
+    public func wordLists() -> [WordList] {
+        guard let data = try? Data(contentsOf: wordListsURL) else { return [] }
+        return (try? decoder.decode([WordList].self, from: data)) ?? []
+    }
+
+    public func saveWordLists(_ lists: [WordList]) throws {
+        try FileManager.default.createDirectory(
+            at: wordListsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try encoder.encode(lists).write(to: wordListsURL, options: .atomic)
     }
 
     public func save(_ recording: Recording) throws {

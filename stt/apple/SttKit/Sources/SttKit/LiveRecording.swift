@@ -60,8 +60,8 @@ public actor LiveRecording {
     private var finished = false
 
     /// Opens `recording` (state `.recording`) for recording or finishing. An existing journal and
-    /// audio are picked up from the last checkpoint. `config` replaces the mode's settings (for
-    /// measurements).
+    /// audio are picked up from the last checkpoint, with the recording's word list. `config`
+    /// replaces the mode's settings and the word list (for measurements).
     public static func open(
         _ recording: Recording, store: RecordingStore, engines: Engines, mode: Mode, config: CoreConfig? = nil
     ) async throws -> LiveRecording {
@@ -76,7 +76,7 @@ public actor LiveRecording {
         }
         let host = try SessionHost(
             asr: engines.asr, vad: engines.vad, speakers: engines.speakers,
-            config: config ?? (mode == .record ? liveConfig() : importConfig()),
+            config: config ?? (mode == .record ? liveConfig() : importConfig()).with(wordList: recording.wordList ?? []),
             source: audio, resume: resume,
             liveBacklogLimit: mode == .record ? liveBacklogLimit : nil)
         let journal = try FileHandle(forWritingTo: journalURL)

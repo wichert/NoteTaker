@@ -94,6 +94,9 @@ public final class AppModel {
     /// Transcripts read so far (see ``transcript(for:)``), updated by edits.
     public private(set) var transcripts: [UUID: Transcript] = [:]
     private var saving: Task<Void, Never>?
+    /// The user's word lists, in sidebar order (see WordLists.swift).
+    public internal(set) var wordLists: [WordList] = []
+    var savingWordLists: Task<Void, Never>?
 
     public init(store: RecordingStore, models: ModelProvider, input: AudioInput = .microphone) {
         self.store = store
@@ -102,20 +105,27 @@ public final class AppModel {
     }
 
     /// The app's own folders and the real models. Debug builds launched with
-    /// `-FakeMicrophoneFile /path/to/audio` record that file instead of the microphone.
+    /// `-FakeMicrophoneFile /path/to/audio` record that file instead of the microphone, and with
+    /// `-LibraryFolder /path` keep recordings and word lists there (the models stay where they are).
     public static func live() -> AppModel {
         #if DEBUG
-        if let path = UserDefaults.standard.string(forKey: "FakeMicrophoneFile") {
-            return AppModel(store: RecordingStore(), models: .real(SpeechModels()), input: .playing(URL(fileURLWithPath: path)))
+        let defaults = UserDefaults.standard
+        let store = defaults.string(forKey: "LibraryFolder").map { RecordingStore(baseDirectory: URL(fileURLWithPath: $0)) }
+            ?? RecordingStore()
+        if let path = defaults.string(forKey: "FakeMicrophoneFile") {
+            return AppModel(store: store, models: .real(SpeechModels()), input: .playing(URL(fileURLWithPath: path)))
         }
-        #endif
+        return AppModel(store: store, models: .real(SpeechModels()))
+        #else
         return AppModel(store: RecordingStore(), models: .real(SpeechModels()))
+        #endif
     }
 
     // MARK: Setup
 
     public func start() async {
         recordings = await store.all()
+        wordLists = await store.wordLists()
         if models.isDownloaded() {
             setup = .ready
             loadEngines(progress: { _ in })
@@ -178,7 +188,7 @@ public final class AppModel {
         for url in urls {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            guard let recording = try? await store.add(copying: url) else { continue }
+            guard let recording = try? await store.add(copying: url, wordList: wordListInUse) else { continue }
             recordings.insert(recording, at: 0)
             added.append(recording.id)
             enqueue(recording.id)
@@ -297,7 +307,10 @@ public final class AppModel {
     }
 
     /// Waits until every edit is on disk.
-    public func saved() async { await saving?.value }
+    public func saved() async {
+        await saving?.value
+        await savingWordLists?.value
+    }
 
     // MARK: Recording
 
@@ -314,7 +327,7 @@ public final class AppModel {
         do {
             let title = String(
                 localized: "Opname \(now.formatted(.dateTime.day().month().hour().minute()))", bundle: .module)
-            let recording = try await store.addRecording(title: title, now: now)
+            let recording = try await store.addRecording(title: title, wordList: wordListInUse, now: now)
             recordings.insert(recording, at: 0)
             selection = recording.id
             try await record(recording)

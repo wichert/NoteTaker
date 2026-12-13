@@ -22,7 +22,9 @@
 //       DIR/live/<id>.rttm    the labels shown while "recording" it at --speed × real time,
 //       DIR/live-final/<id>.rttm  the same recording's words after Stop.
 //       DIR/summary.json: durations and timings.
-//
+// --vocabulary FILE (concat, fleurs, live): a word list, one term per line, alternatives after `|`.
+// --vocabulary-boost B (concat, fleurs, live): how much worse a term may score and still be
+//     written (default 4).
 // --models: the app's support folder (default ~/Library/Application Support/Note Taker).
 import AVFoundation
 import Foundation
@@ -313,11 +315,21 @@ struct AppleEval {
         let gap = Double(arg("--gap") ?? "1.0") ?? 1.0
         let speed = Double(arg("--speed") ?? "1") ?? 1
         let reportEvery = Double(arg("--report-every") ?? "60") ?? 60
+        let wordList = try arg("--vocabulary").map { WordList.parse(text: try String(contentsOfFile: $0, encoding: .utf8)) } ?? []
+        if !wordList.isEmpty { log("word list: \(wordList.count) terms") }
+        let boost = arg("--vocabulary-boost").flatMap(Float.init)
+        func tuned(_ config: CoreConfig) -> CoreConfig? {
+            guard let boost else { return nil }
+            var config = config.with(wordList: wordList)
+            config.vocabularyBoost = boost
+            return config
+        }
 
         if mode == "live" {
             let audio = try await concatenate(rows, dir: dir, gap: gap, scratch: scratch)
-            let recording = try await store.addRecording(title: "apple-eval live")
-            let live = try await LiveRecording.open(recording, store: store, engines: engines, mode: .record)
+            let recording = try await store.addRecording(title: "apple-eval live", wordList: wordList)
+            let live = try await LiveRecording.open(
+                recording, store: store, engines: engines, mode: .record, config: tuned(liveConfig()))
             try await record(
                 audio[...], into: live, store: store, speed: speed, killAfter: arg("--kill-after").flatMap(Double.init),
                 reportEvery: reportEvery, rows: rows, extra: [:], out: out)
@@ -350,11 +362,12 @@ struct AppleEval {
             let secs = Double(audio.count) / 16_000
             audio = []
 
-            let recording = try await store.add(copying: wav)
+            let recording = try await store.add(copying: wav, wordList: wordList)
             let start = Date()
             var finished: Recording?
             var lastLogged = 0.0
-            for try await event in RecordingImport.run(recording, store: store, engines: engines) {
+            for try await event in RecordingImport.run(
+                recording, store: store, engines: engines, config: tuned(importConfig())) {
                 switch event {
                 case .progress(let p) where p - lastLogged >= 0.1:
                     lastLogged = p
@@ -368,7 +381,7 @@ struct AppleEval {
             let maxSeg = transcript.segments.map { $0.end - $0.start }.max() ?? 0
             let summary: [String: Any] = [
                 "audio_s": secs, "wall_s": wall, "rtfx": secs / wall, "final_segments": transcript.segments.count,
-                "max_segment_s": maxSeg, "words": finished.wordCount,
+                "max_segment_s": maxSeg, "words": finished.wordCount, "word_list_terms": wordList.count,
                 "ref": rows.map(\.ref).joined(separator: " "), "hyp": text(transcript),
             ]
             try json(summary).write(toFile: out, atomically: true, encoding: .utf8)
@@ -381,7 +394,9 @@ struct AppleEval {
                 let samples = try await decode16k(URL(fileURLWithPath: dir).appendingPathComponent(row.file), scratch: scratch)
                 let start = Date()
                 var transcript: Transcript?
-                for try await event in FileTranscription.transcribe(InMemoryAudio(samples), asr: engines.asr, vad: engines.vad) {
+                for try await event in FileTranscription.transcribe(
+                    InMemoryAudio(samples), asr: engines.asr, vad: engines.vad,
+                    config: tuned(importConfig()) ?? importConfig().with(wordList: wordList)) {
                     if case .finished(let t, _) = event { transcript = t }
                 }
                 let wall = Date().timeIntervalSince(start)

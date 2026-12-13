@@ -129,3 +129,49 @@ M3 results, M1 Max, December 2026. DER with a ±0.25 s collar; "overlap skipped"
 0.25 is the default. A minimum of 3 s instead of 1.5 s before a new speaker merged the Dutch speakers. On the full hour, 0.3 gave 10.4% against 3.0%.
 
 **Your recordings** set the target for M3's DER. None are in `eval/recordings/` yet; see `recordings/README.md` for the speaker label format.
+
+## Word lists (M4)
+
+`--vocabulary FILE` gives `apple-eval concat`, `fleurs` and `live` a word list (format: `recordings/README.md`), and `--vocabulary-boost B` overrides how much worse a term may score and still be written (default 4). `eval/vocab.py` makes a list of the names in the references and counts how often each term is written right:
+
+```bash
+E=apps/apple/Tools/apple-eval/.build/release/apple-eval
+T=(--tsv eval/data/fleurs-nl/test.tsv --audio-dir eval/data/fleurs-nl/test)
+python3 -I eval/vocab.py names --tsv eval/data/fleurs-nl/test.tsv > eval/results/m4/fleurs-names.txt
+cat eval/results/m4/fleurs-names.txt eval/vocabulary/distractors-nl.txt > eval/results/m4/names-and-distractors.txt
+$E concat $T --out eval/results/m4/concat-names.json --vocabulary eval/results/m4/fleurs-names.txt
+python3 -I eval/wer.py eval/results/m4/concat-names.json
+python3 -I eval/vocab.py hits --list eval/results/m4/fleurs-names.txt eval/results/m4/concat-{none,names}.json
+```
+
+- **Names:** 273 capitalized words from inside the FLEURS-nl test references (names, places, languages), said 484 times.
+- **Distractors:** `vocabulary/distractors-nl.txt`, 207 Dutch surnames, places and companies that FLEURS does not contain. "Leiden" is in it on purpose: the verb "leiden" is.
+- **"Written right"** counts a term at most as often as the reference has it, per recording, with case and hyphens exact. **"Extra"** counts what is written more often than said.
+
+M4 results, M1 Max, December 2026, FLEURS-nl test joined into one 64.2-minute file:
+
+| List | Boost | WER | Names written right | Extra | Speed |
+|---|---|---|---|---|---|
+| none | | 7.86% | 294 of 484 (60.7%) | 3 | 59× real time |
+| names (273) | 2 | 7.38% | 341 (70.5%) | 4 | 40× |
+| names (273) | **4** | **7.25%** | **355 (73.3%)** | 5 | 40× |
+| names (273) | 6 | 7.23% | 364 (75.2%) | 11 | 40× |
+| names + 207 distractors | 4 | 7.30% | 355 (73.3%) | 6, of which 3 distractors (Jansen, Groen, Leiden) | 36× |
+
+- **No WER regression:** a list lowers the WER, also with 207 names that are never said.
+- **Boost 4 is the default.** 6 writes 9 more names right, but twice as many where they were not said.
+- **Speed:** scoring runs the Parakeet decoder and joint as matrix products (Accelerate), for each frame and prefix of each candidate (ADR 0003). With 273 names it adds 34 s per hour of audio, an import takes 1.5× as long. 20 s of that re-encodes the audio. With Core ML calls it was 105 s (23× real time with 273 names, 14× with 480). At 36× real time a live recording keeps up:
+
+**Recording with a word list:** the first 137 utterances (25.2 min) recorded at real time with the 273 names, `apple-eval live --limit 137 --speed 1 --vocabulary eval/results/m4/fleurs-names.txt`.
+
+| | |
+|---|---|
+| Backlog | **flat**: 0.1 s at most minute marks, 0.5 s twice; largest 1.6 s |
+| Live passes | 517, none skipped |
+| Engine load | 84.7 s for 1,513 s of audio (5.6%) |
+| Memory | 293–394 MB resident, no growth |
+| Final text | **6.94% WER**, 110 of 153 names written right (71.9%), 5 extra: the same as importing those 25 minutes |
+| Done after Stop | 9.2 s |
+- **Misses** are mostly names that are also words and differ only in case ("Minister-president", "Middeleeuwen", "Koude Oorlog"), and names the model hears very differently ("Brzezinksi", "Españolagrondvink"). The first need the audio to favor the name; the second need an alternative in the list.
+
+**Your recordings** set the real target: a `words.txt` next to them, see `recordings/README.md`.
