@@ -44,6 +44,22 @@ struct FileTranscriptionTests {
         #expect(try await AudioDecoder.duration(of: wav) == 4)
     }
 
+    /// More decodes at once than the Mac has cores: reading must not block Swift's shared threads,
+    /// which AVFoundation needs to produce the audio.
+    @Test func decodesManyFilesAtOnce() async throws {
+        let wav = try writeWav(seconds: 4)
+        let count = ProcessInfo.processInfo.activeProcessorCount * 2 + 2
+        let samples = try await withThrowingTaskGroup(of: Int.self) { group in
+            for i in 0..<count {
+                group.addTask { try await AudioDecoder.decode(wav, to: dir.appendingPathComponent("many-\(i).f32")) }
+            }
+            return try await group.reduce(into: [Int]()) { $0.append($1) }
+        }
+        #expect(samples.count == count)
+        #expect(Set(samples).count == 1)
+        #expect(abs(samples[0] - 4 * 16_000) < 160)
+    }
+
     @Test func rejectsFilesWithoutSound() async throws {
         let text = dir.appendingPathComponent("notes.txt")
         try "geen geluid".write(to: text, atomically: true, encoding: .utf8)

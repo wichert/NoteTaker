@@ -15,11 +15,22 @@ struct SpeakerActions {
 }
 
 /// The transcript as paragraphs; clicking a sentence plays the recording from there, and the
-/// sentence being played is highlighted.
+/// sentence being played is highlighted. With `fix` (a finished recording, macOS), selected words
+/// can be fixed.
 struct TranscriptView: View {
     let paragraphs: [Paragraph]
     let player: PlayerModel?
     var speakers: SpeakerActions?
+    var fix: FixActions?
+
+    /// Each paragraph's first word, by place among all words.
+    private var firstWords: [Int] {
+        var at = 0
+        return paragraphs.map { p in
+            defer { at += p.sentences.reduce(0) { $0 + $1.words.count } }
+            return at
+        }
+    }
 
     /// Start times of every sentence, in order, with their (paragraph, sentence) position.
     private var starts: [(Double, Int, Int)] {
@@ -30,11 +41,12 @@ struct TranscriptView: View {
 
     var body: some View {
         let active = activeSentence()
+        let firstWords = firstWords
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 ForEach(Array(paragraphs.enumerated()), id: \.offset) { index, paragraph in
                     ParagraphView(
-                        paragraph: paragraph, index: index,
+                        paragraph: paragraph, index: index, firstWord: firstWords[index],
                         active: active?.0 == index ? active?.1 : nil,
                         speaker: speakers == nil ? nil : paragraph.speaker.map { id in
                             ParagraphView.SpeakerInfo(
@@ -43,7 +55,9 @@ struct TranscriptView: View {
                         others: (speakers?.transcript.speakers ?? []).filter { $0.id != paragraph.speaker }
                             .map { ($0.id, speakers?.name($0.id) ?? "") },
                         rename: speakers?.rename,
-                        move: speakers?.move.map { move in { move(paragraph, $0) } }
+                        move: speakers?.move.map { move in { move(paragraph, $0) } },
+                        play: player.map { player in { player.play(from: paragraph.sentences[$0].start) } },
+                        fix: fix
                     )
                     .equatable()
                 }
@@ -84,16 +98,20 @@ struct ParagraphView: View, Equatable {
 
     let paragraph: Paragraph
     let index: Int
+    let firstWord: Int
     let active: Int?
     var speaker: SpeakerInfo?
     /// The other speakers, to give this paragraph to.
     var others: [(UInt32, String)] = []
     var rename: ((UInt32) -> Void)?
     var move: ((UInt32?) -> Void)?
+    var play: ((Int) -> Void)?
+    var fix: FixActions?
 
     /// The actions are left out: a view keeps the same ones.
     nonisolated static func == (a: ParagraphView, b: ParagraphView) -> Bool {
-        a.paragraph == b.paragraph && a.index == b.index && a.active == b.active && a.speaker == b.speaker
+        a.paragraph == b.paragraph && a.index == b.index && a.firstWord == b.firstWord && a.active == b.active
+            && a.speaker == b.speaker && (a.fix == nil) == (b.fix == nil)
             && a.others.map(\.0) == b.others.map(\.0) && a.others.map(\.1) == b.others.map(\.1)
     }
 
@@ -116,11 +134,15 @@ struct ParagraphView: View, Equatable {
                     .foregroundStyle(.tertiary)
                     .monospacedDigit()
             }
+            #if os(macOS)
+            ParagraphText(paragraph: paragraph, firstWord: firstWord, active: active, play: play, fix: fix)
+            #else
             Text(attributed)
                 .font(.body)
                 .lineSpacing(3)
                 .textSelection(.enabled)
                 .tint(.primary)
+            #endif
         }
         // Selectable text has its own menu (Copy…), so this one shows on the speaker line; the
         // speaker's name opens the same menu.

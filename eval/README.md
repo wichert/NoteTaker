@@ -175,3 +175,36 @@ M4 results, M1 Max, December 2026, FLEURS-nl test joined into one 64.2-minute fi
 - **Misses** are mostly names that are also words and differ only in case ("Minister-president", "Middeleeuwen", "Koude Oorlog"), and names the model hears very differently ("Brzezinksi", "Españolagrondvink"). The first need the audio to favor the name; the second need an alternative in the list.
 
 **Your recordings** set the real target: a `words.txt` next to them, see `recordings/README.md`.
+
+## Fixes (M5)
+
+Does fixing a name once find its other wrong places? `apple-eval concat --keep DIR` keeps the transcript, the 16 kHz audio and each utterance's time span. `eval/correct.py tasks` then makes one fix per name that the references contain at least twice and the transcript gets wrong at least once: its first wrong place, as a person would select and fix it. `apple-eval correct` runs each fix's search the way the app does (ADR 0006), and `eval/correct.py score` counts:
+
+```bash
+E=apps/apple/Tools/apple-eval/.build/release/apple-eval
+K=/tmp/fleurs-kept   # 250 MB of audio: not in the repository
+$E concat --tsv eval/data/fleurs-nl/test.tsv --audio-dir eval/data/fleurs-nl/test \
+  --out eval/results/m5/concat-kept.json --keep $K
+python3 -I eval/correct.py tasks --dir $K > eval/results/m5/tasks.json
+$E correct --dir $K --tasks eval/results/m5/tasks.json --out eval/results/m5/found.json
+python3 -I eval/correct.py score --tasks eval/results/m5/tasks.json eval/results/m5/found.json
+```
+
+- **Places** of a name are found by aligning each utterance's reference with the words written in its time span. **Same words** are the fixed words again (case and punctuation aside); **misheard differently** is anything else. Places where the name was not written at all cannot be selected and are left out.
+- **Proposed** places are listed in the popover; **checked** ones are fixed by "N plekken verbeteren" unless the person unchecks them. A proposal where the reference has no such name is **false**.
+- `--vocabulary-boost B` overrides how far below what was written a fix may score and still be proposed (default 6).
+
+M5 results, M1 Max, December 2026, FLEURS-nl test as one 64.2-minute recording (7.86% WER). 70 fixes, 47 of them of letters and 23 of case only:
+
+| Fixes of letters (47) | Boost 4 | **Boost 6** | Boost 8 |
+|---|---|---|---|
+| Other wrong places, same words (11) | 11 proposed, 10 checked | 11, 10 | 11, 10 |
+| Other wrong places, misheard differently (29) | 12 proposed, 6 checked | **14, 6** | 16, 6 |
+| False proposals | 104 (4 checked) | 104 (4 checked) | 107 (4 checked) |
+| Name right after the fix and its checked places | 80.8% | 80.8% | 80.8% |
+
+- **Same words are always found.** The one left unchecked is "Dat" fixed to "Dit": with 99 other places it counts as a common word, and those 99 are the bulk of the false proposals, all unchecked.
+- **The 4 checked false proposals** are "Davy" where the reference spells the same person "Davey" or "Daveys".
+- **Misheard differently:** found are "Pitvitemeren", "Xian.", "wels" (Wales), "goma", "Besinski", "Sint Pietersplein". Missed are places heard very differently ("weldkaart" for Card, "operatiedragon"), and some alignment misses.
+- **Fixes of case only** ("aarde" to "Aarde") find 2 of 18 other places and propose 3 that are wrong (one of them checked: "zo'n" to "Zon"): the audio rarely favors a capital, which is what keeps "Leiden" off the verb "leiden".
+- **Time:** 0.55 s per fix on average, 4.6 s at most ("Mety" to "METI", whose sound key matches many short words).

@@ -149,7 +149,8 @@ struct RecordingDetailView: View {
                 } else {
                     TranscriptView(
                         paragraphs: transcriptParagraphs(transcript: transcript), player: player,
-                        speakers: speakerActions)
+                        speakers: speakerActions,
+                        fix: FixActions(model: model, recording: recording.id, player: player, undo: undoManager))
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)

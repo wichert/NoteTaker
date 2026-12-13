@@ -1,8 +1,9 @@
 //! UniFFI surface (Swift, Kotlin). Same calls as the Rust API.
 
+use crate::corrections::{Edit, Proposal};
 use crate::{
     AsrResult, Checkpoint, Core, CoreConfig, CoreError, ExportFormat, JournalState, Output,
-    Paragraph, Segment, SequenceScores, SpeakerTurn, Transcript,
+    Paragraph, ScoreJob, Segment, SequenceScores, SpeakerTurn, Transcript,
 };
 use std::sync::{Arc, Mutex};
 
@@ -231,4 +232,62 @@ pub fn journal_checkpoint_line(checkpoint: Checkpoint) -> String {
 #[uniffi::export]
 pub fn read_journal(text: String) -> JournalState {
     crate::read_journal(&text)
+}
+
+/// One fix and the other places it may apply to (see `corrections.rs`).
+#[derive(uniffi::Object)]
+pub struct SttCorrection(Mutex<crate::corrections::Correction>);
+
+#[uniffi::export]
+impl SttCorrection {
+    /// `pieces` are the ASR model's token pieces (as for `SttCore::set_token_pieces`);
+    /// `boost` is the word-list boost (`CoreConfig::vocabulary_boost`).
+    #[uniffi::constructor]
+    pub fn new(transcript: Transcript, edit: Edit, pieces: Vec<String>, boost: f32) -> Arc<Self> {
+        let pieces = crate::vocabulary::Pieces::new(&pieces);
+        Arc::new(SttCorrection(Mutex::new(
+            crate::corrections::Correction::new(transcript, &edit, &pieces, boost),
+        )))
+    }
+
+    pub fn jobs(&self) -> Vec<ScoreJob> {
+        self.0.lock().unwrap().jobs()
+    }
+
+    pub fn submit_scores(&self, job_id: u64, scores: Vec<Vec<SequenceScores>>) {
+        self.0.lock().unwrap().submit_scores(job_id, &scores)
+    }
+
+    pub fn proposals(&self) -> Vec<Proposal> {
+        self.0.lock().unwrap().proposals()
+    }
+
+    pub fn apply(&self, accepted: Vec<u32>) -> Transcript {
+        self.0.lock().unwrap().apply(&accepted)
+    }
+}
+
+/// A person's edit of words `first..first + count` (see `Transcript::edit_words`).
+#[uniffi::export]
+pub fn transcript_edit_words(
+    mut transcript: Transcript,
+    first: u32,
+    count: u32,
+    text: String,
+) -> Transcript {
+    transcript.edit_words(first as usize, count as usize, &text);
+    transcript
+}
+
+/// How far a fix may score below what was written elsewhere and still be proposed
+/// (`corrections::BOOST`).
+#[uniffi::export]
+pub fn correction_boost() -> f32 {
+    crate::corrections::BOOST
+}
+
+/// Whether fixing `wrong` to `right` changes more than punctuation (`corrections::changes_words`).
+#[uniffi::export]
+pub fn correction_changes_words(wrong: String, right: String) -> bool {
+    crate::corrections::changes_words(&wrong, &right)
 }

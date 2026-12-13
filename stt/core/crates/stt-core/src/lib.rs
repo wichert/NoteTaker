@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 #[cfg(feature = "uniffi")]
 uniffi::setup_scaffolding!();
 
+pub mod corrections;
 pub mod export;
 #[cfg(feature = "uniffi")]
 mod ffi;
@@ -246,6 +247,11 @@ pub struct Word {
     pub start: f64,
     pub end: f64,
     pub confidence: f32,
+    /// Written or accepted by a person ([`Transcript::edit_words`], [`corrections::Correction`]). Nothing
+    /// automatic changes it again. Not stored when false, so older transcripts read the same.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "uniffi", uniffi(default = false))]
+    pub edited: bool,
 }
 
 /// The replay unit: seek to `start`, stop at `end`.

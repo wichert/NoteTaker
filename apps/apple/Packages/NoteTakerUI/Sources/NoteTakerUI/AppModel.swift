@@ -171,7 +171,7 @@ public final class AppModel {
         }
     }
 
-    private func readyEngines() async throws -> Engines {
+    func readyEngines() async throws -> Engines {
         if let engines { return engines }
         if engineLoad == nil { loadEngines(progress: { _ in }) }
         guard let engineLoad else { throw CancellationError() }
@@ -292,7 +292,7 @@ public final class AppModel {
 
     /// Shows `new` at once and registers the way back (synchronously, so undo and redo pair up);
     /// saves happen in the order made.
-    private func replaceTranscript(_ id: UUID, with new: Transcript, undo: UndoManager?, action: String) {
+    func replaceTranscript(_ id: UUID, with new: Transcript, undo: UndoManager?, action: String) {
         guard let old = transcripts[id] else { return }
         transcripts[id] = new
         let store = store, previous = saving

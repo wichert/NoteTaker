@@ -225,6 +225,7 @@ pub(crate) mod tests {
                     start: start + i as f64 * step,
                     end: start + (i + 1) as f64 * step,
                     confidence: 0.9,
+                    edited: false,
                 })
                 .collect(),
         }
