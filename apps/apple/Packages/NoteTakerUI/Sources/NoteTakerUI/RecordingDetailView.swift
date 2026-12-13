@@ -13,11 +13,16 @@ struct RecordingDetailView: View {
     @State private var name = ""
     /// The name typed is someone else's: ask whether they are the same person.
     @State private var sameName: (speaker: UInt32, other: UInt32, name: String)?
+    @State private var showSuggestions = false
+    /// A suggestion's place to show in the transcript.
+    @State private var reveal: TranscriptView.Reveal?
     @Environment(\.undoManager) private var undoManager
 
     private var transcript: Transcript? {
         recording.state == .ready ? model.transcripts[recording.id] : nil
     }
+
+    private var suggestions: [Suggestion] { transcript.map(Suggestions.list) ?? [] }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -37,9 +42,19 @@ struct RecordingDetailView: View {
         .navigationTitle($title)
         .onChange(of: title) { _, new in rename(to: new) }
         .toolbar {
+            if transcript != nil {
+                ToolbarItem { suggestionsButton }
+            }
             ToolbarItem {
                 ExportMenu(enabled: transcript != nil) { exporting = $0 }
             }
+        }
+        .inspector(isPresented: $showSuggestions) {
+            SuggestionsView(
+                model: model, recording: recording.id, suggestions: suggestions, player: player,
+                reveal: { reveal = .init(word: Int($0.first)) }
+            )
+            .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
         }
         .fileExporter(
             isPresented: Binding(get: { exporting != nil }, set: { if !$0 { exporting = nil } }),
@@ -77,6 +92,32 @@ struct RecordingDetailView: View {
             Button(role: .cancel) {} label: { Text("Annuleren", bundle: .module) }
         } message: { same in
             Text("Er is al iemand die \(same.name) heet. Samengevoegd wordt alles wat ze zeggen aan één persoon gegeven.", bundle: .module)
+        }
+    }
+
+    /// "3 suggesties" opens the cards; with none, "Suggesties zoeken" looks (again).
+    @ViewBuilder private var suggestionsButton: some View {
+        let count = suggestions.count
+        if model.suggesting == recording.id {
+            Button { showSuggestions.toggle() } label: {
+                Label { Text("Suggesties zoeken…", bundle: .module) } icon: { ProgressView().controlSize(.small) }
+            }
+            .help(Text("Suggesties zoeken…", bundle: .module))
+        } else if count > 0 {
+            Button { showSuggestions.toggle() } label: {
+                Label { Text("\(count) suggesties", bundle: .module) } icon: { Image(systemName: "lightbulb") }
+                    .labelStyle(.titleAndIcon)
+            }
+            .help(Text("\(count) suggesties", bundle: .module))
+        } else {
+            Button {
+                model.findSuggestions(recording.id)
+                showSuggestions = true
+            } label: {
+                Label { Text("Suggesties zoeken", bundle: .module) } icon: { Image(systemName: "lightbulb") }
+            }
+            .help(Text("Suggesties zoeken", bundle: .module))
+            .disabled(model.suggestionQueue.contains(recording.id))
         }
     }
 
@@ -150,7 +191,9 @@ struct RecordingDetailView: View {
                     TranscriptView(
                         paragraphs: transcriptParagraphs(transcript: transcript), player: player,
                         speakers: speakerActions,
-                        fix: FixActions(model: model, recording: recording.id, player: player, undo: undoManager))
+                        fix: FixActions(model: model, recording: recording.id, player: player, undo: undoManager),
+                        suggested: Set(suggestions.flatMap { Int($0.first)..<Int($0.first + $0.count) }),
+                        reveal: reveal)
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)

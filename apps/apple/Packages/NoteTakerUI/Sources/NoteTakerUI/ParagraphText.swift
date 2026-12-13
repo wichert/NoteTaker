@@ -10,6 +10,8 @@ struct ParagraphText: NSViewRepresentable {
     let paragraph: Paragraph
     /// The paragraph's first word, by place among all the transcript's words.
     let firstWord: Int
+    /// Words with a suggestion (by place in the paragraph): underlined with dots.
+    var suggested: Set<Int> = []
     let active: Int?
     var play: ((Int) -> Void)?
     var fix: FixActions?
@@ -64,9 +66,16 @@ struct ParagraphText: NSViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: NSTextView, context: Context) -> CGSize? {
         let width = proposal.width ?? 600
         guard let container = view.textContainer, let layout = view.layoutManager else { return nil }
+        let shown = container.containerSize
         container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
         layout.ensureLayout(for: container)
-        return CGSize(width: width, height: ceil(layout.usedRect(for: container).height))
+        let height = ceil(layout.usedRect(for: container).height)
+        // SwiftUI asks about other widths too (an inspector opening, the ideal size): the text
+        // stays laid out for the width the view has.
+        if view.bounds.width > 0 {
+            container.containerSize = NSSize(width: view.bounds.width, height: shown.height)
+        }
+        return CGSize(width: width, height: height)
     }
 
     static let scheme = "notulist-sentence"
@@ -90,6 +99,13 @@ struct ParagraphText: NSViewRepresentable {
                 let at = out.length
                 out.append(NSAttributedString(string: word.text, attributes: base))
                 ranges.append(NSRange(location: at, length: out.length - at))
+                if suggested.contains(ranges.count - 1) {
+                    out.addAttributes(
+                        [
+                            .underlineStyle: NSUnderlineStyle([.single, .patternDot]).rawValue,
+                            .underlineColor: NSColor.controlAccentColor,
+                        ], range: ranges[ranges.count - 1])
+                }
             }
             let range = NSRange(location: start, length: out.length - start)
             if let url = URL(string: "\(Self.scheme)://sentence/\(i)") {

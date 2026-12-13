@@ -505,7 +505,7 @@ fn is_punct_token(t: &Token) -> bool {
 }
 
 /// Scoring `texts` (the term's ways of being written) against `words[span]`.
-fn candidate(
+pub(crate) fn candidate(
     texts: &[String],
     pieces: &Pieces,
     words: &[HypWord],
@@ -557,6 +557,25 @@ fn candidate(
         context,
         sequences,
     })
+}
+
+/// The audio a job over `candidates` needs: all of them, with [`AUDIO_MARGIN`] around, up to
+/// `end_sample` (the end of the utterance).
+pub fn job_audio(candidates: &[ScoreCandidate], end_sample: u64) -> crate::SampleRange {
+    crate::SampleRange {
+        start_sample: candidates
+            .iter()
+            .map(|x| x.start_sample)
+            .min()
+            .unwrap_or(0)
+            .saturating_sub(AUDIO_MARGIN),
+        end_sample: candidates
+            .iter()
+            .map(|x| x.end_sample + AUDIO_MARGIN)
+            .max()
+            .unwrap_or(0)
+            .min(end_sample),
+    }
 }
 
 /// How much better than the written words a term scored (log-probability), or `None` if the

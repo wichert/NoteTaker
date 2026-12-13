@@ -22,6 +22,15 @@ struct TranscriptView: View {
     let player: PlayerModel?
     var speakers: SpeakerActions?
     var fix: FixActions?
+    /// Words with a suggestion (by place among all words), underlined.
+    var suggested: Set<Int> = []
+    /// Scrolls to the paragraph with this word.
+    var reveal: Reveal?
+
+    struct Reveal: Equatable {
+        let word: Int
+        let id = UUID()
+    }
 
     /// Each paragraph's first word, by place among all words.
     private var firstWords: [Int] {
@@ -42,11 +51,15 @@ struct TranscriptView: View {
     var body: some View {
         let active = activeSentence()
         let firstWords = firstWords
+        ScrollViewReader { proxy in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 ForEach(Array(paragraphs.enumerated()), id: \.offset) { index, paragraph in
+                    let first = firstWords[index]
+                    let count = paragraph.sentences.reduce(0) { $0 + $1.words.count }
                     ParagraphView(
-                        paragraph: paragraph, index: index, firstWord: firstWords[index],
+                        paragraph: paragraph, index: index, firstWord: first,
+                        suggested: Set(suggested.filter { $0 >= first && $0 < first + count }.map { $0 - first }),
                         active: active?.0 == index ? active?.1 : nil,
                         speaker: speakers == nil ? nil : paragraph.speaker.map { id in
                             ParagraphView.SpeakerInfo(
@@ -60,11 +73,17 @@ struct TranscriptView: View {
                         fix: fix
                     )
                     .equatable()
+                    .id(index)
                 }
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
             .frame(maxWidth: 760, alignment: .leading)
+        }
+        .onChange(of: reveal) { _, reveal in
+            guard let reveal, let p = firstWords.lastIndex(where: { $0 <= reveal.word }) else { return }
+            withAnimation { proxy.scrollTo(p, anchor: .center) }
+        }
         }
         .environment(\.openURL, OpenURLAction { url in
             guard let (p, s) = ParagraphView.position(url), p < paragraphs.count, s < paragraphs[p].sentences.count
@@ -99,6 +118,8 @@ struct ParagraphView: View, Equatable {
     let paragraph: Paragraph
     let index: Int
     let firstWord: Int
+    /// Words with a suggestion, by place in the paragraph.
+    var suggested: Set<Int> = []
     let active: Int?
     var speaker: SpeakerInfo?
     /// The other speakers, to give this paragraph to.
@@ -111,6 +132,7 @@ struct ParagraphView: View, Equatable {
     /// The actions are left out: a view keeps the same ones.
     nonisolated static func == (a: ParagraphView, b: ParagraphView) -> Bool {
         a.paragraph == b.paragraph && a.index == b.index && a.firstWord == b.firstWord && a.active == b.active
+            && a.suggested == b.suggested
             && a.speaker == b.speaker && (a.fix == nil) == (b.fix == nil)
             && a.others.map(\.0) == b.others.map(\.0) && a.others.map(\.1) == b.others.map(\.1)
     }
@@ -135,7 +157,8 @@ struct ParagraphView: View, Equatable {
                     .monospacedDigit()
             }
             #if os(macOS)
-            ParagraphText(paragraph: paragraph, firstWord: firstWord, active: active, play: play, fix: fix)
+            ParagraphText(
+                paragraph: paragraph, firstWord: firstWord, suggested: suggested, active: active, play: play, fix: fix)
             #else
             Text(attributed)
                 .font(.body)

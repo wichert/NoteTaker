@@ -29,6 +29,7 @@ pub mod export;
 mod ffi;
 mod journal;
 pub mod speakers;
+pub mod suggestions;
 pub mod synth;
 pub mod text;
 mod transcript;
@@ -1088,6 +1089,8 @@ impl Core {
             duration: samples_to_secs(self.pushed),
             segments,
             speakers: Vec::new(),
+            suggestions: Vec::new(),
+            dismissed: Vec::new(),
         };
         transcript.refresh_speakers();
         transcript

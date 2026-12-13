@@ -208,3 +208,34 @@ M5 results, M1 Max, December 2026, FLEURS-nl test as one 64.2-minute recording (
 - **Misheard differently:** found are "Pitvitemeren", "Xian.", "wels" (Wales), "goma", "Besinski", "Sint Pietersplein". Missed are places heard very differently ("weldkaart" for Card, "operatiedragon"), and some alignment misses.
 - **Fixes of case only** ("aarde" to "Aarde") find 2 of 18 other places and propose 3 that are wrong (one of them checked: "zo'n" to "Zon"): the audio rarely favors a capital, which is what keeps "Leiden" off the verb "leiden".
 - **Time:** 0.55 s per fix on average, 4.6 s at most ("Mety" to "METI", whose sound key matches many short words).
+
+## Suggestions (M6)
+
+How many suggestions are right, and how many of the transcript's errors do they fix? `apple-eval suggest` runs the app's suggestion search (ADR 0007) on the transcript `concat --keep` left. That is Apple's on-device language model per block of about 350 words, the name check, and the audio check. `eval/suggest.py` labels every proposal it can place with the reference there (`eval/align.py`, shared with `correct.py`):
+- **right:** the new words are what was said;
+- **wrong:** the old words already were;
+- **other:** neither, usually one misrecognition changed into another.
+
+```bash
+python3 -I eval/correct.py tasks --dir $K > /dev/null   # $K as in Fixes (M5)
+$E suggest --dir $K --out eval/results/m6/found.json [--vocabulary FILE]
+python3 -I eval/suggest.py $K eval/results/m6/found.json [--show] [--min-gain G]
+```
+
+The run needs Apple Intelligence with Dutch. The model answers greedily, so a rerun gives the same proposals. `--show` lists every proposal with its label, gain and verdict.
+
+M6 results, M1 Max, December 2026, the same 64.2-minute FLEURS-nl recording (8,307 words, 659 word errors, 7.86% WER). The core's rules were tuned on this run, so these numbers are optimistic until other recordings are added:
+
+| | Proposals | Right | Wrong | Other |
+|---|---|---|---|---|
+| Model, as it answers (first run, placed in the text) | 100 | 22 (22%) | 18 | 60 |
+| Model, after the text rules, before the audio check (gain −2) | 86 | 22 (26%) | 12 | 52 |
+| **Model, kept** (sounds alike ≥ 0.6, no numbers, gain > −45) | **46** | **26 (57%)** | **4** | **16** |
+| Names spelled two ways, kept | 2 | 2 | 0 | 0 |
+
+- **The audio score alone does not separate right from wrong.** Parakeet is sure of what it wrote, so right fixes score −10 to −42 against it ("aanduing" → "aanduiding" −19.6, "ongevel" → "ongeval" −41.7). The −2 the plan started with kept 1 suggestion, which was wrong ("Cuomo 53" → "54").
+- **Sounding alike does separate them.** A misheard word sounds like what was said; the model's rewrites don't ("grote vissen" → "kleine vissen", "creditcard" → "cash", "VS" → "Verenigde Staten", "de ziekte" → "de pest"). The core compares the changed words by Dutch sound key and rejects proposals below 0.6 (41 here). The audio check (gain > −45) then only removes new words the audio clearly lacks, and numbers are never changed.
+- **The 4 wrong kept ones:** "fotografen" → "fotograf" (twice), "Bengaalse" → "Bengale", "nadat ze" → "Nadat zij".
+- **The 16 "other" kept ones** change a misrecognition into another, sometimes closer ("Pohukawa" → "Pohukawai" for pohutukawa) and sometimes not ("Mety" → "Media" for METI). They replace no right word, but cost the person a look.
+- **Effect:** taking over all 48 kept suggestions leaves 634 word errors (7.56% WER, from 7.86%). The right ones fix 28 errors, 4.2% of all: the language model finds misspelled words and names, not the bulk of the errors.
+- **Time:** 124 s for the hour (121 s language model, 2.8 s scoring), 1.9 minutes per hour of audio, in the background after a recording.

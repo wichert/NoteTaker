@@ -11,7 +11,7 @@
 
 use crate::text::build_sentences;
 use crate::vocabulary::{self, Fix, HypWord, Pieces, ScoreCandidate, SequenceScores, Term};
-use crate::{SampleRange, ScoreJob, Token, Transcript, Word, SAMPLE_RATE};
+use crate::{ScoreJob, Token, Transcript, Word, SAMPLE_RATE};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -20,7 +20,7 @@ use std::ops::Range;
 const CONTEXT_WORDS: usize = 4;
 
 /// Where each word is: (segment, sentence, word) for every word, in order.
-fn positions(t: &Transcript) -> Vec<(usize, usize, usize)> {
+pub(crate) fn positions(t: &Transcript) -> Vec<(usize, usize, usize)> {
     let mut out = Vec::new();
     for (g, seg) in t.segments.iter().enumerate() {
         for (s, sentence) in seg.sentences.iter().enumerate() {
@@ -344,20 +344,7 @@ impl Correction {
                     .filter_map(|&i| c.found[i].candidate.clone())
                     .collect();
                 let job_id = c.jobs.len() as u64;
-                let audio = SampleRange {
-                    start_sample: candidates
-                        .iter()
-                        .map(|x| x.start_sample)
-                        .min()
-                        .unwrap_or(0)
-                        .saturating_sub(vocabulary::AUDIO_MARGIN),
-                    end_sample: candidates
-                        .iter()
-                        .map(|x| x.end_sample + vocabulary::AUDIO_MARGIN)
-                        .max()
-                        .unwrap_or(0)
-                        .min(end_sample),
-                };
+                let audio = vocabulary::job_audio(&candidates, end_sample);
                 c.scoring.insert(job_id, job);
                 c.jobs.push(ScoreJob {
                     job_id,
@@ -488,7 +475,7 @@ impl Correction {
 /// Written words as engine tokens, for scoring: each word split into the model's pieces as the
 /// model splits it (BPE by merge order, see [`Pieces::encode`]). A word with a character the
 /// model has no piece for gets no tokens.
-fn tokenize(words: &[Word], pieces: &Pieces) -> (Vec<HypWord>, Vec<Token>) {
+pub(crate) fn tokenize(words: &[Word], pieces: &Pieces) -> (Vec<HypWord>, Vec<Token>) {
     let mut hyp = Vec::with_capacity(words.len());
     let mut tokens: Vec<Token> = Vec::new();
     for w in words {
