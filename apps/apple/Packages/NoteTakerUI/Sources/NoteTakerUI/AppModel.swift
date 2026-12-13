@@ -7,12 +7,23 @@ import SttKit
 public struct ModelProvider: Sendable {
     public var isDownloaded: @Sendable () -> Bool
     public var load: @Sendable (@escaping @Sendable (SpeechModels.Progress) -> Void) async throws -> Engines
+    /// For suggestions after a recording (ADR 0007). The fake one is not available, so only
+    /// names are checked.
+    public var languageModel: any LanguageModel = FakeLanguageModel(available: false)
 
     public static func real(_ models: SpeechModels) -> ModelProvider {
-        ModelProvider(isDownloaded: { models.isDownloaded }, load: { try await models.load(progress: $0) })
+        ModelProvider(
+            isDownloaded: { models.isDownloaded }, load: { try await models.load(progress: $0) },
+            languageModel: FoundationLanguageModel())
     }
 
     public static let fake = ModelProvider(isDownloaded: { true }, load: { _ in .fake })
+
+    public func with(languageModel: any LanguageModel) -> ModelProvider {
+        var p = self
+        p.languageModel = languageModel
+        return p
+    }
 }
 
 /// Where recordings get their audio. `.microphone` is the Mac's input; tests play samples instead.
@@ -70,6 +81,10 @@ public final class AppModel {
     /// Segments finished so far, for the recording being imported.
     public private(set) var liveSegments: [UUID: [Segment]] = [:]
     /// Recordings waiting for their turn (the first one is being imported).
+    /// Recordings waiting for suggestions (after any transcription), in order.
+    public private(set) var suggestionQueue: [UUID] = []
+    /// The recording whose suggestions are being looked for.
+    public private(set) var suggesting: UUID?
     public private(set) var queue: [UUID] = []
     /// The recording shown in the window. New imports are selected.
     public var selection: UUID?
@@ -211,6 +226,7 @@ public final class AppModel {
     /// Moves the recording to the Trash (stopping its import first).
     public func delete(_ id: UUID) async {
         queue.removeAll { $0 == id }
+        suggestionQueue.removeAll { $0 == id }
         if selection == id { selection = nil }
         if current?.id == id { current?.task.cancel() }
         recordings.removeAll { $0.id == id }
@@ -233,6 +249,8 @@ public final class AppModel {
     public func transcript(for id: UUID) async -> Transcript? {
         if let t = transcripts[id] { return t }
         guard let t = try? await store.transcript(for: id) else { return nil }
+        // Another caller may have loaded and changed it meanwhile: that one stays.
+        if let t = transcripts[id] { return t }
         transcripts[id] = t
         return t
     }
@@ -379,6 +397,7 @@ public final class AppModel {
             let done = try await session.finish()
             replace(done)
             transcripts[id] = nil
+            findSuggestions(id)
         } catch {
             // The audio and journal are on disk: it shows as interrupted and can be finished later.
             recordingError = String(localized: "De opname is bewaard, maar nog niet helemaal uitgeschreven.", bundle: .module)
@@ -460,19 +479,82 @@ public final class AppModel {
         }
     }
 
+    /// Transcribes what is queued, then looks for suggestions, one recording at a time.
     private func drain() async {
-        while let id = queue.first {
-            if let recording = recording(id) {
-                let task = Task {
-                    if recording.state == .recording { await runFinish(recording) } else { await runImport(recording) }
+        while true {
+            if let id = queue.first {
+                if let recording = recording(id) {
+                    let task = Task {
+                        if recording.state == .recording { await runFinish(recording) } else { await runImport(recording) }
+                    }
+                    current = (id, task)
+                    await task.value
+                    current = nil
                 }
+                queue.removeAll { $0 == id }
+            } else if let id = suggestionQueue.first {
+                let task = Task { await runSuggestions(id) }
                 current = (id, task)
+                suggesting = id
                 await task.value
+                suggesting = nil
                 current = nil
+                suggestionQueue.removeAll { $0 == id }
+            } else {
+                break
             }
-            queue.removeAll { $0 == id }
         }
         worker = nil
+    }
+
+    // MARK: Suggestions
+
+    /// Looks for suggestions in a finished recording, in the background (after any
+    /// transcription). Done after every recording and import.
+    public func findSuggestions(_ id: UUID) {
+        guard !suggestionQueue.contains(id) else { return }
+        suggestionQueue.append(id)
+        if worker == nil {
+            worker = Task { await drain() }
+        }
+    }
+
+    /// Whether suggestions are made with the language model, or only for names.
+    public var canSuggestWords: Bool { models.languageModel.isAvailable }
+
+    private func runSuggestions(_ id: UUID) async {
+        // If the transcript changes meanwhile (a fix), look again.
+        for _ in 0..<3 {
+            guard let recording = recording(id), recording.state == .ready, let old = await transcript(for: id) else {
+                return
+            }
+            do {
+                let engines = try await readyEngines()
+                let audio = try MappedAudioFile(url: store.analysisURL(for: id))
+                let result = try await Suggestions.find(
+                    old, terms: (recording.wordList ?? []).map(\.term), audio: audio, asr: engines.asr,
+                    model: models.languageModel)
+                guard transcripts[id] == old else { continue }
+                if result.transcript != old { replaceTranscript(id, with: result.transcript, undo: nil, action: "") }
+                return
+            } catch {
+                return
+            }
+        }
+    }
+
+    /// Takes a suggestion over: its words are written and locked. One undo step.
+    public func acceptSuggestion(_ id: UUID, suggestion: UInt32, undo: UndoManager? = nil) async {
+        await edit(id, undo: undo, action: String(localized: "Suggestie overnemen", bundle: .module)) {
+            Suggestions.accept($0, id: suggestion)
+        }
+    }
+
+    /// Ignores a suggestion: it is not made again. One undo step.
+    public func dismissSuggestion(_ id: UUID, suggestion: UInt32, undo: UndoManager? = nil) async {
+        await edit(id, undo: undo, action: String(localized: "Suggestie negeren", bundle: .module)) {
+            Suggestions.dismiss($0, id: suggestion)
+        }
     }
 
     private func runImport(_ recording: Recording) async {
@@ -486,7 +568,9 @@ public final class AppModel {
                 case .progress(let p): importProgress[id] = p
                 case .transcript(.finalized(let segment)): liveSegments[id, default: []].append(segment)
                 case .transcript: break
-                case .finished(let r): replace(r)
+                case .finished(let r):
+                    replace(r)
+                    if r.state == .ready { findSuggestions(id) }
                 }
             }
         } catch is CancellationError {
@@ -517,6 +601,7 @@ public final class AppModel {
             }
             replace(try await session.finish())
             await events.value
+            findSuggestions(id)
         } catch {
             recordingError = String(localized: "Afronden is niet gelukt. Probeer het later opnieuw.", bundle: .module)
         }

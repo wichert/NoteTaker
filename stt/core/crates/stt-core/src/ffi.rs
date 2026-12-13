@@ -1,6 +1,8 @@
 //! UniFFI surface (Swift, Kotlin). Same calls as the Rust API.
 
 use crate::corrections::{Edit, Proposal};
+use crate::suggestions::{LlmAnswer, LlmJob, Suggestion, SuggestionVerdict};
+use crate::vocabulary::Term;
 use crate::{
     AsrResult, Checkpoint, Core, CoreConfig, CoreError, ExportFormat, JournalState, Output,
     Paragraph, ScoreJob, Segment, SequenceScores, SpeakerTurn, Transcript,
@@ -265,6 +267,80 @@ impl SttCorrection {
     pub fn apply(&self, accepted: Vec<u32>) -> Transcript {
         self.0.lock().unwrap().apply(&accepted)
     }
+}
+
+/// A search for suggestions in a transcript (see `suggestions.rs`): answer `llm_jobs` until
+/// there are none, then `score_jobs`, then take `result`.
+#[derive(uniffi::Object)]
+pub struct SttSuggestionSearch(Mutex<crate::suggestions::SuggestionSearch>);
+
+#[uniffi::export]
+impl SttSuggestionSearch {
+    /// `terms` are the recording's word lists; `pieces` the ASR model's token pieces.
+    #[uniffi::constructor]
+    pub fn new(transcript: Transcript, terms: Vec<Term>, pieces: Vec<String>) -> Arc<Self> {
+        let pieces = crate::vocabulary::Pieces::new(&pieces);
+        Arc::new(SttSuggestionSearch(Mutex::new(
+            crate::suggestions::SuggestionSearch::new(transcript, terms, pieces),
+        )))
+    }
+
+    pub fn llm_jobs(&self) -> Vec<LlmJob> {
+        self.0.lock().unwrap().llm_jobs()
+    }
+
+    pub fn submit_llm(&self, job_id: u64, answer: LlmAnswer) {
+        self.0.lock().unwrap().submit_llm(job_id, answer)
+    }
+
+    pub fn score_jobs(&self) -> Vec<ScoreJob> {
+        self.0.lock().unwrap().score_jobs()
+    }
+
+    pub fn submit_scores(&self, job_id: u64, scores: Vec<Vec<SequenceScores>>) {
+        self.0.lock().unwrap().submit_scores(job_id, &scores)
+    }
+
+    pub fn verdicts(&self) -> Vec<SuggestionVerdict> {
+        self.0.lock().unwrap().verdicts()
+    }
+
+    pub fn result(&self) -> Transcript {
+        self.0.lock().unwrap().result()
+    }
+}
+
+/// The suggestions that still apply (`Transcript::suggestions`).
+#[uniffi::export]
+pub fn transcript_suggestions(transcript: Transcript) -> Vec<Suggestion> {
+    transcript.suggestions()
+}
+
+/// Takes suggestion `id` over (`Transcript::accept_suggestion`).
+#[uniffi::export]
+pub fn transcript_accept_suggestion(mut transcript: Transcript, id: u32) -> Transcript {
+    transcript.accept_suggestion(id);
+    transcript
+}
+
+/// Ignores suggestion `id` (`Transcript::dismiss_suggestion`).
+#[uniffi::export]
+pub fn transcript_dismiss_suggestion(mut transcript: Transcript, id: u32) -> Transcript {
+    transcript.dismiss_suggestion(id);
+    transcript
+}
+
+/// A suggestion is kept unless the audio favors what was written by more than this
+/// (`suggestions::MIN_GAIN`).
+#[uniffi::export]
+pub fn suggestion_min_gain() -> f32 {
+    crate::suggestions::MIN_GAIN
+}
+
+/// The JSON shape the language model answers in (`suggestions::LLM_SCHEMA`).
+#[uniffi::export]
+pub fn suggestion_llm_schema() -> String {
+    crate::suggestions::LLM_SCHEMA.to_string()
 }
 
 /// A person's edit of words `first..first + count` (see `Transcript::edit_words`).

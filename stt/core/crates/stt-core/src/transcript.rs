@@ -23,6 +23,14 @@ pub struct Transcript {
     /// Everyone who speaks, by number. Names are the user's.
     #[serde(default)]
     pub speakers: Vec<Speaker>,
+    /// Words that are probably wrong, to take over or ignore (ADR 0007). Not stored when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "uniffi", uniffi(default = []))]
+    pub suggestions: Vec<crate::suggestions::StoredSuggestion>,
+    /// Suggestions a person ignored: not made again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "uniffi", uniffi(default = []))]
+    pub dismissed: Vec<crate::suggestions::DismissedSuggestion>,
 }
 
 /// A block of consecutive sentences by one speaker, for reading and export.
@@ -67,6 +75,8 @@ impl Transcript {
             duration,
             segments: Vec::new(),
             speakers: Vec::new(),
+            suggestions: Vec::new(),
+            dismissed: Vec::new(),
         }
     }
 
@@ -254,6 +264,8 @@ pub(crate) mod tests {
                 seg(3, vec![sentence("Na de pauze verder.", 12.0, 14.0)]),
             ],
             speakers: Vec::new(),
+            suggestions: Vec::new(),
+            dismissed: Vec::new(),
         }
     }
 

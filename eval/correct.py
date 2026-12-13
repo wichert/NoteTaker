@@ -15,56 +15,16 @@
       fix, and after it with the checked proposals.
 
 Places in the transcript are found by aligning each utterance's reference with the words
-written in its time span (utterances.json).
+written in its time span (utterances.json, see align.py).
 """
-import argparse, difflib, json, re, sys
+import argparse, json, re, sys
 
-EDGE = re.compile(r"^([^\w]*)(.*?)([^\w]*)$", re.S)
-
-
-def norm(w):
-    return re.sub(r"^[^\w]+|[^\w]+$", "", w).lower()
-
-
-def transcript_words(transcript):
-    out = []
-    for seg in transcript["segments"]:
-        for sentence in seg["sentences"]:
-            for w in sentence["words"]:
-                out.append(w)
-    return out
-
-
-def align(ref, hyp):
-    """For each reference word, the hypothesis words it was written as (a range)."""
-    m = difflib.SequenceMatcher(None, [norm(w) for w in ref], [norm(w) for w in hyp], autojunk=False)
-    spans = [None] * len(ref)
-    for op, i1, i2, j1, j2 in m.get_opcodes():
-        if op == "equal" or (op == "replace" and i2 - i1 == j2 - j1):
-            for k in range(i2 - i1):
-                spans[i1 + k] = (j1 + k, j1 + k + 1)
-        elif op == "replace":
-            for k in range(i1, i2):
-                spans[k] = (j1, j2)
-        elif op == "delete":
-            for k in range(i1, i2):
-                spans[k] = (j1, j1)
-    return spans
+from align import EDGE, align, load, norm
 
 
 def occurrences(dir):
     """Per name: each reference occurrence as (first, count) of transcript words."""
-    transcript = json.load(open(f"{dir}/transcript.json", encoding="utf-8"))
-    utterances = json.load(open(f"{dir}/utterances.json", encoding="utf-8"))
-    words = transcript_words(transcript)
-    # Each written word goes to its utterance: the gaps between them split at their middle.
-    per = [[] for _ in utterances]
-    k = 0
-    for i, w in enumerate(words):
-        t = (w["start"] + w["end"]) / 2
-        while k + 1 < len(utterances) and t > (utterances[k]["end"] + utterances[k + 1]["start"]) / 2:
-            k += 1
-        per[k].append(i)
+    words, utterances, per = load(dir)
     bare = lambda w: re.sub(r"^[^\w]+|[^\w]+$", "", w)
     # The names vocab.py names finds: capitalized, not at the start of a sentence...
     names = set()

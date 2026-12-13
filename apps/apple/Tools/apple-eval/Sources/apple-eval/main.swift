@@ -26,9 +26,13 @@
 //       Fixes (M5): for each task {name, edit}, searches the transcript `concat --keep DIR` left
 //       for the other places the fix may apply to. Output: per task its proposals and seconds.
 //       eval/correct.py makes the tasks and scores the output.
+//   apple-eval suggest --dir DIR --out O.json [--vocabulary FILE] [--limit-words N] [--models DIR]
+//       Suggestions (M6): the language model and the name check on the transcript `concat --keep
+//       DIR` left, each proposal checked against the audio. Output: every proposal with its
+//       verdict and gain, the suggestions kept, and timings. eval/suggest.py scores it.
 // --keep DIR (concat): also writes DIR/transcript.json, DIR/audio-16k.f32 and
 //     DIR/utterances.json (each utterance's start and end in the joined audio, and its reference).
-// --vocabulary FILE (concat, fleurs, live): a word list, one term per line, alternatives after `|`.
+// --vocabulary FILE (concat, fleurs, live, suggest): a word list, one term per line, alternatives after `|`.
 // --vocabulary-boost B (concat, fleurs, live, correct): how much worse a term may score and still be
 //     written (default 4).
 // --models: the app's support folder (default ~/Library/Application Support/Note Taker).
@@ -303,6 +307,21 @@ struct AppleEval {
                 boost: arg("--vocabulary-boost").flatMap(Float.init) ?? correctionBoost())
             return
         }
+        if mode == "suggest" {
+            guard let dir = arg("--dir"), let out = arg("--out") else {
+                log("usage: apple-eval suggest --dir DIR --out O.json [--vocabulary FILE] [--limit-words N] [--models DIR]")
+                exit(2)
+            }
+            let base = arg("--models").map { URL(fileURLWithPath: $0) } ?? SpeechModels.defaultBaseDirectory
+            let engines = try await SpeechModels(baseDirectory: base).load { _ in }
+            let terms = try arg("--vocabulary").map {
+                WordList.parse(text: try String(contentsOfFile: $0, encoding: .utf8)).map(\.term)
+            } ?? []
+            try await suggest(
+                dir: URL(fileURLWithPath: dir), out: out, terms: terms, asr: engines.asr,
+                limitWords: arg("--limit-words").flatMap(Int.init))
+            return
+        }
         if mode == "diarize" {
             guard let audio = arg("--audio"), let out = arg("--out") else {
                 log("usage: apple-eval diarize --audio A[,B...] --out DIR [--live] [--speed 10] [--models DIR]")
@@ -488,4 +507,53 @@ func correct(dir: URL, tasks: URL, out: String, asr: any AsrEngine, boost: Float
     }
     try json(results).write(toFile: out, atomically: true, encoding: .utf8)
     log(String(format: "%d fixes in %.1f s (%.2f s each)", results.count, total, total / Double(max(results.count, 1))))
+}
+
+/// `apple-eval suggest`: suggestions for a kept transcript (see the header).
+func suggest(dir: URL, out: String, terms: [Term], asr: any AsrEngine, limitWords: Int?) async throws {
+    var transcript = try transcriptFromJson(
+        json: String(contentsOf: dir.appendingPathComponent("transcript.json"), encoding: .utf8))
+    if let limitWords {
+        // The first segments, up to about that many words (a quicker run).
+        var n = 0
+        transcript.segments = Array(transcript.segments.prefix { seg in
+            defer { n += seg.sentences.reduce(0) { $0 + $1.words.count } }
+            return n < limitWords
+        })
+    }
+    let audio = try MappedAudioFile(url: dir.appendingPathComponent("audio-16k.f32"))
+    let model = FoundationLanguageModel()
+    guard model.isAvailable else {
+        log("Apple Intelligence is not available here, or does not support Dutch")
+        exit(1)
+    }
+    let start = Date()
+    let result = try await Suggestions.find(transcript, terms: terms, audio: audio, asr: asr, model: model)
+    let wall = Date().timeIntervalSince(start)
+    let kind = { (k: SuggestionKind) in k == .model ? "model" : "spelling" }
+    let output: [String: Any] = [
+        "audio_s": transcript.segments.last?.end ?? 0,
+        "words": transcript.segments.reduce(0) { $0 + $1.sentences.reduce(0) { $0 + $1.words.count } },
+        "wall_s": wall, "model_s": result.modelSeconds, "scoring_s": result.scoringSeconds,
+        "min_gain": suggestionMinGain(),
+        "verdicts": result.verdicts.map { v in
+            var d: [String: Any] = [
+                "kind": kind(v.kind), "old": v.oldText, "new": v.newText, "count": Int(v.count),
+                "verdict": v.verdict,
+            ]
+            if let first = v.first { d["first"] = Int(first) }
+            if let gain = v.gain { d["gain"] = Double(gain) }
+            return d
+        },
+        "suggestions": Suggestions.list(result.transcript).map { s in
+            [
+                "kind": kind(s.kind), "first": Int(s.first), "count": Int(s.count), "old": s.oldText,
+                "new": s.newText, "start": s.start,
+            ] as [String: Any]
+        },
+    ]
+    try json(output).write(toFile: out, atomically: true, encoding: .utf8)
+    log(String(format: "%d proposals, %d kept, in %.1f s (model %.1f s, scoring %.1f s)",
+               result.verdicts.count, Suggestions.list(result.transcript).count, wall, result.modelSeconds,
+               result.scoringSeconds))
 }
