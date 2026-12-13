@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		556719E37F2B8AF5981AE600 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2D56A386E7409CBE85E591EA /* Assets.xcassets */; };
+		9C1E5A0B3F7D4E2A8B6C1D02 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 9C1E5A0B3F7D4E2A8B6C1D01 /* AppIcon.icon */; };
 		673E528A1FF16259AAC69810 /* NoteTakerUI in Frameworks */ = {isa = PBXBuildFile; productRef = 131E66451DDB131D86136132 /* NoteTakerUI */; };
 		6C7E8DDC9868FD6AE73866FD /* SttKit in Frameworks */ = {isa = PBXBuildFile; productRef = AFC41CDDDAFAA16B5F6923FA /* SttKit */; };
 		73041ACC33ECF1DEAF7E6ED7 /* NoteTakerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BC3B38CFD6847AC1FBE2267 /* NoteTakerApp.swift */; };
@@ -30,6 +31,7 @@
 
 /* Begin PBXFileReference section */
 		00C4F8558597F39E18696713 /* NoteTaker-macOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "NoteTaker-macOSTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+		9C1E5A0B3F7D4E2A8B6C1D01 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		2D56A386E7409CBE85E591EA /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		46192B222162805DF572B9A6 /* NoteTakerUI */ = {isa = PBXFileReference; lastKnownFileType = folder; name = NoteTakerUI; path = Packages/NoteTakerUI; sourceTree = SOURCE_ROOT; };
 		4B7A158CABC51805AD2F7454 /* NoteTakerAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteTakerAppTests.swift; sourceTree = "<group>"; };
@@ -102,6 +104,7 @@
 		A0A1DD24C745E9F03221019E /* macOS */ = {
 			isa = PBXGroup;
 			children = (
+				9C1E5A0B3F7D4E2A8B6C1D01 /* AppIcon.icon */,
 				2D56A386E7409CBE85E591EA /* Assets.xcassets */,
 				FD7805147348567689183BB0 /* InfoPlist.xcstrings */,
 				84B84558878AF0FDC0F44793 /* Localizable.xcstrings */,
@@ -205,6 +208,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				556719E37F2B8AF5981AE600 /* Assets.xcassets in Resources */,
+				9C1E5A0B3F7D4E2A8B6C1D02 /* AppIcon.icon in Resources */,
 				BC87CE27B841051393299A8D /* InfoPlist.xcstrings in Resources */,
 				D91A0264B3C9BE240C3C3025 /* Localizable.xcstrings in Resources */,
 			);
