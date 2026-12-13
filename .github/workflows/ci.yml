@@ -34,6 +34,8 @@ jobs:
     name: SttKit and macOS app
     # GitHub's Xcode 27 image (macOS 27, Apple silicon).
     runs-on: xcode-27
+    # A normal run takes about 10 minutes; a hung one should not take the default 6 hours.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -42,10 +44,12 @@ jobs:
           workspaces: stt/core
       - name: Build the Rust core for Apple platforms
         run: ./scripts/build-apple-core.sh
+      # The wrapper streams the test output into the log and stops a run that hangs, with the
+      # test processes' stacks (scripts/ci-swift-test.sh).
       - name: SttKit tests
-        run: swift test --package-path stt/apple/SttKit
+        run: ./scripts/ci-swift-test.sh stt/apple/SttKit
       - name: NoteTakerUI tests
-        run: swift test --package-path apps/apple/Packages/NoteTakerUI
+        run: ./scripts/ci-swift-test.sh apps/apple/Packages/NoteTakerUI
       - name: macOS app tests
         run: >
           xcodebuild test -project apps/apple/NoteTaker.xcodeproj -scheme NoteTaker-macOS
