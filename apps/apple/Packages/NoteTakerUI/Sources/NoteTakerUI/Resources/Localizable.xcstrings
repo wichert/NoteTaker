@@ -466,6 +466,22 @@
         }
       }
     },
+    "Gebruiken bij nieuwe opnames": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gebruiken bij nieuwe opnames"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use for new recordings"
+          }
+        }
+      }
+    },
     "Geen internetverbinding. Probeer het opnieuw zodra je online bent.": {
       "localizations": {
         "nl": {
@@ -706,6 +722,38 @@
         }
       }
     },
+    "Naam van de lijst": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Naam van de lijst"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "List name"
+          }
+        }
+      }
+    },
+    "Naam wijzigen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Naam wijzigen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename"
+          }
+        }
+      }
+    },
     "Nee, apart houden": {
       "localizations": {
         "nl": {
@@ -786,6 +834,22 @@
         }
       }
     },
+    "Nieuwe woordenlijst": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nieuwe woordenlijst"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New word list"
+          }
+        }
+      }
+    },
     "Nog geen opnames": {
       "localizations": {
         "nl": {
@@ -798,6 +862,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "No recordings yet"
+          }
+        }
+      }
+    },
+    "Nog geen woorden": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nog geen woorden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No words yet"
           }
         }
       }
@@ -830,6 +910,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Note Taker isn’t allowed to use the microphone"
+          }
+        }
+      }
+    },
+    "Notulist schrijft deze woorden zoals ze hier staan, als ze in een nieuwe opname of import worden gezegd. Bij „ook gezegd als” zet je hoe het verkeerd op papier kwam, of hoe het klinkt.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notulist schrijft deze woorden zoals ze hier staan, als ze in een nieuwe opname of import worden gezegd. Bij „ook gezegd als” zet je hoe het verkeerd op papier kwam, of hoe het klinkt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notulist writes these words as they appear here when they are said in a new recording or import. Under “also said as”, put how it was written wrongly, or how it sounds."
           }
         }
       }
@@ -926,6 +1022,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "About 0.5 GB"
+          }
+        }
+      }
+    },
+    "Ook gezegd als": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ook gezegd als"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Also said as"
+          }
+        }
+      }
+    },
+    "Ook gezegd als (mag leeg)": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ook gezegd als (mag leeg)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Also said as (optional)"
           }
         }
       }
@@ -1155,6 +1283,22 @@
         }
       }
     },
+    "Staat uit": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Staat uit"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        }
+      }
+    },
     "Stoppen": {
       "localizations": {
         "nl": {
@@ -1215,6 +1359,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Text with times (Markdown)"
+          }
+        }
+      }
+    },
+    "Toevoegen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toevoegen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add"
           }
         }
       }
@@ -1283,6 +1443,22 @@
         }
       }
     },
+    "Voeg namen en vaktermen toe die vaak verkeerd worden geschreven.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voeg namen en vaktermen toe die vaak verkeerd worden geschreven."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add names and jargon that are often written wrongly."
+          }
+        }
+      }
+    },
     "Voorbereiden op deze Mac…": {
       "localizations": {
         "nl": {
@@ -1315,6 +1491,166 @@
         }
       }
     },
+    "Woord": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Woord"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Word"
+          }
+        }
+      }
+    },
+    "Woord of naam": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Woord of naam"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Word or name"
+          }
+        }
+      }
+    },
+    "Woord toevoegen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Woord toevoegen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Word"
+          }
+        }
+      }
+    },
+    "Woord verwijderen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Woord verwijderen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Word"
+          }
+        }
+      }
+    },
+    "Woord wijzigen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Woord wijzigen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Word"
+          }
+        }
+      }
+    },
+    "Woorden verwijderen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Woorden verwijderen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Words"
+          }
+        }
+      }
+    },
+    "Woordenlijst gebruiken": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Woordenlijst gebruiken"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Word List"
+          }
+        }
+      }
+    },
+    "Woordenlijst niet gebruiken": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Woordenlijst niet gebruiken"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop Using Word List"
+          }
+        }
+      }
+    },
+    "Woordenlijst verwijderen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Woordenlijst verwijderen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Word List"
+          }
+        }
+      }
+    },
+    "Woordenlijsten": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Woordenlijsten"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Word Lists"
+          }
+        }
+      }
+    },
     "Wordt afgerond": {
       "localizations": {
         "nl": {
@@ -1343,6 +1679,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Finishing…"
+          }
+        }
+      }
+    },
+    "Wordt gebruikt bij nieuwe opnames": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wordt gebruikt bij nieuwe opnames"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Used for new recordings"
           }
         }
       }
@@ -1423,6 +1775,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Search"
+          }
+        }
+      }
+    },
+    "—": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "—"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "—"
           }
         }
       }

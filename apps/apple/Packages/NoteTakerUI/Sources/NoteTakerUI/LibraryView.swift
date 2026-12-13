@@ -9,13 +9,22 @@ struct LibraryView: View {
     @State private var importing = false
     @State private var confirmDelete: Recording?
     @State private var dropTargeted = false
+    @Environment(\.undoManager) private var undo
 
     static let importTypes: [UTType] = [.audio, .movie]
 
+    private var query: String { search.trimmingCharacters(in: .whitespaces) }
+
     private var visible: [Recording] {
-        let q = search.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return model.recordings }
-        return model.recordings.filter { $0.title.localizedStandardContains(q) }
+        guard !query.isEmpty else { return model.recordings }
+        return model.recordings.filter { $0.title.localizedStandardContains(query) }
+    }
+
+    private var visibleWordLists: [WordList] {
+        guard !query.isEmpty else { return model.wordLists }
+        return model.wordLists.filter { list in
+            list.title.localizedStandardContains(query) || list.terms.contains { $0.text.localizedStandardContains(query) }
+        }
     }
 
     var body: some View {
@@ -36,14 +45,48 @@ struct LibraryView: View {
                 } header: {
                     Text("Opnames", bundle: .module)
                 }
+                Section {
+                    ForEach(visibleWordLists) { list in
+                        Label {
+                            Text(list.title).lineLimit(1)
+                                .foregroundStyle(list.inUse ? .primary : .secondary)
+                        } icon: {
+                            Image(systemName: "character.book.closed")
+                        }
+                        .tag(list.id)
+                        .help(list.inUse ? Text("Wordt gebruikt bij nieuwe opnames", bundle: .module) : Text("Staat uit", bundle: .module))
+                        .contextMenu {
+                            Button(role: .destructive) { model.deleteWordList(list.id, undo: undo) } label: {
+                                Text("Verwijderen", bundle: .module)
+                            }
+                        }
+                    }
+                    Button { model.newWordList(undo: undo) } label: {
+                        Label { Text("Nieuwe woordenlijst", bundle: .module) } icon: { Image(systemName: "plus") }
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                } header: {
+                    Text("Woordenlijsten", bundle: .module)
+                }
             }
             .searchable(text: $search, placement: .sidebar, prompt: Text("Zoeken", bundle: .module))
             .navigationSplitViewColumnWidth(min: 210, ideal: 250)
-            .onDeleteCommand { if let id = model.selection { confirmDelete = model.recording(id) } }
+            .onDeleteCommand {
+                guard let id = model.selection else { return }
+                if model.wordList(id) != nil {
+                    model.deleteWordList(id, undo: undo)
+                } else {
+                    confirmDelete = model.recording(id)
+                }
+            }
         } detail: {
             if let id = model.selection, let recording = model.recording(id) {
                 RecordingDetailView(model: model, recording: recording)
                     .id(recording.id)
+            } else if let id = model.selection, let list = model.wordList(id) {
+                WordListView(model: model, list: list)
+                    .id(list.id)
             } else if model.recordings.isEmpty {
                 ContentUnavailableView {
                     Label { Text("Nog geen opnames", bundle: .module) } icon: { Image(systemName: "waveform") }

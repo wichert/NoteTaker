@@ -63,6 +63,7 @@ impl Driver {
                 Output::RunEmbedding { .. } | Output::RunDiarization { .. } => {
                     unreachable!("stt-eval runs without speakers")
                 }
+                Output::RunScoring { .. } => unreachable!("stt-eval runs without a word list"),
                 Output::SpeakersUpdated => {}
             }
         }

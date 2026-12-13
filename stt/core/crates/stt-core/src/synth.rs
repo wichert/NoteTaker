@@ -1,6 +1,8 @@
 //! Deterministic test inputs, so every host (Rust, Swift, JS) benchmarks the same thing.
 
-use crate::{AsrResult, SpeakerTurn, Token, TokenKind, SAMPLE_RATE};
+use crate::{
+    AsrResult, ScoreCandidate, SequenceScores, SpeakerTurn, Token, TokenKind, SAMPLE_RATE,
+};
 
 struct XorShift(u64);
 
@@ -61,6 +63,43 @@ pub fn fake_asr(num_samples: u64) -> AsrResult {
         kind: TokenKind::SentencePiece,
         tokens,
     }
+}
+
+/// Token pieces for [`fake_asr`]'s words and a few more, for word-list tests: the letters, the
+/// fake words' tokens, and the pieces of "worden".
+pub fn fake_pieces() -> Vec<String> {
+    let mut pieces: Vec<String> = [
+        "<unk>", " woord", "en.", " ", ".", " w", "or", " wor", "de", "den", " worden",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    pieces.extend(('a'..='z').chain('A'..='Z').map(String::from));
+    pieces
+}
+
+/// A stand-in for the host's scoring: every token fits anywhere for the preferred sequences
+/// (log-probability 0), and costs 10 per token for the others. With `prefer_written` the words
+/// that were written win; otherwise the word-list terms do.
+pub fn fake_scores(candidate: &ScoreCandidate, prefer_written: bool) -> Vec<SequenceScores> {
+    let frames = (candidate.end_sample - candidate.start_sample).div_ceil(1_280) as usize;
+    candidate
+        .sequences
+        .iter()
+        .enumerate()
+        .map(|(i, seq)| {
+            let width = seq.len() + 1;
+            let emit = if (i == 0) == prefer_written {
+                0.0
+            } else {
+                -10.0
+            };
+            SequenceScores {
+                emit: vec![emit; frames * width],
+                blank: vec![0.0; frames * width],
+            }
+        })
+        .collect()
 }
 
 /// Loudness of synthetic speaker `k` (uniform noise amplitude); [`fake_embedding`] tells them

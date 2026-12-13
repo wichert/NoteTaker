@@ -1,6 +1,7 @@
 //! Token → word merging and sentence building, shared by every engine adapter.
 
 use crate::{Sentence, Token, Word};
+use std::ops::Range;
 
 fn is_punct(s: &str) -> bool {
     !s.is_empty()
@@ -13,51 +14,75 @@ fn is_punct(s: &str) -> bool {
 /// (or a space) begins a new word; other tokens continue the current word.
 /// Stand-alone punctuation is attached to the previous word.
 pub fn words_from_sentencepiece(tokens: &[Token]) -> Vec<Word> {
-    let mut words: Vec<Word> = Vec::new();
-    for t in tokens {
+    sentencepiece_words(tokens)
+        .into_iter()
+        .map(|(w, _)| w)
+        .collect()
+}
+
+/// [`words_from_sentencepiece`], with the range of tokens each word came from.
+pub fn sentencepiece_words(tokens: &[Token]) -> Vec<(Word, Range<usize>)> {
+    let mut words: Vec<(Word, Range<usize>)> = Vec::new();
+    for (i, t) in tokens.iter().enumerate() {
         let starts_word = t.text.starts_with('▁') || t.text.starts_with(' ');
         let clean = t.text.trim_start_matches(['▁', ' ']);
         let attach = !starts_word || (is_punct(clean) && !words.is_empty());
         match words.last_mut() {
-            Some(w) if attach => {
+            Some((w, range)) if attach => {
                 if w.text.is_empty() {
                     w.start = t.start;
                 }
                 w.text.push_str(clean);
                 w.end = t.end;
                 w.confidence = w.confidence.min(t.confidence);
+                range.end = i + 1;
             }
-            _ => words.push(Word {
-                text: clean.to_string(),
-                start: t.start,
-                end: t.end,
-                confidence: t.confidence,
-            }),
+            _ => words.push((
+                Word {
+                    text: clean.to_string(),
+                    start: t.start,
+                    end: t.end,
+                    confidence: t.confidence,
+                },
+                i..i + 1,
+            )),
         }
     }
-    words.retain(|w| !w.text.is_empty());
+    words.retain(|(w, _)| !w.text.is_empty());
     words
 }
 
 /// Engines that already return words: trim them and attach stand-alone punctuation.
 pub fn words_from_word_tokens(tokens: &[Token]) -> Vec<Word> {
-    let mut words: Vec<Word> = Vec::new();
-    for t in tokens {
+    word_token_words(tokens)
+        .into_iter()
+        .map(|(w, _)| w)
+        .collect()
+}
+
+/// [`words_from_word_tokens`], with the range of tokens each word came from.
+pub fn word_token_words(tokens: &[Token]) -> Vec<(Word, Range<usize>)> {
+    let mut words: Vec<(Word, Range<usize>)> = Vec::new();
+    for (i, t) in tokens.iter().enumerate() {
         let clean = t.text.trim();
         if clean.is_empty() {
             continue;
         }
         match words.last_mut() {
-            Some(w) if is_punct(clean) => {
+            Some((w, range)) if is_punct(clean) => {
                 w.text.push_str(clean);
                 w.end = t.end;
+                range.end = i + 1;
             }
-            _ => words.push(Word {
-                text: clean.to_string(),
-                start: t.start,
-                end: t.end,
-                confidence: t.confidence,
-            }),
+            _ => words.push((
+                Word {
+                    text: clean.to_string(),
+                    start: t.start,
+                    end: t.end,
+                    confidence: t.confidence,
+                },
+                i..i + 1,
+            )),
         }
     }
     words

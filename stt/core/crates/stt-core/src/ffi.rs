@@ -2,7 +2,7 @@
 
 use crate::{
     AsrResult, Checkpoint, Core, CoreConfig, CoreError, ExportFormat, JournalState, Output,
-    Paragraph, Segment, SpeakerTurn, Transcript,
+    Paragraph, Segment, SequenceScores, SpeakerTurn, Transcript,
 };
 use std::sync::{Arc, Mutex};
 
@@ -52,6 +52,15 @@ impl SttCore {
 
     pub fn submit_diarization(&self, job_id: u64, turns: Vec<SpeakerTurn>) -> Vec<Output> {
         self.0.lock().unwrap().submit_diarization(job_id, turns)
+    }
+
+    pub fn submit_scores(&self, job_id: u64, scores: Vec<Vec<SequenceScores>>) -> Vec<Output> {
+        self.0.lock().unwrap().submit_scores(job_id, scores)
+    }
+
+    /// The ASR model's token pieces (see `Core::set_token_pieces`).
+    pub fn set_token_pieces(&self, pieces: Vec<String>) {
+        self.0.lock().unwrap().set_token_pieces(pieces)
     }
 
     pub fn finish(&self) -> Vec<Output> {
@@ -192,6 +201,18 @@ pub fn fake_diarization(samples: Vec<f32>) -> Vec<SpeakerTurn> {
 #[uniffi::export]
 pub fn fake_asr(num_samples: u64) -> AsrResult {
     crate::synth::fake_asr(num_samples)
+}
+
+/// Token pieces for [`fake_asr`]'s words, for word-list tests.
+#[uniffi::export]
+pub fn fake_pieces() -> Vec<String> {
+    crate::synth::fake_pieces()
+}
+
+/// A stand-in for scoring a word-list candidate: the term wins unless `prefer_written`.
+#[uniffi::export]
+pub fn fake_scores(candidate: crate::ScoreCandidate, prefer_written: bool) -> Vec<SequenceScores> {
+    crate::synth::fake_scores(&candidate, prefer_written)
 }
 
 /// A journal line for a segment that just became final (see `read_journal`).

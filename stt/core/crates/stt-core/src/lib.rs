@@ -8,6 +8,9 @@
 //!    With speakers on, also [`Output::RunEmbedding`] (voice embeddings for live labels, answered
 //!    with [`Core::submit_embedding`]) and, once all audio is in, [`Output::RunDiarization`] (who
 //!    speaks when in the whole recording, answered with [`Core::submit_diarization`]),
+//!    With a word list ([`CoreConfig::vocabulary`]), also [`Output::RunScoring`] (how well the
+//!    ASR model fits given token sequences to stretches of audio, answered with
+//!    [`Core::submit_scores`]),
 //! 3. shows the [`Output::SegmentUpdated`] / [`Output::SegmentFinalized`] events, or reads the
 //!    whole [`Transcript`] with [`Core::transcript`].
 //!
@@ -28,11 +31,13 @@ pub mod speakers;
 pub mod synth;
 pub mod text;
 mod transcript;
+pub mod vocabulary;
 
 pub use export::{export, ExportFormat};
 pub use journal::{journal_checkpoint_line, journal_segment_line, read_journal, JournalState};
 pub use speakers::{Speaker, SpeakerCentroid, SpeakerTurn};
 pub use transcript::{CoreError, Paragraph, Transcript, TRANSCRIPT_SCHEMA_VERSION};
+pub use vocabulary::{ScoreCandidate, SequenceScores, Term};
 
 /// Sample rate of all audio the core sees.
 pub const SAMPLE_RATE: u32 = 16_000;
@@ -92,8 +97,14 @@ pub struct CoreConfig {
     /// The live pass transcribes at most this much of the end of the open utterance; earlier words
     /// keep their previous live text. Bounds the cost of a live pass on long utterances.
     pub live_window_ms: u32,
-    /// Vocabulary terms passed along with every ASR work item.
+    /// Terms passed along with every ASR work item, for engines that take hotwords themselves.
     pub hotwords: Vec<String>,
+    /// The user's word list: terms written where the final pass heard something like them.
+    /// Needs the model's token pieces ([`Core::set_token_pieces`]) for anything but spelling.
+    pub vocabulary: Vec<Term>,
+    /// How much worse than the written words (log-probability) a term may score and still
+    /// replace them. Higher writes terms more often, also where they were not said.
+    pub vocabulary_boost: f32,
     /// Ask the host who speaks when ([`Output::RunDiarization`]) once all audio is in.
     pub speakers: bool,
     /// Label speakers while recording: each final utterance's voice is matched against the
@@ -128,6 +139,8 @@ impl Default for CoreConfig {
             live_interval_ms: 2_000,
             live_window_ms: 6_000,
             hotwords: Vec::new(),
+            vocabulary: Vec::new(),
+            vocabulary_boost: 4.0,
             speakers: false,
             live_speakers: false,
             speaker_window_ms: 3_000,
@@ -300,6 +313,18 @@ pub struct DiarizeJob {
     pub end_sample: u64,
 }
 
+/// Work item: score token sequences against stretches of a final utterance's audio, answered
+/// with [`Core::submit_scores`] (one list of [`SequenceScores`] per candidate). The host runs its
+/// model once on `audio`, which holds every candidate with some audio around it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct ScoreJob {
+    pub job_id: u64,
+    pub segment_id: u64,
+    pub audio: SampleRange,
+    pub candidates: Vec<ScoreCandidate>,
+}
+
 /// Work item: voice activity probabilities for `[start_sample, end_sample)`, one per
 /// `frame_samples` (the last frame may be shorter). Jobs cover consecutive ranges and must be
 /// run in order on one detector, so its state carries over.
@@ -327,6 +352,9 @@ pub enum Output {
     },
     RunDiarization {
         job: DiarizeJob,
+    },
+    RunScoring {
+        job: ScoreJob,
     },
     SegmentUpdated {
         segment: Segment,
@@ -386,6 +414,7 @@ struct VadWindow {
     quiet_rms: f32,
 }
 
+#[derive(Clone)]
 struct PendingJob {
     segment_id: u64,
     /// End of the utterance before this one when the job was made (for checkpoints).
@@ -396,6 +425,13 @@ struct PendingJob {
     keep_from_sample: u64,
     start_sample: u64,
     end_sample: u64,
+}
+
+/// A final utterance waiting for the scores of its word-list candidates. Its ASR job stays in
+/// `Core::jobs` (under the scoring job's id) until then, so checkpoints and speakers wait too.
+struct PendingScore {
+    words: Vec<vocabulary::HypWord>,
+    fixes: Vec<vocabulary::Fix>,
 }
 
 /// A final utterance waiting for its live speaker label.
@@ -447,6 +483,10 @@ pub struct Core {
     diarization: Diarization,
     /// The diarization answer, kept until every final utterance is in.
     turns: Option<Vec<SpeakerTurn>>,
+    /// The ASR model's token pieces, for the word list.
+    pieces: vocabulary::Pieces,
+    /// Final utterances waiting for scores, by scoring job id.
+    scoring: HashMap<u64, PendingScore>,
 }
 
 impl Core {
@@ -472,6 +512,8 @@ impl Core {
             embeds: BTreeMap::new(),
             diarization: Diarization::NotAsked,
             turns: None,
+            pieces: vocabulary::Pieces::default(),
+            scoring: HashMap::new(),
         }
     }
 
@@ -540,6 +582,13 @@ impl Core {
 
     pub fn config(&self) -> &CoreConfig {
         &self.cfg
+    }
+
+    /// The ASR model's token pieces: `pieces[id]` is the text of token `id`, a leading space or
+    /// '▁' starting a word. Needed to score word-list terms; without them only other spellings
+    /// of a term are fixed.
+    pub fn set_token_pieces(&mut self, pieces: Vec<String>) {
+        self.pieces = vocabulary::Pieces::new(&pieces);
     }
 
     /// Feed audio (16 kHz mono f32). Returns work items and events.
@@ -630,18 +679,69 @@ impl Core {
             return Vec::new(); // stale live result
         }
         let offset = samples_to_secs(job.context_start_sample);
-        let seg_start = samples_to_secs(job.start_sample);
         let keep_from = samples_to_secs(job.keep_from_sample);
-        let mut words = match result.kind {
-            TokenKind::Word => text::words_from_word_tokens(&result.tokens),
-            TokenKind::SentencePiece => text::words_from_sentencepiece(&result.tokens),
-        };
+        let mut words: Vec<vocabulary::HypWord> = match result.kind {
+            TokenKind::Word => text::word_token_words(&result.tokens),
+            TokenKind::SentencePiece => text::sentencepiece_words(&result.tokens),
+        }
+        .into_iter()
+        .map(|(word, tokens)| vocabulary::HypWord { word, tokens })
+        .collect();
         for w in &mut words {
-            w.start += offset;
-            w.end += offset;
+            w.word.start += offset;
+            w.word.end += offset;
         }
         // Words in the left context belong to the previous segment.
-        words.retain(|w| (w.start + w.end) / 2.0 >= keep_from);
+        words.retain(|w| (w.word.start + w.word.end) / 2.0 >= keep_from);
+        if job.pass == Pass::Final && !self.cfg.vocabulary.is_empty() {
+            let fixes = vocabulary::find(
+                &self.cfg.vocabulary,
+                &self.pieces,
+                &words,
+                &result.tokens,
+                job.end_sample,
+            );
+            let candidates: Vec<ScoreCandidate> = fixes
+                .iter()
+                .filter_map(|f| match f {
+                    vocabulary::Fix::Score { candidate, .. } => Some(candidate.clone()),
+                    vocabulary::Fix::Spelling { .. } => None,
+                })
+                .collect();
+            if !candidates.is_empty() {
+                let job_id = self.next_job;
+                self.next_job += 1;
+                let segment_id = job.segment_id;
+                let audio = SampleRange {
+                    start_sample: candidates
+                        .iter()
+                        .map(|c| c.start_sample)
+                        .min()
+                        .unwrap_or(0)
+                        .saturating_sub(vocabulary::AUDIO_MARGIN),
+                    end_sample: candidates
+                        .iter()
+                        .map(|c| c.end_sample + vocabulary::AUDIO_MARGIN)
+                        .max()
+                        .unwrap_or(0)
+                        .min(job.end_sample),
+                };
+                self.finalized.insert(segment_id);
+                self.jobs.insert(job_id, job);
+                self.scoring.insert(job_id, PendingScore { words, fixes });
+                return vec![Output::RunScoring {
+                    job: ScoreJob {
+                        job_id,
+                        segment_id,
+                        audio,
+                        candidates,
+                    },
+                }];
+            }
+            let words = self.apply_fixes(words, &fixes, &[]);
+            return self.complete(job, words);
+        }
+        let mut words: Vec<Word> = words.into_iter().map(|w| w.word).collect();
         if job.pass == Pass::Live && job.context_start_sample > job.start_sample {
             // A capped live window: the words before it come from the previous live result.
             if let Some(previous) = self.segments.get(&job.segment_id) {
@@ -659,9 +759,15 @@ impl Core {
                 words = earlier;
             }
         }
+        self.complete(job, words)
+    }
+
+    /// Builds the utterance from its words and hands it on: final (after its live speaker label
+    /// when those are on) or live text.
+    fn complete(&mut self, job: PendingJob, words: Vec<Word>) -> Vec<Output> {
         let segment = Segment {
             id: job.segment_id,
-            start: seg_start,
+            start: samples_to_secs(job.start_sample),
             end: samples_to_secs(job.end_sample),
             status: match job.pass {
                 Pass::Live => SegmentStatus::Volatile,
@@ -715,6 +821,74 @@ impl Core {
             }
             Pass::Live => vec![Output::SegmentUpdated { segment }],
         }
+    }
+
+    /// Hand back the scores for a [`ScoreJob`]: per candidate, one [`SequenceScores`] per
+    /// sequence. A candidate without a fitting answer keeps what was written.
+    pub fn submit_scores(&mut self, job_id: u64, scores: Vec<Vec<SequenceScores>>) -> Vec<Output> {
+        let (Some(pending), Some(job)) = (self.scoring.remove(&job_id), self.jobs.remove(&job_id))
+        else {
+            return Vec::new();
+        };
+        let words = self.apply_fixes(pending.words, &pending.fixes, &scores);
+        self.complete(job, words)
+    }
+
+    /// Writes word-list terms into an utterance's words: every other spelling, then the
+    /// candidates whose term scored close enough to the written words (best first), where they
+    /// do not overlap a change already made. `scores` answers the `Fix::Score` items in order.
+    fn apply_fixes(
+        &self,
+        mut words: Vec<vocabulary::HypWord>,
+        fixes: &[vocabulary::Fix],
+        scores: &[Vec<SequenceScores>],
+    ) -> Vec<Word> {
+        let mut chosen: Vec<(std::ops::Range<usize>, usize, f32)> = Vec::new();
+        let mut answers = scores.iter();
+        let mut scored = Vec::new();
+        for fix in fixes {
+            match fix {
+                vocabulary::Fix::Spelling { words, term } => {
+                    chosen.push((words.clone(), *term, f32::INFINITY))
+                }
+                vocabulary::Fix::Score {
+                    words,
+                    term,
+                    candidate,
+                    strict,
+                } => {
+                    let gain = answers
+                        .next()
+                        .and_then(|answer| vocabulary::gain(candidate, answer));
+                    // Another case only (a name that is also a word) needs half the boost.
+                    let needed = if *strict {
+                        -self.cfg.vocabulary_boost / 2.0
+                    } else {
+                        -self.cfg.vocabulary_boost
+                    };
+                    if let Some(gain) = gain.filter(|g| *g > needed) {
+                        scored.push((words.clone(), *term, gain));
+                    }
+                }
+            }
+        }
+        scored.sort_by(|a, b| b.2.total_cmp(&a.2));
+        chosen.extend(scored);
+        let mut taken: Vec<(std::ops::Range<usize>, usize)> = Vec::new();
+        for (range, term, _) in chosen {
+            if taken
+                .iter()
+                .all(|(r, _)| r.end <= range.start || range.end <= r.start)
+            {
+                taken.push((range, term));
+            }
+        }
+        // From the end, so earlier ranges stay valid.
+        taken.sort_by_key(|a| std::cmp::Reverse(a.0.start));
+        for (range, term) in taken {
+            vocabulary::replace(&mut words, range, &self.cfg.vocabulary[term].text);
+        }
+        words.into_iter().map(|w| w.word).collect()
     }
 
     /// Hand back one voice embedding per window of an [`EmbedJob`].
@@ -1516,7 +1690,7 @@ mod tests {
     /// leaving it unanswered, and returns the checkpoint as well.
     /// Answers every work item at once with the fakes, slicing `audio` (the whole recording).
     fn drain(core: &mut Core, outs: Vec<Output>, audio: &[f32], finals: &mut Vec<Segment>) -> bool {
-        drain_with(core, outs, audio, finals, &|turns| turns)
+        drain_with(core, outs, audio, finals, &|turns| turns, false)
     }
 
     /// [`drain`], with the speaker turns of the final pass changed by `diarized`.
@@ -1526,6 +1700,7 @@ mod tests {
         audio: &[f32],
         finals: &mut Vec<Segment>,
         diarized: &dyn Fn(Vec<SpeakerTurn>) -> Vec<SpeakerTurn>,
+        prefer_written: bool,
     ) -> bool {
         let mut speakers_updated = false;
         let mut queue: std::collections::VecDeque<Output> = outs.into();
@@ -1553,6 +1728,14 @@ mod tests {
                         &audio[..job.end_sample as usize],
                     )),
                 )),
+                Output::RunScoring { job } => {
+                    let scores = job
+                        .candidates
+                        .iter()
+                        .map(|c| crate::synth::fake_scores(c, prefer_written))
+                        .collect();
+                    queue.extend(core.submit_scores(job.job_id, scores))
+                }
                 Output::SegmentFinalized { segment } => finals.push(segment),
                 Output::SpeakersUpdated => speakers_updated = true,
                 _ => {}
@@ -1586,18 +1769,26 @@ mod tests {
         (finals, None)
     }
 
+    /// A core with [`crate::synth::fake_pieces`], as a host gives it its model's pieces.
+    fn core_with_pieces(cfg: CoreConfig) -> Core {
+        let mut core = Core::new(cfg);
+        core.set_token_pieces(crate::synth::fake_pieces());
+        core
+    }
+
     fn assert_resume_matches(cfg: CoreConfig, audio: &[f32], crashes: &[usize]) {
-        let mut core = Core::new(cfg.clone());
+        let mut core = core_with_pieces(cfg.clone());
         let (whole, _) = run_answering(&mut core, audio, 0, None);
         let whole_transcript = core.transcript();
         for &crash in crashes {
-            let mut core = Core::new(cfg.clone());
+            let mut core = core_with_pieces(cfg.clone());
             let (before, checkpoint) = run_answering(&mut core, audio, 0, Some(crash));
             let checkpoint = checkpoint.expect("crashed");
             // What the host stored survives the round trip through JSON.
             let checkpoint: Checkpoint =
                 serde_json::from_str(&serde_json::to_string(&checkpoint).unwrap()).unwrap();
             let mut resumed = Core::resume(cfg.clone(), &checkpoint, before.clone());
+            resumed.set_token_pieces(crate::synth::fake_pieces());
             let at = checkpoint.resume_sample as usize;
             let (after, _) = run_answering(&mut resumed, audio, at, None);
             let mut combined: Vec<Segment> = before
@@ -1627,6 +1818,178 @@ mod tests {
             CoreConfig::default(),
             &audio,
             &[40 * 16_000, 95 * 16_000, 150 * 16_000],
+        );
+    }
+
+    fn word_list(terms: &[&str]) -> Vec<Term> {
+        terms
+            .iter()
+            .map(|t| Term {
+                text: t.to_string(),
+                alternatives: Vec::new(),
+            })
+            .collect()
+    }
+
+    fn all_words(t: &Transcript) -> Vec<String> {
+        t.segments
+            .iter()
+            .flat_map(|s| s.sentences.iter())
+            .flat_map(|s| s.words.iter().map(|w| w.text.clone()))
+            .collect()
+    }
+
+    /// Runs `audio` with a word list, answering scoring jobs with [`crate::synth::fake_scores`].
+    fn run_word_list(terms: &[&str], audio: &[f32], prefer_written: bool) -> (Core, usize) {
+        let mut core = core_with_pieces(CoreConfig {
+            vocabulary: word_list(terms),
+            ..CoreConfig::default()
+        });
+        run_core(&mut core, audio, prefer_written)
+    }
+
+    fn run_core(core: &mut Core, audio: &[f32], prefer_written: bool) -> (Core, usize) {
+        let mut finals = Vec::new();
+        let mut scoring_jobs = 0;
+        let mut outs = core.push_audio(audio);
+        outs.extend(core.finish());
+        scoring_jobs += outs
+            .iter()
+            .filter(|o| matches!(o, Output::RunScoring { .. }))
+            .count();
+        let mut queue: VecDeque<Output> = outs.into();
+        while let Some(o) = queue.pop_front() {
+            let more = match o {
+                Output::RunAsr { job } => core.submit_asr(
+                    job.job_id,
+                    crate::synth::fake_asr(job.end_sample - job.context_start_sample),
+                ),
+                Output::RunScoring { job } => {
+                    let scores = job
+                        .candidates
+                        .iter()
+                        .map(|c| crate::synth::fake_scores(c, prefer_written))
+                        .collect();
+                    core.submit_scores(job.job_id, scores)
+                }
+                Output::SegmentFinalized { segment } => {
+                    finals.push(segment);
+                    vec![]
+                }
+                _ => vec![],
+            };
+            scoring_jobs += more
+                .iter()
+                .filter(|o| matches!(o, Output::RunScoring { .. }))
+                .count();
+            queue.extend(more);
+        }
+        assert_eq!(core.pending_jobs(), 0);
+        let cfg = core.config().clone();
+        (std::mem::replace(core, Core::new(cfg)), scoring_jobs)
+    }
+
+    #[test]
+    fn a_word_list_term_replaces_what_sounds_like_it_when_it_scores_well() {
+        let audio = crate::synth::synthetic_audio(30, 3);
+        let (plain, _) = run_word_list(&[], &audio, false);
+        let before = all_words(&plain.transcript());
+        assert!(
+            before.iter().filter(|w| *w == "woorden.").count() > 30,
+            "{before:?}"
+        );
+
+        let (core, scoring_jobs) = run_word_list(&["worden"], &audio, false);
+        assert!(scoring_jobs > 0);
+        let after = core.transcript();
+        let words = all_words(&after);
+        assert_eq!(words.len(), before.len());
+        for (b, a) in before.iter().zip(&words) {
+            if b == "woorden." {
+                // Capitalized after a full stop, like the words it replaces.
+                assert!(a == "worden." || a == "Worden.", "{a}");
+            }
+        }
+        // The term keeps the times of the words it replaced.
+        let times = |t: &Transcript| -> Vec<(f64, f64)> {
+            t.segments
+                .iter()
+                .flat_map(|s| s.sentences.iter())
+                .flat_map(|s| s.words.iter().map(|w| (w.start, w.end)))
+                .collect()
+        };
+        assert_eq!(times(&after), times(&plain.transcript()));
+
+        // When what was written scores better, it stays.
+        let (core, _) = run_word_list(&["worden"], &audio, true);
+        assert_eq!(all_words(&core.transcript()), before);
+    }
+
+    #[test]
+    fn an_alternative_is_written_as_the_term_without_scoring() {
+        let audio = crate::synth::synthetic_audio(30, 3);
+        // Without the model's pieces nothing can be scored; alternatives are still written.
+        let mut core = Core::new(CoreConfig {
+            vocabulary: vec![Term {
+                text: "Notulist".into(),
+                alternatives: vec!["woorden".into()],
+            }],
+            ..CoreConfig::default()
+        });
+        let (core, scoring_jobs) = run_core(&mut core, &audio, true);
+        assert_eq!(scoring_jobs, 0);
+        let words = all_words(&core.transcript());
+        assert!(words.iter().filter(|w| *w == "Notulist.").count() > 30);
+        assert!(
+            words.iter().all(|w| w == "Notulist." || w == "woord"),
+            "{words:?}"
+        );
+    }
+
+    #[test]
+    fn a_name_that_is_also_a_word_needs_a_better_score() {
+        // "Woorden" differs from what was written only in case: it is written only where it
+        // scores better, never on a close score.
+        let audio = crate::synth::synthetic_audio(30, 3);
+        let (core, scoring_jobs) = run_word_list(&["Woorden"], &audio, true);
+        assert!(scoring_jobs > 0);
+        assert!(all_words(&core.transcript())
+            .iter()
+            .any(|w| w == "woorden."));
+        let (core, _) = run_word_list(&["Woorden"], &audio, false);
+        assert!(!all_words(&core.transcript())
+            .iter()
+            .any(|w| w == "woorden."));
+    }
+
+    #[test]
+    fn an_empty_word_list_asks_for_no_scores() {
+        let audio = crate::synth::synthetic_audio(30, 3);
+        let (_, scoring_jobs) = run_word_list(&[], &audio, false);
+        assert_eq!(scoring_jobs, 0);
+    }
+
+    #[test]
+    fn resume_with_a_word_list_matches_an_uninterrupted_run() {
+        let audio = crate::synth::synthetic_audio(180, 7);
+        let crashes = [40 * 16_000, 95 * 16_000, 150 * 16_000];
+        let vocabulary = word_list(&["worden"]);
+        assert_resume_matches(
+            CoreConfig {
+                vocabulary: vocabulary.clone(),
+                ..CoreConfig::default()
+            },
+            &audio,
+            &crashes,
+        );
+        let (audio, _) = crate::synth::synthetic_conversation(180, 11, 3);
+        assert_resume_matches(
+            CoreConfig {
+                vocabulary,
+                ..speaker_config()
+            },
+            &audio,
+            &crashes,
         );
     }
 
@@ -1827,7 +2190,14 @@ mod tests {
                 .collect()
         };
         let outs = core.finish();
-        assert!(drain_with(&mut core, outs, &audio, &mut finals, &merge));
+        assert!(drain_with(
+            &mut core,
+            outs,
+            &audio,
+            &mut finals,
+            &merge,
+            false
+        ));
         let fin = core.transcript();
         assert_eq!(
             fin.speakers.iter().map(|s| s.id).collect::<Vec<_>>(),

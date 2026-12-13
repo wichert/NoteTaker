@@ -12,8 +12,10 @@ public enum RecordingImport {
     /// Share of the progress bar for decoding; it is much faster than transcribing.
     static let decodeShare = 0.04
 
+    /// - Parameter config: replaces the import settings and the recording's word list (for
+    ///   measurements).
     public static func run(
-        _ recording: Recording, store: RecordingStore, engines: Engines
+        _ recording: Recording, store: RecordingStore, engines: Engines, config: CoreConfig? = nil
     ) -> AsyncThrowingStream<Event, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
@@ -27,7 +29,8 @@ public enum RecordingImport {
                     recording.duration = audio.duration
                     try await store.save(recording)
                     for try await event in FileTranscription.transcribe(
-                        audio, asr: engines.asr, vad: engines.vad, speakers: engines.speakers) {
+                        audio, asr: engines.asr, vad: engines.vad, speakers: engines.speakers,
+                        config: config ?? importConfig().with(wordList: recording.wordList ?? [])) {
                         switch event {
                         case .progress(let p): continuation.yield(.progress(decodeShare + (1 - decodeShare) * p))
                         case .transcript(let e): continuation.yield(.transcript(e))
