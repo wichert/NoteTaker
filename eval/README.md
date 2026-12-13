@@ -152,15 +152,15 @@ M4 results, M1 Max, December 2026, FLEURS-nl test joined into one 64.2-minute fi
 
 | List | Boost | WER | Names written right | Extra | Speed |
 |---|---|---|---|---|---|
-| none | | 7.86% | 294 of 484 (60.7%) | 3 | 61× real time |
-| names (273) | 2 | 7.38% | 341 (70.5%) | 4 | 22× |
-| names (273) | **4** | **7.24%** | **356 (73.6%)** | 5 | 23× |
-| names (273) | 6 | 7.22% | 365 (75.4%) | 11 | 22× |
-| names + 207 distractors | 4 | 7.30% | 355 (73.3%) | 6, of which 3 distractors (Jansen, Groen, Leiden) | 14× |
+| none | | 7.86% | 294 of 484 (60.7%) | 3 | 59× real time |
+| names (273) | 2 | 7.38% | 341 (70.5%) | 4 | 40× |
+| names (273) | **4** | **7.25%** | **355 (73.3%)** | 5 | 40× |
+| names (273) | 6 | 7.23% | 364 (75.2%) | 11 | 40× |
+| names + 207 distractors | 4 | 7.30% | 355 (73.3%) | 6, of which 3 distractors (Jansen, Groen, Leiden) | 36× |
 
 - **No WER regression:** a list lowers the WER, also with 207 names that are never said.
 - **Boost 4 is the default.** 6 writes 9 more names right, but twice as many where they were not said.
-- **Speed:** scoring calls the Parakeet joint once per frame and prefix of each candidate, and that grows with the list (ADR 0003). An import with a long list takes 3–4× longer. At 14× real time or more, a live recording should keep up; that is not measured yet.
+- **Speed:** scoring runs the Parakeet decoder and joint as matrix products (Accelerate), for each frame and prefix of each candidate (ADR 0003). With 273 names it adds 34 s per hour of audio, an import takes 1.5× as long. 20 s of that re-encodes the audio. With Core ML calls it was 105 s (23× real time with 273 names, 14× with 480). At 36× real time a live recording should keep up; that is not measured yet.
 - **Misses** are mostly names that are also words and differ only in case ("Minister-president", "Middeleeuwen", "Koude Oorlog"), and names the model hears very differently ("Brzezinksi", "Españolagrondvink"). The first need the audio to favor the name; the second need an alternative in the list.
 
 **Your recordings** set the real target: a `words.txt` next to them, see `recordings/README.md`.

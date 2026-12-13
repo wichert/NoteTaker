@@ -40,7 +40,7 @@ A TDT joint is conditioned on the previous token. After the start token it predi
 - The core finds candidates: spans of the final words that are written like a term (another spelling or a listed alternative), sound like it (a Dutch sound key: ch/g, ij/ei, z/s…), or differ only in case.
 - Per candidate, it gives the host token sequences: what was written, and each way of writing the term, split into pieces like the model splits them.
   - The core does this with SentencePiece BPE by merge order (the lowest piece id first). That reproduces the model's split for 99.5% of multi-piece words; longest match gets 49.6%.
-- The host (`RunScoring`) runs the decoder over a 10-token context, then over each sequence. It runs the joint for every frame × prefix of the window, and returns per-frame emit and blank log-probs.
+- The host (`RunScoring`) runs the decoder over a 10-token context, then over each sequence. It runs the joint for every frame × prefix of the window, and returns per-frame emit and blank log-probs over the whole vocabulary.
 - The core takes the best alignment (Viterbi over the transducer lattice) and compares the term with what was written.
 - **The window ends just after the next word starts, and every sequence ends with that word's first piece.** Without that, the blank frames at the end favored short spellings: 3.8% of correct words were wrongly replaced, against 0.6% with it.
 - **Decision rule:**
@@ -52,14 +52,23 @@ A TDT joint is conditioned on the previous token. After the start token it predi
 
 | List | WER | Names written right | Terms written where not said | Speed |
 |---|---|---|---|---|
-| none | 7.86% | 60.7% | 3 | 61× real time |
-| 273 names from the references | **7.24%** | **73.6%** | 5 | 23× |
-| the same + 207 distractor names | **7.30%** | **73.3%** | 6 (3 distractors) | 14× |
+| none | 7.86% | 60.7% | 3 | 59× real time |
+| 273 names from the references | **7.25%** | **73.3%** | 5 | 40× |
+| the same + 207 distractor names | **7.30%** | **73.3%** | 6 (3 distractors) | 36× |
 
-**Cost.** Scoring calls the joint once per frame × prefix: about 13 decoder states × 20 frames per candidate, and 1,800 candidates per hour for 273 terms. Core ML's batch predictions cost 0.21 ms per call on the Neural Engine, CPU or GPU alike.
-- This is a final-pass cost only: live text is unchanged. Even with 480 terms the final pass runs at 14× real time, so a recording should keep up (not measured with `apple-eval live` yet).
-- An import with a long list takes 3–4× longer.
-- Faster joint scoring is the next step: run the joint's last layer as one matrix product instead of one Core ML call per frame.
+**Cost.** Per candidate, scoring needs about 13 decoder states × 20 frames, for 1,400 candidates per hour with 273 terms.
+- **Core ML first.** At first the host called the Core ML joint once per frame × state. Batch predictions cost 0.21 ms per call on the Neural Engine, CPU or GPU alike, and the decoder took one call per token. The 273 names cost 105 s per hour of audio (23× real time).
+- **Now with Accelerate.** The host reads the decoder's and joint's fp16 weights from the compiled models (`model.mil` names each constant's offset in `weight.bin`). It runs them as matrix products (`ParakeetDecoder`, `ParakeetJoint`):
+  - the decoder steps all sequences of a job together, and shares their prefixes;
+  - the joint is one product over all frames × states of a candidate.
+- **The cost is now 34 s per hour:**
+  - 20 s re-encodes the audio, because FluidAudio's `AsrManager` keeps its encoder output to itself;
+  - 8 s decoder;
+  - 6 s joint.
+- **Same results.** The outputs match Core ML within fp16 rounding (`ParakeetMatrixTests`). The joint now normalizes over the whole vocabulary instead of Core ML's top 64: one name less is written right, with the same boost.
+- **If the weights cannot be read** (another model layout), the host falls back to Core ML.
+- **The core's candidate search** computes sound keys once per span and term (12 s less per hour with 273 terms).
+- This is a final-pass cost only: live text is unchanged. With 480 terms the final pass runs at 36× real time, so a recording should keep up (not measured with `apple-eval live` yet).
 
 **Fallback.** The Dutch character-level CTC model is not needed.
 

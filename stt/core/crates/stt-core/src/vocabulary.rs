@@ -210,11 +210,16 @@ fn levenshtein(a: &[char], b: &[char]) -> usize {
 /// 1 for the same sound key, down to 0.
 pub fn similarity(a: &str, b: &str) -> f32 {
     let (a, b): (Vec<char>, Vec<char>) = (sound(a).chars().collect(), sound(b).chars().collect());
+    key_similarity(&a, &b)
+}
+
+/// ``similarity`` of two sound keys.
+fn key_similarity(a: &[char], b: &[char]) -> f32 {
     let longest = a.len().max(b.len());
     if longest == 0 {
         return 0.0;
     }
-    1.0 - levenshtein(&a, &b) as f32 / longest as f32
+    1.0 - levenshtein(a, b) as f32 / longest as f32
 }
 
 /// How similar written words must sound to a term to be worth scoring: short words need to be
@@ -336,35 +341,35 @@ pub fn find(
             }
         }
     }
+    // Every span of up to four words, with its keys, once: spans[i][n - 1].
+    let spans: Vec<Vec<Span>> = (0..words.len())
+        .map(|i| {
+            (1..=4.min(words.len() - i))
+                .map(|n| Span::new(&words[i..i + n]))
+                .collect()
+        })
+        .collect();
     for (t, term) in terms.iter().enumerate() {
-        let forms: Vec<&str> = std::iter::once(term.text.as_str())
+        let forms: Vec<Form> = std::iter::once(term.text.as_str())
             .chain(term.alternatives.iter().map(String::as_str))
+            .map(Form::new)
             .collect();
         let text_key = plain(&term.text);
+        let text_lower = term.text.to_lowercase();
+        let max_n = forms.iter().map(|f| f.words).max().unwrap_or(1);
         for i in 0..words.len() {
-            let max_n = forms
-                .iter()
-                .map(|f| f.split_whitespace().count())
-                .max()
-                .unwrap_or(1);
             for n in 1..=(max_n + 1).min(4) {
                 if i + n > words.len() || exact[i..i + n].iter().any(|&e| e) {
                     continue;
                 }
-                let span = &words[i..i + n];
-                let said: String = span
-                    .iter()
-                    .map(|w| w.word.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let said_bare = said.trim_end_matches(|c: char| !c.is_alphanumeric());
+                let span = &spans[i][n - 1];
+                let said = span.said.as_str();
                 // Another spelling of the term (hyphens, spaces), or an alternative. A difference
                 // in case only is scored: the same word may be a name and an ordinary word.
-                let alternative = term
-                    .alternatives
+                let alternative = forms[1..]
                     .iter()
-                    .any(|a| plain(a) == plain(said_bare) && a.split_whitespace().count() == n);
-                let case_only = said_bare.to_lowercase() == term.text.to_lowercase();
+                    .any(|a| a.plain == span.plain && a.words == n);
+                let case_only = span.lower == text_lower;
                 if case_only && !alternative {
                     if !pieces.is_empty() {
                         let texts = vec![written(&term.text, words, i)];
@@ -384,7 +389,7 @@ pub fn find(
                     }
                     continue;
                 }
-                if plain(said_bare) == text_key || alternative {
+                if span.plain == text_key || alternative {
                     fixes.push(Fix::Spelling {
                         words: i..i + n,
                         term: t,
@@ -393,17 +398,17 @@ pub fn find(
                 }
                 let best = forms
                     .iter()
-                    .filter(|f| {
-                        let k = f.split_whitespace().count();
-                        n + 1 >= k && n <= k + 1
-                    })
-                    .map(|f| {
+                    .filter(|f| n + 1 >= f.words && n <= f.words + 1)
+                    .filter_map(|f| {
                         // A different number of words (a compound written apart, or two words
                         // written as one) has to sound closer.
-                        let apart = f.split_whitespace().count() != n;
-                        let need = min_similarity(sound(f).chars().count())
-                            + if apart { 0.15 } else { 0.0 };
-                        (similarity(f, said_bare), need)
+                        let apart = f.words != n;
+                        let need = min_similarity(f.sound.len()) + if apart { 0.15 } else { 0.0 };
+                        // The edit distance is at least the difference in length.
+                        let longest = f.sound.len().max(span.sound.len()).max(1);
+                        let bound =
+                            1.0 - f.sound.len().abs_diff(span.sound.len()) as f32 / longest as f32;
+                        (bound >= need).then(|| (key_similarity(&f.sound, &span.sound), need))
                     })
                     .filter(|(sim, need)| sim >= need)
                     .fold(None::<(f32, f32)>, |acc, x| match acc {
@@ -415,7 +420,8 @@ pub fn find(
                     continue;
                 }
                 let upper = said.starts_with(char::is_uppercase);
-                let texts: Vec<String> = forms.iter().flat_map(|f| variants(f, upper)).collect();
+                let texts: Vec<String> =
+                    forms.iter().flat_map(|f| variants(f.text, upper)).collect();
                 if let Some(candidate) =
                     candidate(&texts, pieces, words, i..i + n, tokens, end_sample)
                 {
@@ -435,6 +441,55 @@ pub fn find(
     scored.sort_by(|a, b| b.0.total_cmp(&a.0));
     fixes.extend(scored.into_iter().take(MAX_CANDIDATES).map(|(_, f)| f));
     fixes
+}
+
+/// Some written words, with the keys `find` compares terms against.
+struct Span {
+    said: String,
+    plain: String,
+    lower: String,
+    sound: Vec<char>,
+}
+
+impl Span {
+    fn new(words: &[HypWord]) -> Span {
+        let said = words
+            .iter()
+            .map(|w| w.word.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let bare = said.trim_end_matches(|c: char| !c.is_alphanumeric());
+        let (plain, lower, sound) = (
+            plain(bare),
+            bare.to_lowercase(),
+            sound(bare).chars().collect(),
+        );
+        Span {
+            said,
+            plain,
+            lower,
+            sound,
+        }
+    }
+}
+
+/// One way of writing a term, with its keys.
+struct Form<'a> {
+    text: &'a str,
+    words: usize,
+    plain: String,
+    sound: Vec<char>,
+}
+
+impl Form<'_> {
+    fn new(text: &str) -> Form<'_> {
+        Form {
+            text,
+            words: text.split_whitespace().count(),
+            plain: plain(text),
+            sound: sound(text).chars().collect(),
+        }
+    }
 }
 
 fn is_punct_token(t: &Token) -> bool {

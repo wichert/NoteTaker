@@ -14,12 +14,20 @@ struct ParakeetScorer {
     private let joint: MLModel
     private let blankId: Int
     private let decoderLayers: Int
+    /// The joint as matrix products, read from the compiled model; `nil` falls back to one Core ML
+    /// joint call per frame and decoder state (about 50× slower).
+    private let fastJoint: ParakeetJoint?
+    private let fastDecoder: ParakeetDecoder?
 
     static let windowSamples = 240_000
     static let samplesPerFrame = 1_280
     static let overlapSamples = 32_000
 
-    init?(models: AsrModels) {
+    /// A term whose first token is not among the joint's best this many at any frame is not scored.
+    static let plausibleRank = 64
+
+    /// - Parameter modelDirectory: the folder with the compiled models, for the joint's weights.
+    init?(models: AsrModels, modelDirectory: URL?) {
         guard let encoder = models.encoder else { return nil }
         preprocessor = models.preprocessor
         self.encoder = encoder
@@ -27,6 +35,120 @@ struct ParakeetScorer {
         joint = models.joint
         blankId = models.version.blankId
         decoderLayers = models.version.decoderLayers
+        // Both or neither: the matrix path needs the decoder's state as floats.
+        let joint = modelDirectory.flatMap {
+            try? ParakeetJoint(
+                compiledModel: $0.appendingPathComponent("JointDecisionv3.mlmodelc"),
+                vocabularySize: models.version.blankId + 1)
+        }
+        let decoder = modelDirectory.flatMap {
+            try? ParakeetDecoder(compiledModel: $0.appendingPathComponent("Decoder.mlmodelc"))
+        }
+        fastJoint = decoder == nil ? nil : joint
+        fastDecoder = joint == nil ? nil : decoder
+    }
+
+    /// Encoder frames of a job's audio, with the encoder half of the joint when it runs as matrix
+    /// products.
+    struct Encoded {
+        var frames: [[Float]]
+        var projected: [Float]?
+    }
+
+    func encodeForScoring(_ samples: [Float]) throws -> Encoded {
+        let frames = try encodeAll(samples)
+        let projected = fastJoint.map { joint in
+            joint.projectEncoder(frames.flatMap { $0 }, count: frames.count)
+        }
+        return Encoded(frames: frames, projected: projected)
+    }
+
+    /// One candidate of a scoring job: its frames, the tokens before it, and its token sequences.
+    struct Candidate {
+        var frames: Range<Int>
+        var context: [Int]
+        var sequences: [[Int]]
+    }
+
+    /// ``lattice(_:frames:context:sequences:)`` for every candidate of a job; with the matrix joint
+    /// and decoder when there are, all decoder steps of the job in one batch.
+    func lattices(_ encoded: Encoded, _ candidates: [Candidate]) throws -> [[[[(emit: Float, blank: Float)]]]] {
+        guard let fastJoint, let fastDecoder, let projected = encoded.projected else {
+            return try candidates.map {
+                try lattice(encoded.frames, frames: $0.frames, context: $0.context, sequences: $0.sequences)
+            }
+        }
+        // Each sequence after its candidate's context. outputs[item][k]: after blank and k tokens.
+        var items: [[Int]] = []
+        var firstItem: [Int] = []
+        for candidate in candidates {
+            firstItem.append(items.count)
+            for sequence in candidate.sequences { items.append(candidate.context + sequence) }
+        }
+        let outputs = fastDecoder.outputs(after: items, start: blankId)
+        return candidates.enumerated().map { c, candidate in
+            let n = candidate.context.count
+            let mine = outputs[firstItem[c]..<(firstItem[c] + candidate.sequences.count)]
+            return fastLattice(
+                fastJoint, projected: projected, frameCount: encoded.frames.count, frames: candidate.frames,
+                start: mine.first.map { $0[n] } ?? [],
+                prefixes: mine.map { Array($0[(n + 1)...]) }, sequences: candidate.sequences)
+        }
+    }
+
+    /// The lattice of one candidate from decoder outputs: `start` after its context, and per
+    /// sequence the outputs after each of its tokens.
+    private func fastLattice(
+        _ joint: ParakeetJoint, projected: [Float], frameCount count: Int, frames range: Range<Int>,
+        start: [Float], prefixes: [[[Float]]], sequences: [[Int]]
+    ) -> [[[(emit: Float, blank: Float)]]] {
+        let lo = min(range.lowerBound, count), hi = max(lo, min(range.upperBound, count))
+        let frames = hi - lo, h = joint.hiddenWidth
+        guard frames > 0, !start.isEmpty else { return [] }
+        let enc = Array(projected[(lo * h)..<(hi * h)])
+        var out = sequences.map { seq in
+            [[(emit: Float, blank: Float)]](
+                repeating: [(emit: Float, blank: Float)](repeating: (-30, -30), count: seq.count + 1),
+                count: frames)
+        }
+        // Every sequence starts from the context state; that pass also says which terms can win.
+        var plausible = sequences.indices.map { $0 == 0 }
+        joint.logProbs(encoder: enc, frames: frames, decoder: joint.projectDecoder(start, count: 1), states: 1) {
+            _, t, lp, rank in
+            let blank = lp(blankId)
+            for (i, sequence) in sequences.enumerated() {
+                out[i][t][0].blank = blank
+                guard let token = sequence.first else { continue }
+                out[i][t][0].emit = lp(token)
+                if !plausible[i], rank(token) < Self.plausibleRank { plausible[i] = true }
+            }
+        }
+        guard plausible.dropFirst().contains(true) else { return [] }
+        for i in sequences.indices where !plausible[i] {
+            for t in 0..<frames { out[i][t][0].emit = -30 }
+        }
+        // Then the state after each prefix of each term that can win.
+        var states: [Float] = []
+        var owners: [(sequence: Int, k: Int)] = []
+        for (i, sequence) in sequences.enumerated() where plausible[i] {
+            for k in sequence.indices {
+                states += prefixes[i][k]
+                owners.append((i, k + 1))
+            }
+        }
+        joint.logProbs(
+            encoder: enc, frames: frames, decoder: joint.projectDecoder(states, count: owners.count),
+            states: owners.count
+        ) { s, t, lp, _ in
+            let (i, k) = owners[s]
+            out[i][t][k] = (emit: k < sequences[i].count ? lp(sequences[i][k]) : -30, blank: lp(blankId))
+        }
+        return out
+    }
+
+    /// The values of a decoder output (`[1, 640, 1]`), as floats.
+    private static func floats(_ array: MLMultiArray) throws -> [Float] {
+        try read(array) { p in Array(UnsafeBufferPointer(start: p, count: array.count)) }
     }
 
     /// For each token sequence and each encoder frame of `encoded` in `frames`: per prefix length
@@ -204,6 +326,44 @@ struct ParakeetScorer {
             let norm = top + log(values.reduce(0) { $0 + exp($1 - top) })
             return (idList, values.map { $0 - norm })
         }
+    }
+
+    /// For tests: how far the matrix decoder and joint are from Core ML's, on the encoder frames
+    /// of `samples` after `context`. `nil` without the matrix path.
+    func matrixDifferences(samples: [Float], context: [Int]) throws
+        -> (decoder: Float, joint: Float, sameBest: Int, frames: Int)?
+    {
+        guard let fastJoint, let fastDecoder else { return nil }
+        let encoded = try encodeForScoring(samples)
+        guard let projected = encoded.projected, let mine = fastDecoder.outputs(after: [context], start: blankId)[0].last
+        else { return nil }
+        let step = try decoderState(after: context).step
+        let decoder = zip(mine, try Self.floats(step)).map { abs($0 - $1) }.max() ?? .infinity
+        let coreml = try joint(encoded.frames, decoderSteps: [step])
+        var worst: Float = 0, same = 0
+        fastJoint.logProbs(
+            encoder: projected, frames: encoded.frames.count, decoder: fastJoint.projectDecoder(mine, count: 1),
+            states: 1
+        ) { _, t, lp, rank in
+            // Core ML normalizes over its top 64 only: compare differences to the best token.
+            let (ids, lps) = coreml[t]
+            if rank(Int(ids[0])) == 0 { same += 1 }
+            for (id, value) in zip(ids, lps) {
+                worst = max(worst, abs((lp(Int(id)) - lp(Int(ids[0]))) - (value - lps[0])))
+            }
+        }
+        return (decoder, worst, same, encoded.frames.count)
+    }
+
+    /// For tests: the scorer for the Parakeet models in `directory`, if they are there.
+    static func load(from directory: URL) async throws -> ParakeetScorer? {
+        guard AsrModels.modelsExist(at: directory, version: .v3) else { return nil }
+        // On the CPU: preparing the models for the Neural Engine takes longer than the test.
+        let configuration = MLModelConfiguration()
+        configuration.computeUnits = .cpuOnly
+        let models = try await AsrModels.load(
+            from: directory, configuration: configuration, version: .v3, encoderComputeUnits: .cpuOnly)
+        return ParakeetScorer(models: models, modelDirectory: directory)
     }
 
     private static func read<T>(_ array: MLMultiArray, _ body: (UnsafePointer<Float>) throws -> T) throws -> T {
