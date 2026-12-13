@@ -41,24 +41,33 @@ def page(side, dx=0, dy=0, lift=0):
     )
 
 
-def text_line(side, t, x0, x1):
-    """A line of writing on a page at height fraction t, from x0 to x1 (0 = spine, 1 = edge)."""
+def page_curves(side):
+    """Control points of the page's top and bottom edges, spine to outer edge."""
     s = side
+    xs = [SPINE_X, SPINE_X + s * 90, SPINE_X + s * 220, SPINE_X + s * EDGE]
+    top = [TOP_SPINE, TOP_SPINE - 52, TOP_EDGE - 18, TOP_EDGE]
+    bottom = [BOTTOM_SPINE, BOTTOM_SPINE - 48, BOTTOM_EDGE - 16, BOTTOM_EDGE]
+    return xs, top, bottom
 
-    def y_at(u):
-        # Interpolate the page curve: top and bottom edges bow like the page.
-        # Nearly straight across the page, dipping into the gutter near the spine.
-        sag = 34 * math.exp(-u / 0.12) - 8 * math.sin(math.pi * u)
-        top = (1 - u) * (TOP_SPINE - 34) + u * TOP_EDGE + sag
-        bot = (1 - u) * (BOTTOM_SPINE - 34) + u * BOTTOM_EDGE + sag
-        return top + t * (bot - top)
 
-    pts = []
-    for i in range(9):
-        u = x0 + (x1 - x0) * i / 8
-        pts.append((SPINE_X + s * EDGE * u, y_at(u)))
-    d = f"M{pts[0][0]:.1f},{pts[0][1]:.1f} " + " ".join(f"L{x:.1f},{y:.1f}" for x, y in pts[1:])
-    return d
+def bezier(c, u):
+    return (1 - u) ** 3 * c[0] + 3 * (1 - u) ** 2 * u * c[1] + 3 * (1 - u) * u**2 * c[2] + u**3 * c[3]
+
+
+def on_page(side, t, u):
+    """A point on a page: t from top (0) to bottom (1), u from spine (0) to edge (1).
+
+    Both edges share their x control points, so blending them gives curves
+    that bend the way the paper does.
+    """
+    xs, top, bottom = page_curves(side)
+    return bezier(xs, u), (1 - t) * bezier(top, u) + t * bezier(bottom, u)
+
+
+def text_line(side, t, u0, u1):
+    """A line of writing at height t from u0 to u1, following the curve of the page."""
+    pts = [on_page(side, t, u0 + (u1 - u0) * i / 32) for i in range(33)]
+    return f"M{pts[0][0]:.1f},{pts[0][1]:.1f} " + " ".join(f"L{x:.1f},{y:.1f}" for x, y in pts[1:])
 
 
 def svg(body, defs=""):
@@ -93,38 +102,29 @@ def book_layer():
     return svg(body, defs)
 
 
+LINE_START = 0.15  # the gutter margin
+ROWS = [0.14, 0.28, 0.42, 0.56, 0.70, 0.84]
+# The line the quill is writing, and how far along it is.
+WRITING_ROW, WRITING_END = ROWS[3], 0.53
+NIB = on_page(1, WRITING_ROW, WRITING_END)
+
+
 def ink_layer():
     lines = []
-    # Left page: full of writing.
-    for i, (t, x0, x1) in enumerate(
-        [(0.17, 0.12, 0.86), (0.30, 0.12, 0.88), (0.43, 0.12, 0.80),
-         (0.56, 0.12, 0.87), (0.69, 0.12, 0.62), (0.82, 0.12, 0.84)]
-    ):
-        lines.append(text_line(-1, t, x0, x1))
+    # Left page: full of writing. Lines run from the outer edge (u = 0.9)
+    # towards the spine; a short one ends a paragraph.
+    for t, end in zip(ROWS, [LINE_START, LINE_START, 0.2, LINE_START, 0.52, 0.18]):
+        lines.append(text_line(-1, t, end, 0.9))
     # Right page: a few lines, then the one being written.
-    for t, x0, x1 in [(0.17, 0.12, 0.86), (0.30, 0.12, 0.80), (0.43, 0.12, 0.52)]:
-        lines.append(text_line(1, t, x0, x1))
+    for t, end in zip(ROWS[:3], [0.9, 0.88, 0.9]):
+        lines.append(text_line(1, t, LINE_START, end))
+    lines.append(text_line(1, WRITING_ROW, LINE_START, WRITING_END))
     body = "".join(
-        f'<path d="{d}" fill="none" stroke="{INK}" stroke-opacity=".55" stroke-width="15" stroke-linecap="round"/>'
+        f'<path d="{d}" fill="none" stroke="{INK}" stroke-opacity=".55" stroke-width="15" '
+        'stroke-linecap="round" stroke-linejoin="round"/>'
         for d in lines
     )
-    body += f'<path d="{handwriting()}" fill="none" stroke="{INK}" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>'
     return svg(body)
-
-
-NIB = (676, 614)
-
-
-def handwriting():
-    """A cursive stroke along the fourth line of the right page that ends at the nib."""
-    x, y = 552, 620
-    d = f"M{x},{y} "
-    # Loops and arches, like joined-up handwriting.
-    d += "c8,-2 14,-12 20,-20 c6,-10 10,-26 2,-26 c-8,0 -10,30 -2,44 "
-    d += "c4,-14 12,-24 20,-24 c8,0 4,22 12,22 c8,0 12,-22 20,-22 "
-    d += "c8,0 4,22 14,22 c8,0 10,-10 14,-16 "
-    d += f"C{NIB[0] - 14},{NIB[1] + 10} {NIB[0] - 6},{NIB[1] + 4} {NIB[0]},{NIB[1]}"
-    return d
 
 
 QUILL_ANGLE = 24  # degrees clockwise from straight up
@@ -165,7 +165,7 @@ def quill_layer():
     nib = "M0,0 L-10,-44 L10,-44 Z"
     slit = "M0,-6 L0,-30"
     body = (
-        f'<g transform="translate({NIB[0]},{NIB[1]}) rotate({QUILL_ANGLE})">'
+        f'<g transform="translate({NIB[0]:.1f},{NIB[1]:.1f}) rotate({QUILL_ANGLE})">'
         f'<path d="{right_vane}" fill="url(#vr)"/>'
         f'<path d="{left_vane}" fill="url(#vl)"/>'
         f"{barbs}"
