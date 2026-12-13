@@ -29,19 +29,26 @@ pub struct Term {
 #[derive(Default)]
 pub struct Pieces {
     ids: HashMap<String, u32>,
+    texts: HashMap<u32, String>,
 }
 
 impl Pieces {
     /// `pieces[id]` is the text of token `id`; a leading space or '▁' starts a word. Special
     /// tokens (`<…>`) are never produced.
     pub fn new(pieces: &[String]) -> Self {
-        let ids = pieces
+        let ids: HashMap<String, u32> = pieces
             .iter()
             .enumerate()
             .filter(|(_, p)| !p.is_empty() && !(p.starts_with('<') && p.ends_with('>')))
             .map(|(i, p)| (p.replace('▁', " "), i as u32))
             .collect();
-        Pieces { ids }
+        let texts = ids.iter().map(|(t, &i)| (i, t.clone())).collect();
+        Pieces { ids, texts }
+    }
+
+    /// The text of token `id` (a leading space starts a word).
+    pub fn text(&self, id: u32) -> Option<&str> {
+        self.texts.get(&id).map(String::as_str)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -609,6 +616,7 @@ pub fn replace(words: &mut Vec<HypWord>, range: Range<usize>, term: &str) {
                         start: at,
                         end: at + len,
                         confidence,
+                        edited: false,
                     },
                     tokens: tokens.clone(),
                 };
@@ -716,6 +724,7 @@ mod tests {
                     start: i as f64,
                     end: i as f64 + 0.8,
                     confidence: 0.9,
+                    edited: false,
                 },
                 tokens: start..tokens.len(),
             });

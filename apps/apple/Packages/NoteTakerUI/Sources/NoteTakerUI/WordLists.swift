@@ -9,12 +9,12 @@ extension AppModel {
 
     public func wordList(_ id: UUID) -> WordList? { wordLists.first { $0.id == id } }
 
-    /// Adds an empty list and selects it.
+    /// Adds an empty list, and selects it unless `select` is false.
     @discardableResult
-    public func newWordList(undo: UndoManager? = nil) -> UUID {
+    public func newWordList(select: Bool = true, undo: UndoManager? = nil) -> UUID {
         let list = WordList(title: String(localized: "Nieuwe woordenlijst", bundle: .module))
         setWordLists(wordLists + [list], undo: undo, action: String(localized: "Nieuwe woordenlijst", bundle: .module))
-        selection = list.id
+        if select { selection = list.id }
         return list.id
     }
 

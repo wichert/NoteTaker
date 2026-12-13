@@ -22,8 +22,14 @@
 //       DIR/live/<id>.rttm    the labels shown while "recording" it at --speed × real time,
 //       DIR/live-final/<id>.rttm  the same recording's words after Stop.
 //       DIR/summary.json: durations and timings.
+//   apple-eval correct --dir DIR --tasks T.json --out O.json [--models DIR]
+//       Fixes (M5): for each task {name, edit}, searches the transcript `concat --keep DIR` left
+//       for the other places the fix may apply to. Output: per task its proposals and seconds.
+//       eval/correct.py makes the tasks and scores the output.
+// --keep DIR (concat): also writes DIR/transcript.json, DIR/audio-16k.f32 and
+//     DIR/utterances.json (each utterance's start and end in the joined audio, and its reference).
 // --vocabulary FILE (concat, fleurs, live): a word list, one term per line, alternatives after `|`.
-// --vocabulary-boost B (concat, fleurs, live): how much worse a term may score and still be
+// --vocabulary-boost B (concat, fleurs, live, correct): how much worse a term may score and still be
 //     written (default 4).
 // --models: the app's support folder (default ~/Library/Application Support/Note Taker).
 import AVFoundation
@@ -78,13 +84,23 @@ func writeWav(_ samples: [Float], to url: URL) throws {
 
 /// All utterances, each followed by `gap` seconds of silence.
 func concatenate(_ rows: [Row], dir: String, gap: Double, scratch: URL) async throws -> [Float] {
+    try await concatenateWithBounds(rows, dir: dir, gap: gap, scratch: scratch).audio
+}
+
+/// ``concatenate(_:dir:gap:scratch:)``, with each utterance's start and end in seconds.
+func concatenateWithBounds(
+    _ rows: [Row], dir: String, gap: Double, scratch: URL
+) async throws -> (audio: [Float], bounds: [(Double, Double)]) {
     var audio: [Float] = []
+    var bounds: [(Double, Double)] = []
     for row in rows {
+        let start = Double(audio.count) / 16_000
         audio += try await decode16k(URL(fileURLWithPath: dir).appendingPathComponent(row.file), scratch: scratch)
+        bounds.append((start, Double(audio.count) / 16_000))
         audio += [Float](repeating: 0, count: Int(gap * 16_000))
     }
     log(String(format: "concatenated %d utterances: %.1f min", rows.count, Double(audio.count) / 16_000 / 60))
-    return audio
+    return (audio, bounds)
 }
 
 /// Resident memory of this process, in MB.
@@ -275,6 +291,18 @@ func record(
 struct AppleEval {
     static func main() async throws {
         let mode = CommandLine.arguments.dropFirst().first ?? ""
+        if mode == "correct" {
+            guard let dir = arg("--dir"), let tasks = arg("--tasks"), let out = arg("--out") else {
+                log("usage: apple-eval correct --dir DIR --tasks T.json --out O.json [--models DIR]")
+                exit(2)
+            }
+            let base = arg("--models").map { URL(fileURLWithPath: $0) } ?? SpeechModels.defaultBaseDirectory
+            let engines = try await SpeechModels(baseDirectory: base).load { _ in }
+            try await correct(
+                dir: URL(fileURLWithPath: dir), tasks: URL(fileURLWithPath: tasks), out: out, asr: engines.asr,
+                boost: arg("--vocabulary-boost").flatMap(Float.init) ?? correctionBoost())
+            return
+        }
         if mode == "diarize" {
             guard let audio = arg("--audio"), let out = arg("--out") else {
                 log("usage: apple-eval diarize --audio A[,B...] --out DIR [--live] [--speed 10] [--models DIR]")
@@ -356,7 +384,7 @@ struct AppleEval {
                 audio[min(recorded, audio.count)...].prefix(finishing ? 0 : .max), into: live, store: store, speed: speed,
                 killAfter: nil, reportEvery: reportEvery, rows: rows, extra: extra, out: out)
         } else if mode == "concat" {
-            var audio = try await concatenate(rows, dir: dir, gap: gap, scratch: scratch)
+            var (audio, bounds) = try await concatenateWithBounds(rows, dir: dir, gap: gap, scratch: scratch)
             let wav = scratch.appendingPathComponent("concat.wav")
             try writeWav(audio, to: wav)
             let secs = Double(audio.count) / 16_000
@@ -385,6 +413,17 @@ struct AppleEval {
                 "ref": rows.map(\.ref).joined(separator: " "), "hyp": text(transcript),
             ]
             try json(summary).write(toFile: out, atomically: true, encoding: .utf8)
+            if let keep = arg("--keep").map({ URL(fileURLWithPath: $0) }) {
+                let fm = FileManager.default
+                try fm.createDirectory(at: keep, withIntermediateDirectories: true)
+                try transcriptToJson(transcript: transcript).write(
+                    to: keep.appendingPathComponent("transcript.json"), atomically: true, encoding: .utf8)
+                let audioCopy = keep.appendingPathComponent("audio-16k.f32")
+                try? fm.removeItem(at: audioCopy)
+                try fm.copyItem(at: store.analysisURL(for: finished.id), to: audioCopy)
+                try json(zip(rows, bounds).map { row, b in ["start": b.0, "end": b.1, "ref": row.ref] as [String: Any] })
+                    .write(to: keep.appendingPathComponent("utterances.json"), atomically: true, encoding: .utf8)
+            }
             log(String(format: "audio %.1f min, wall %.1fs (%.1f× real time), %d segments, longest %.1fs",
                        secs / 60, wall, secs / wall, transcript.segments.count, maxSeg))
         } else {
@@ -414,4 +453,39 @@ struct AppleEval {
                        rows.count, audioTotal / 60, wallTotal, audioTotal / wallTotal))
         }
     }
+}
+
+/// `apple-eval correct`: each task's fix searched in a kept transcript (see the header).
+func correct(dir: URL, tasks: URL, out: String, asr: any AsrEngine, boost: Float) async throws {
+    let transcript = try transcriptFromJson(
+        json: String(contentsOf: dir.appendingPathComponent("transcript.json"), encoding: .utf8))
+    let audio = try MappedAudioFile(url: dir.appendingPathComponent("audio-16k.f32"))
+    guard let list = try JSONSerialization.jsonObject(with: Data(contentsOf: tasks)) as? [[String: Any]] else {
+        log("tasks: expected a JSON list")
+        exit(2)
+    }
+    var results: [[String: Any]] = []
+    var total = 0.0
+    for (n, task) in list.enumerated() {
+        guard let e = task["edit"] as? [String: Any], let first = e["first"] as? Int, let count = e["count"] as? Int,
+              let text = e["text"] as? String, let wrong = e["wrong"] as? String, let right = e["right"] as? String
+        else { continue }
+        let edit = Edit(first: UInt32(first), count: UInt32(count), text: text, wrong: wrong, right: right)
+        let start = Date()
+        let search = try await Corrections.search(transcript, edit: edit, audio: audio, asr: asr, boost: boost)
+        let secs = Date().timeIntervalSince(start)
+        total += secs
+        results.append([
+            "name": task["name"] ?? "", "seconds": secs,
+            "proposals": search.proposals.map { p in
+                [
+                    "first": Int(p.first), "count": Int(p.count), "old": p.oldText, "new": p.newText,
+                    "same": p.same, "checked": p.checked, "start": p.start,
+                ] as [String: Any]
+            },
+        ])
+        if (n + 1) % 20 == 0 { log("\(n + 1)/\(list.count) fixes") }
+    }
+    try json(results).write(toFile: out, atomically: true, encoding: .utf8)
+    log(String(format: "%d fixes in %.1f s (%.2f s each)", results.count, total, total / Double(max(results.count, 1))))
 }
