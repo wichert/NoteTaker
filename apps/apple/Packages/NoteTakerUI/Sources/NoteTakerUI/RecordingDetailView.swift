@@ -91,7 +91,7 @@ struct RecordingDetailView: View {
             Button { keepApart(same) } label: { Text("Nee, apart houden", bundle: .module) }
             Button(role: .cancel) {} label: { Text("Annuleren", bundle: .module) }
         } message: { same in
-            Text("Er is al iemand die \(same.name) heet. Samengevoegd wordt alles wat ze zeggen aan één persoon gegeven.", bundle: .module)
+            Text("Er is al iemand die \(same.name) heet. Als je ze samenvoegt, komt alles wat ze zeggen bij één persoon.", bundle: .module)
         }
     }
 
@@ -195,6 +195,14 @@ struct RecordingDetailView: View {
                         suggested: Set(suggestions.flatMap { Int($0.first)..<Int($0.first + $0.count) }),
                         reveal: reveal)
                 }
+            } else if model.unreadableTranscripts.contains(recording.id) {
+                ContentUnavailableView {
+                    Label { Text("Het verslag kan niet worden gelezen", bundle: .module) } icon: {
+                        Image(systemName: "exclamationmark.triangle")
+                    }
+                } description: {
+                    Text("Het bestand is beschadigd of komt van een nieuwere versie van Notulist. De opname zelf is bewaard.", bundle: .module)
+                }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -238,11 +246,20 @@ struct RecordingDetailView: View {
                     Button { model.finishInterrupted(recording.id) } label: { Text("Afronden", bundle: .module) }
                 }
             }
+        case .failed where recording.isDamaged == true:
+            ContentUnavailableView {
+                Label { Text("Deze opname kan niet worden gelezen", bundle: .module) } icon: {
+                    Image(systemName: "exclamationmark.triangle")
+                }
+            } description: {
+                Text("Een bestand van deze opname is beschadigd. Als je de opname verwijdert, gaat die naar de prullenmand.", bundle: .module)
+            }
         case .failed:
             ContentUnavailableView {
                 Label { Text("Uitschrijven niet gelukt", bundle: .module) } icon: { Image(systemName: "exclamationmark.triangle") }
             } description: {
-                Text(recording.failure ?? "")
+                // The import's own error stays in recording.json; it is not for the user.
+                Text("Notulist kan dit bestand niet uitschrijven. Misschien is het beschadigd, of zit er geen geluid in.", bundle: .module)
             } actions: {
                 Button { Task { await model.retry(recording.id) } } label: { Text("Opnieuw proberen", bundle: .module) }
             }
@@ -275,7 +292,7 @@ private struct ImportStatus: View {
                 Text("Wordt uitgeschreven · \(Int((progress * 100).rounded()))%", bundle: .module)
             } else {
                 ProgressView().controlSize(.small)
-                Text(queued ? "Wacht op de beurt" : "Spraakherkenning wordt voorbereid…", bundle: .module)
+                Text(queued ? "In de wachtrij" : "Spraakherkenning wordt voorbereid…", bundle: .module)
             }
         }
         .font(.callout)

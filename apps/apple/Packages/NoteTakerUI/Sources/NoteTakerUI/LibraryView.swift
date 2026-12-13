@@ -166,6 +166,20 @@ struct LibraryView: View {
             Text("Zet Notulist aan bij Privacy en beveiliging › Microfoon.", bundle: .module)
         }
         .alert(
+            Text("Niet bewaard", bundle: .module),
+            isPresented: Binding(get: { model.saveError != nil }, set: { if !$0 { model.saveError = nil } })
+        ) {
+            Button(role: .cancel) {} label: { Text("OK", bundle: .module) }
+        } message: {
+            Text(model.saveError ?? "")
+        }
+        .alert(Text("Er is weinig ruimte op deze Mac", bundle: .module), isPresented: $model.lowSpaceWarning) {
+            Button { Task { await model.startRecording(anyway: true) } } label: { Text("Toch opnemen", bundle: .module) }
+            Button(role: .cancel) {} label: { Text("Annuleren", bundle: .module) }
+        } message: {
+            Text("Een opname van een uur heeft ongeveer 250 MB nodig. Maak ruimte vrij, of neem korter op.", bundle: .module)
+        }
+        .alert(
             Text("Opnemen", bundle: .module),
             isPresented: Binding(get: { model.recordingError != nil }, set: { if !$0 { model.recordingError = nil } })
         ) {
@@ -197,7 +211,14 @@ struct RecordingRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(recording.title).lineLimit(1)
+            Group {
+                if recording.isDamaged == true {
+                    Text("Onleesbare opname", bundle: .module)
+                } else {
+                    Text(recording.title)
+                }
+            }
+            .lineLimit(1)
             Group {
                 switch recording.state {
                 case .importing:
@@ -207,7 +228,7 @@ struct RecordingRow: View {
                             Text("Wordt uitgeschreven", bundle: .module)
                         }
                     } else {
-                        Text(queued ? "Wacht op de beurt" : "Wordt uitgeschreven", bundle: .module)
+                        Text(queued ? "In de wachtrij" : "Wordt uitgeschreven", bundle: .module)
                     }
                 case .recording:
                     if let live {
@@ -221,7 +242,7 @@ struct RecordingRow: View {
                             Text("Wordt afgerond", bundle: .module)
                         }
                     } else if queued {
-                        Text("Wacht op de beurt", bundle: .module)
+                        Text("In de wachtrij", bundle: .module)
                     } else {
                         Text("Onderbroken", bundle: .module).foregroundStyle(.orange)
                     }

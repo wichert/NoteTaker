@@ -113,9 +113,13 @@ extension AppModel {
         let old = wordLists
         wordLists = lists
         let store = store, previous = savingWordLists
-        savingWordLists = Task {
+        savingWordLists = Task { [weak self] in
             await previous?.value
-            try? await store.saveWordLists(lists)
+            do {
+                try await store.saveWordLists(lists)
+            } catch {
+                self?.saveFailed(error)
+            }
         }
         undo?.registerUndo(withTarget: self) { model in
             MainActor.assumeIsolated { model.setWordLists(old, undo: undo, action: action) }

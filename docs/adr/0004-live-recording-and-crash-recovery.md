@@ -41,5 +41,5 @@ M2 adds live recording. A meeting can last hours and is gone if the recording is
 - **Soak test:** one hour at real time. Results in `eval/README.md`.
 
 ## Consequences
-- **Storage while recording:** about 230 MB an hour for the `.f32` file, the same as an import. M7 checks free space before recording.
+- **Storage while recording:** about 230 MB an hour for the `.f32` file, the same as an import. Since M7 (`DiskSpace`), the app asks first below 500 MB free and stops a recording, keeping it, below 100 MB. The audio and journal are synced to disk at every checkpoint (`docs/release/crash-safety.md`). Since M7 the journal also keeps the speech detector's state at each checkpoint, so a resumed recording hears speech exactly as an uninterrupted one.
 - **Same logic on the web:** the journal format and the resume logic are in the core, so the web app gets the same recovery.

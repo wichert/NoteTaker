@@ -14,6 +14,7 @@
 		9FF194FCC813844C755AAA00 /* NoteTakerAppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B7A158CABC51805AD2F7454 /* NoteTakerAppTests.swift */; };
 		BC87CE27B841051393299A8D /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = FD7805147348567689183BB0 /* InfoPlist.xcstrings */; };
 		D1390058C9818590020E6754 /* NoteTakerUI in Frameworks */ = {isa = PBXBuildFile; productRef = 3A52DED455AFD625E147D8DC /* NoteTakerUI */; };
+		5A4C0E11A7F24B6E9D3C2B03 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 5A4C0E11A7F24B6E9D3C2B02 /* Sparkle */; };
 		D91A0264B3C9BE240C3C3025 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 84B84558878AF0FDC0F44793 /* Localizable.xcstrings */; };
 /* End PBXBuildFile section */
 
@@ -47,6 +48,7 @@
 			files = (
 				673E528A1FF16259AAC69810 /* NoteTakerUI in Frameworks */,
 				6C7E8DDC9868FD6AE73866FD /* SttKit in Frameworks */,
+				5A4C0E11A7F24B6E9D3C2B03 /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -128,6 +130,7 @@
 			packageProductDependencies = (
 				131E66451DDB131D86136132 /* NoteTakerUI */,
 				AFC41CDDDAFAA16B5F6923FA /* SttKit */,
+				5A4C0E11A7F24B6E9D3C2B02 /* Sparkle */,
 			);
 			productName = "NoteTaker-macOS";
 			productReference = D8CD9D3DE43BA30239F6BB0B /* NoteTaker-macOS.app */;
@@ -183,6 +186,7 @@
 			packageReferences = (
 				0846617B4FFF6B31043A47D5 /* XCLocalSwiftPackageReference "Packages/NoteTakerUI" */,
 				97993E3AEB72244057C11EFD /* XCLocalSwiftPackageReference "../../stt/apple/SttKit" */,
+				5A4C0E11A7F24B6E9D3C2B01 /* XCRemoteSwiftPackageReference "Sparkle" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 86A9DC7E127A5961A48169A8 /* Products */;
@@ -494,6 +498,17 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		5A4C0E11A7F24B6E9D3C2B01 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = exactVersion;
+				version = 2.10.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		131E66451DDB131D86136132 /* NoteTakerUI */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -502,6 +517,11 @@
 		3A52DED455AFD625E147D8DC /* NoteTakerUI */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = NoteTakerUI;
+		};
+		5A4C0E11A7F24B6E9D3C2B02 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 5A4C0E11A7F24B6E9D3C2B01 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
 		};
 		AFC41CDDDAFAA16B5F6923FA /* SttKit */ = {
 			isa = XCSwiftPackageProductDependency;

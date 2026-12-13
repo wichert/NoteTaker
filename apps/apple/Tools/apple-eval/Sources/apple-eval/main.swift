@@ -8,7 +8,10 @@
 //   apple-eval live --tsv T --audio-dir D --out O.json [--speed 1] [--store DIR] [--kill-after S]
 //       The same joined audio "recorded" as from a microphone at `speed` × real time (1: an hour
 //       takes an hour): live text, then the final pass. Reports the backlog (audio recorded but
-//       not transcribed yet) and memory every --report-every seconds (60). With --kill-after,
+//       not transcribed yet), memory (resident and physical footprint) and CPU time every
+//       --report-every seconds (60). With --suggest, also the suggestion pass after Stop. A full
+//       disk stops the recording and finishes it, as the app does; --no-space-check leaves out
+//       the free-space check, so recording goes on until a write fails. With --kill-after,
 //       the process kills itself (SIGKILL) after that many seconds of audio, leaving the
 //       recording in --store as a crash would.
 //   apple-eval resume --tsv T --audio-dir D --out O.json --store DIR [--finish] [--speed 1]
@@ -236,15 +239,56 @@ func residentMB() -> Double {
     return result == KERN_SUCCESS ? Double(info.resident_size) / 1_048_576 : 0
 }
 
+/// The process's physical footprint and its peak so far (MB): what Activity Monitor shows as
+/// Memory and what macOS weighs under memory pressure. Mapped model files count only as far as
+/// they are resident and dirty.
+func footprintMB() -> (now: Double, peak: Double) {
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+    let result = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+        }
+    }
+    guard result == KERN_SUCCESS else { return (0, 0) }
+    return (Double(info.phys_footprint) / 1_048_576, Double(info.ledger_phys_footprint_peak) / 1_048_576)
+}
+
+/// CPU time used by this process so far (user + system, seconds).
+func cpuSeconds() -> Double {
+    var usage = rusage()
+    getrusage(RUSAGE_SELF, &usage)
+    let t = { (v: timeval) in Double(v.tv_sec) + Double(v.tv_usec) / 1e6 }
+    return t(usage.ru_utime) + t(usage.ru_stime)
+}
+
+/// Memory in use on the whole Mac (MB): active, wired and compressed pages. For processes the
+/// app relies on but does not own, such as the on-device language model.
+func systemUsedMB() -> Double {
+    var stats = vm_statistics64()
+    var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
+    let result = withUnsafeMutablePointer(to: &stats) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
+        }
+    }
+    guard result == KERN_SUCCESS else { return 0 }
+    let pages = Double(stats.active_count) + Double(stats.wire_count) + Double(stats.compressor_page_count)
+    return pages * Double(sysconf(_SC_PAGESIZE)) / 1_048_576
+}
+
 struct Report: Sendable {
-    let recorded, backlog, wall, rss: Double
-    var json: [String: Any] { ["recorded_s": recorded, "backlog_s": backlog, "wall_s": wall, "rss_mb": rss] }
+    let recorded, backlog, wall, rss, footprint, cpu: Double
+    var json: [String: Any] {
+        ["recorded_s": recorded, "backlog_s": backlog, "wall_s": wall, "rss_mb": rss, "footprint_mb": footprint,
+         "cpu_s": cpu]
+    }
 }
 
 /// "Records" `samples` into `live` at `speed`, reporting as it goes, then finishes the recording.
 func record(
     _ samples: ArraySlice<Float>, into live: LiveRecording, store: RecordingStore, speed: Double, killAfter: Double?,
-    reportEvery: Double, rows: [Row], extra: [String: Any], out: String
+    reportEvery: Double, rows: [Row], extra: [String: Any], out: String, engines: Engines, suggest: Bool = false
 ) async throws {
     let capture = FakeAudioCapture(samples: Array(samples), speed: speed)
     let stream = try capture.start()
@@ -261,17 +305,31 @@ func record(
             }
             if s.duration >= next {
                 next += reportEvery
-                let rss = residentMB()
-                reports.append(Report(recorded: s.duration, backlog: s.backlog, wall: Date().timeIntervalSince(start), rss: rss))
-                log(String(format: "%6.1f min recorded, backlog %.2f s, %.0f MB", s.duration / 60, s.backlog, rss))
+                let rss = residentMB(), footprint = footprintMB().now, cpu = cpuSeconds()
+                reports.append(Report(
+                    recorded: s.duration, backlog: s.backlog, wall: Date().timeIntervalSince(start), rss: rss,
+                    footprint: footprint, cpu: cpu))
+                log(String(format: "%6.1f min recorded, backlog %.2f s, %.0f MB (footprint %.0f MB), CPU %.0f s",
+                           s.duration / 60, s.backlog, rss, footprint, cpu))
             }
             if s.duration >= target - 0.01 { capture.stop() }
         }
         return reports
     }
-    try await live.record(from: stream)
+    var diskFull = false
+    do {
+        try await live.record(from: stream)
+    } catch RecordingError.diskFull {
+        // As the app does: stop, then finish what was recorded.
+        log(String(format: "disk full: recording stopped at %.1f s", await live.status.duration))
+        capture.stop()
+        diskFull = true
+    }
     let stopped = Date()
+    let cpuAtStop = cpuSeconds()
     let done = try await live.finish()
+    let finishCpu = cpuSeconds() - cpuAtStop
+    let finishWall = Date().timeIntervalSince(stopped)
     let reports = await monitor.value
     let stats = await live.stats()
     let maxBacklog = await live.maxBacklog
@@ -282,9 +340,39 @@ func record(
         "max_backlog_s": maxBacklog, "reports": reports.map(\.json),
         "jobs": stats.jobs, "live_jobs": stats.liveJobs, "skipped_live_jobs": stats.skippedLiveJobs,
         "engine_s": stats.engineSeconds, "vad_s": stats.vadSeconds,
+        "cpu_s": cpuSeconds(), "finish_cpu_s": finishCpu, "finish_wall_s": finishWall, "disk_full": diskFull,
+        "peak_footprint_mb": footprintMB().peak, "peak_rss_mb": reports.map(\.rss).max() ?? 0,
         "final_segments": transcript.segments.count, "words": done.wordCount,
         "ref": rows.map(\.ref).joined(separator: " "), "hyp": text(transcript),
     ]
+    if suggest {
+        // The pass the app runs after Stop, with the on-device language model (its own process:
+        // measured as the Mac's memory in use, sampled while it runs).
+        let before = systemUsedMB()
+        let sampling = Task { () -> Double in
+            var peak = before
+            while !Task.isCancelled {
+                peak = max(peak, systemUsedMB())
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            return peak
+        }
+        let audio = try MappedAudioFile(url: store.analysisURL(for: done.id))
+        let t0 = Date(), c0 = cpuSeconds()
+        let found = try await Suggestions.find(
+            transcript, terms: [], audio: audio, asr: engines.asr, model: FoundationLanguageModel())
+        sampling.cancel()
+        let peak = await sampling.value
+        summary["suggest"] = [
+            "wall_s": Date().timeIntervalSince(t0), "cpu_s": cpuSeconds() - c0,
+            "model_s": found.modelSeconds, "scoring_s": found.scoringSeconds,
+            "kept": Suggestions.list(found.transcript).count,
+            "system_used_before_mb": before, "system_used_peak_mb": peak,
+            "peak_footprint_mb": footprintMB().peak,
+        ] as [String: Any]
+        log(String(format: "suggestions: %.0f s, Mac memory in use %.0f → %.0f MB", Date().timeIntervalSince(t0), before, peak))
+    }
+    summary["peak_footprint_mb"] = footprintMB().peak
     summary.merge(extra) { a, _ in a }
     try json(summary).write(toFile: out, atomically: true, encoding: .utf8)
     log(String(format: "recorded %.1f min, largest backlog %.2f s, %d live passes (%d skipped), finished %.1f s after stop",
@@ -376,10 +464,12 @@ struct AppleEval {
             let audio = try await concatenate(rows, dir: dir, gap: gap, scratch: scratch)
             let recording = try await store.addRecording(title: "apple-eval live", wordList: wordList)
             let live = try await LiveRecording.open(
-                recording, store: store, engines: engines, mode: .record, config: tuned(liveConfig()))
+                recording, store: store, engines: engines, mode: .record, config: tuned(liveConfig()),
+                space: CommandLine.arguments.contains("--no-space-check") ? DiskSpace { _ in nil } : .system)
             try await record(
                 audio[...], into: live, store: store, speed: speed, killAfter: arg("--kill-after").flatMap(Double.init),
-                reportEvery: reportEvery, rows: rows, extra: [:], out: out)
+                reportEvery: reportEvery, rows: rows, extra: [:], out: out, engines: engines,
+                suggest: CommandLine.arguments.contains("--suggest"))
         } else if mode == "resume" {
             let audio = try await concatenate(rows, dir: dir, gap: gap, scratch: scratch)
             guard let recording = await store.all().first(where: { $0.state == .recording }) else {
@@ -401,7 +491,8 @@ struct AppleEval {
                 recording, store: store, engines: engines, mode: finishing ? .finish : .record)
             try await record(
                 audio[min(recorded, audio.count)...].prefix(finishing ? 0 : .max), into: live, store: store, speed: speed,
-                killAfter: nil, reportEvery: reportEvery, rows: rows, extra: extra, out: out)
+                killAfter: nil, reportEvery: reportEvery, rows: rows, extra: extra, out: out, engines: engines,
+                suggest: CommandLine.arguments.contains("--suggest"))
         } else if mode == "concat" {
             var (audio, bounds) = try await concatenateWithBounds(rows, dir: dir, gap: gap, scratch: scratch)
             let wav = scratch.appendingPathComponent("concat.wav")

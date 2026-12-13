@@ -50,6 +50,12 @@ public actor SessionHost {
     /// A diarization of the whole source started early (see ``startDiarization()``).
     private var earlyDiarization: Task<[SpeakerTurn], Error>?
     private var vadStream: (any VadStream)?
+    /// The detector's state to go on from (a resumed recording).
+    private let restoredDetector: [Float]?
+    /// With `keepsDetectorStates`: the detector's state after each frame, by the sample it ends at,
+    /// until a checkpoint past it.
+    private var detectorStates: [Int: [Float]] = [:]
+    private let keepsDetectorStates: Bool
     /// Where work items read their audio: a file, or what was pushed so far.
     private let source: (any AudioSource)?
     private var memory: [Float] = []
@@ -66,14 +72,20 @@ public actor SessionHost {
     ///     the end of `source` (transcription is behind): the text would be out of date.
     ///   - speakers: tells speakers apart when the configuration asks for it. Without one, the
     ///     transcript has no speakers.
+    ///   - detectorState: the voice activity detector's state at the checkpoint of `resume`
+    ///     (``detectorState(at:)``), so speech is heard as it would have been without the crash.
+    ///   - keepsDetectorStates: remember the detector's state for ``detectorState(at:)``.
     public init(
         asr: any AsrEngine, vad: (any VoiceActivityDetector)? = nil,
         speakers: (any SpeakerEngine)? = nil,
         config: CoreConfig = defaultConfig(), source: (any AudioSource)? = nil,
-        resume: JournalState? = nil, liveBacklogLimit: Int? = nil
+        resume: JournalState? = nil, liveBacklogLimit: Int? = nil,
+        detectorState: [Float]? = nil, keepsDetectorStates: Bool = false
     ) throws {
         if config.segmenter == .vad && vad == nil { throw SessionHostError.noVoiceActivityDetector }
         self.liveBacklogLimit = liveBacklogLimit
+        restoredDetector = resume?.checkpoint == nil ? nil : detectorState
+        self.keepsDetectorStates = keepsDetectorStates
         self.asr = asr
         self.vad = vad
         self.speakers = speakers
@@ -90,6 +102,15 @@ public actor SessionHost {
 
     /// Where a new host could pick up after a crash; store it with the final segments.
     public func checkpoint() -> Checkpoint { core.checkpoint() }
+
+    /// The voice activity detector's state at `checkpoint`'s resume point, to store with it (nil
+    /// when there is none to keep: no detector with memory, or nothing heard yet). Forgets the
+    /// states before it, as later checkpoints never go back.
+    public func detectorState(at checkpoint: Checkpoint) -> [Float]? {
+        let at = Int(checkpoint.resumeSample)
+        detectorStates = detectorStates.filter { $0.key >= at }
+        return detectorStates[at]
+    }
 
     /// Reports how far telling speakers apart is, 0...1, while ``finish()`` waits for it.
     public func onSpeakerProgress(_ progress: @escaping @Sendable (Double) -> Void) {
@@ -150,7 +171,7 @@ public actor SessionHost {
                     Array(samples[$0..<min($0 + size, samples.count)])
                 }
                 let clock = ContinuousClock.now
-                let probabilities = try await vadStream(frames)
+                let probabilities = try await vadStream(frames, from: Int(job.startSample))
                 stats.vadSeconds += (ContinuousClock.now - clock).seconds
                 queue.append(contentsOf: core.submitVad(jobId: job.jobId, probabilities: probabilities))
             case .runAsr(let job)
@@ -208,10 +229,27 @@ public actor SessionHost {
         return events
     }
 
-    private func vadStream(_ frames: [[Float]]) async throws -> [Float] {
-        if vadStream == nil { vadStream = await vad?.makeStream() }
+    private func vadStream(_ frames: [[Float]], from start: Int) async throws -> [Float] {
+        if vadStream == nil, let vad {
+            if let restoredDetector {
+                vadStream = await vad.makeStream(restoring: restoredDetector)
+            } else {
+                vadStream = await vad.makeStream()
+            }
+        }
         guard let vadStream else { throw SessionHostError.noVoiceActivityDetector }
-        return try await vadStream.probabilities(frames)
+        guard keepsDetectorStates, await vadStream.state() != nil else {
+            return try await vadStream.probabilities(frames)
+        }
+        var probabilities: [Float] = []
+        probabilities.reserveCapacity(frames.count)
+        var at = start
+        for frame in frames {
+            probabilities += try await vadStream.probabilities([frame])
+            at += frame.count
+            detectorStates[at] = await vadStream.state()
+        }
+        return probabilities
     }
 }
 

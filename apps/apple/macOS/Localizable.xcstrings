@@ -29,7 +29,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Self-test"
+            "value": "Self-Test"
           }
         }
       }
@@ -45,7 +45,23 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Run self-test"
+            "value": "Run Self-Test"
+          }
+        }
+      }
+    },
+    "Zoeken naar updates…": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoeken naar updates…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for Updates…"
           }
         }
       }

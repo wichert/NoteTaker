@@ -1,0 +1,99 @@
+# Crash-safety audit (M7)
+
+Every file the app writes, and what is left when the app stops at any point:
+- a crash or forced quit (SIGKILL);
+- a power cut;
+- a full disk;
+- a second copy of the app;
+- a file that can't be read.
+
+The rule throughout: what was recorded or written by the user is never lost or overwritten, and every recording can be continued or finished.
+
+## Files and how they are written
+
+| File | Written | After a crash | After a power cut |
+|---|---|---|---|
+| `recording.json` | whole, atomically (temporary file, then rename) | the old or the new version | the same |
+| `transcript.json` | atomically | the same | the same |
+| `word-lists.json` | atomically | the same | the same |
+| `audio.<ext>` (an import) | copied into a new folder, then `recording.json` | the folder without `recording.json` is removed at the next launch (**fixed**, see 4) | the same |
+| `audio-16k.f32` | appended as it is recorded or decoded | everything appended, a half sample cut off on reopen | everything up to the last checkpoint (**fixed**, see 1) |
+| `journal.jsonl` | a line per final segment, then a checkpoint | all lines; a torn last line is cut off on open (**fixed**, see 2) | everything up to the last checkpoint (see 1) |
+| `audio.m4a` | encoded to a temporary file, then moved into place | the old file or none: the recording is still "recording" and is finished again | the same |
+| `library.lock` | held while the app runs | released by the system | the same |
+
+## Findings and fixes
+
+1. **Power cut during a recording.** The audio and the journal were never forced to disk, so the last part of both, possibly minutes, could be lost.
+   - **Fix:** at every checkpoint, a few times a minute, `LiveRecording` `fsync`s the audio, then writes the checkpoint, then flushes with `F_FULLFSYNC`, which also empties the drive's own cache. In that order, a checkpoint never points past audio that is on disk.
+   - A journal whose checkpoint is past the audio anyway (written by an older build) is now set aside, and the audio that is there is transcribed from the start, instead of resuming from a point that does not exist.
+   - Tests: `aCheckpointPastTheAudioStartsOver`.
+2. **A torn journal line lost the next segment too.** A crash in the middle of writing a line left it without a newline. After a resume, the next line was appended to the fragment, and both were unreadable. The transcript then missed that segment.
+   - **Fix:** `LiveRecording.open` cuts a last line without a newline.
+   - Test: `aTornJournalLineLosesNothingAfterIt`. It fails without the fix.
+3. **Full disk.** Nothing checked free space. A write that failed partway left part of a chunk in `audio-16k.f32`, so every later sample was misaligned. **Fix:**
+   - Recording asks first below 500 MB free (about two hours) and refuses below 100 MB.
+   - During a recording, free space is checked every minute of audio. Below 100 MB the recording stops cleanly, is finished and kept, and the app says why.
+   - An import is refused when the copy and its 16 kHz version don't fit.
+   - A failed write is cut back to the last whole chunk.
+   - A change that can't be saved (an edit, a word list) shows a message instead of being dropped silently.
+   - Tests: `aFullDiskStopsTheRecordingAndKeepsIt`, `littleRoomAsksBeforeRecording`, `noRoomRefusesToRecord`, `aDiskFillingUpStopsTheRecordingAndKeepsIt`, `anImportThatDoesNotFitIsRefused`, `aChangeThatCannotBeSavedIsSaidSo`. On a real disk image, see "Runs" below.
+4. **An interrupted import left an invisible folder.** A quit while a large file was being copied left a folder with a partial copy and no `recording.json`. The library never showed it, and it took up space for good.
+   - **Fix:** at launch, a folder without `recording.json` that holds nothing but a partial copy is removed. One with more in it is shown as damaged.
+   - Test: `anUnfinishedImportFolderIsRemoved`.
+5. **A damaged `word-lists.json` was replaced by the next save.** It read as "no lists", so adding one list overwrote all the others for good.
+   - **Fix:** a file that can't be read is moved aside to `word-lists.damaged.json` first.
+   - Test: `damagedWordListsAreKeptAside`.
+6. **A damaged recording disappeared.** A `recording.json` that can't be read made the recording invisible, still on disk.
+   - **Fix:** it shows as "Onleesbare opname" with an explanation, and can be deleted (to the Trash). Its stand-in is never saved over the file.
+   - Test: `aDamagedRecordingStaysInTheLibrary`.
+7. **A damaged transcript showed a spinner forever.**
+   - **Fix:** "Het verslag kan niet worden gelezen", and the file is left as it is. This also covers a transcript from a newer version of the app, after going back to an older one.
+   - Test: `anUnreadableTranscriptIsSaidSoAndLeftAlone`.
+8. **Two copies of the app on one library.** A copy from the disk image next to the installed one, or a second build, would save recordings and word lists over each other.
+   - **Fix:** a lock (`flock`) on `library.lock`. The second copy only says the library is open elsewhere.
+   - Test: `aSecondCopyOfTheAppOnlyExplains`, `onlyOneAppUsesALibrary`.
+9. **A kill during the encode at the end left a hidden file.** The temporary `.…m4a` file stayed in the recording's folder for good, about 14 MB per hour of audio. Seen in the kill runs below.
+   - **Fix:** the encoder removes such a file before it starts. Finishing an interrupted recording therefore cleans it up.
+   - Test: `anEncodeStoppedByACrashLeavesNothingBehind`.
+10. **Free space read as 0 on some volumes.** On a disk image, macOS reports 0 bytes "for important usage" while 313 MB are free. Found in the full-disk runs: every recording stopped at once. A home folder on such a volume would have hit it too.
+    - **Fix:** `DiskSpace` uses the larger of that figure and the plain free space.
+11. **A resumed recording heard speech slightly differently.** Speech detection (Silero) has memory: an LSTM state carried from frame to frame. A resume started it afresh at the checkpoint, so the first speech onset after it could move by a few frames. In the kill runs, a segment started 0.26 s later than in the uninterrupted recording, and one word came out differently ("betreugenswaardige" for "betreurenswaardige"). Nothing was lost, but resume wasn't exact on the host side, as the core is.
+    - **Fix:** the host keeps the detector's state per frame (320 numbers). Before each checkpoint line, it journals the state at the checkpoint's resume point (a `detector` line, which the core skips), and a resume restores it. About 1.7 KB per checkpoint. Imports keep no states.
+    - Test: `aResumedRecordingHearsSpeechAsAnUninterruptedOneDoes`, with a fake detector that has memory. Without the fix, the segment starts differ.
+12. **Quitting right after an edit.** Saves run in the background, and quitting didn't wait for them. Rare, since a save takes milliseconds, but it could lose the last edit.
+   - **Fix:** the app waits for pending saves before it quits.
+
+## Left as is
+
+- **A journal left next to a finished recording.** The app is killed after the recording is marked ready, but before the journal is removed. The journal is never read again; it takes a few hundred KB.
+- **Suggestions interrupted by a quit** are not looked for again by themselves. "Suggesties zoeken" in the toolbar starts them.
+- **An import interrupted by a quit** starts over from the copied file at the next launch, already in `AppModel`. Its decoding and transcription are not resumed halfway, as a recording is: an import takes about a minute per hour of audio.
+
+## Runs
+
+All runs are on this Mac (M1 Max) with the app's real engines (`apple-eval`, `eval/README.md`), in December 2026. The scripts are in `eval/crash/` (`kill-runs.sh`, then `phase-kills.sh`; `full-runs.sh`); they write to `build/crash-runs/` or `$OUT`.
+
+**Kills during finishing.** The first 100 FLEURS utterances (10 minutes) were recorded at 200× speed, so transcription fell 8 minutes behind, and killed at 10:00. A copy of that state was finished without further kills, as the reference: 1,261 words, 60 segments.
+
+| Killed (SIGKILL) | State left | Finished afterwards |
+|---|---|---|
+| 1.5 s, 3 s and 5 s into finishing, one after another (transcribing the backlog) | "recording"; the journal grew with each run | **identical text** to the reference |
+| during the speaker pass | "recording" | identical text |
+| right after `transcript.json` was saved | "recording", plus the encoder's temporary file | identical text, and the temporary file is removed (before the fix for 9, it stayed) |
+| during the `.m4a` encode | the same | the same |
+| as `audio.m4a` appeared | already "ready" | nothing to do |
+
+Against the same audio recorded without a kill, every segment before the kill is identical in start and words. Before the fix for 11, one segment started 0.26 s later.
+
+**Full disk.** The whole FLEURS hour, recorded at 100× speed into a library on a 200 MB disk image, with 40 MB taken up.
+
+| | With the free-space check (the app) | Without it (`--no-space-check`) |
+|---|---|---|
+| Free at the start | 159 MB | 159 MB |
+| Recording stopped at | 17:00, as free space dropped below 100 MB | 39:21, when a write failed (ENOSPC) |
+| Then | finished at once: ready, with 92 MB left | finishing failed: no room to put `audio.m4a` in place. The recording stayed "recording" |
+| `audio-16k.f32` | whole samples | whole samples (the failed write was cut off) |
+| After freeing 40 MB | | finished: ready, all 39:21 |
+
+**Power cut.** Not simulated: forcing one needs hardware. What the order of writes guarantees is in finding 1, and `aCheckpointPastTheAudioStartsOver` covers a journal ahead of its audio.

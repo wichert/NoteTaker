@@ -61,9 +61,9 @@ struct LiveRecordingTests {
     }
 
     /// Records half, "crashes" once the first half is transcribed, and checks the journal kept it.
-    func crashHalfway() async throws -> Recording {
+    func crashHalfway(engines: Engines = .fake) async throws -> Recording {
         let recording = try await store.addRecording(title: "Overleg")
-        let first = try await LiveRecording.open(recording, store: store, engines: .fake, mode: .record)
+        let first = try await LiveRecording.open(recording, store: store, engines: engines, mode: .record)
         try await record(audio[..<(60 * 16_000)], into: first)
         for await event in first.events {
             if case .status(let s) = event, s.duration == 60, s.backlog == 0 { break }

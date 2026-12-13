@@ -31,6 +31,9 @@ public struct Recording: Codable, Identifiable, Sendable, Hashable {
     /// The word list it is transcribed with: the lists in use when it was made. Kept, so an
     /// interrupted recording or import goes on with the same words.
     public var wordList: [WordListTerm]?
+    /// `recording.json` could not be read: this stands in for it, so the recording stays in the
+    /// library (to delete it, or to look at its folder). Never saved.
+    public var isDamaged: Bool? = nil
 }
 
 /// One folder per recording under `<base>/Recordings/<id>/`:
@@ -64,16 +67,38 @@ public actor RecordingStore {
     nonisolated func transcriptURL(for id: UUID) -> URL { folder(for: id).appendingPathComponent("transcript.json") }
     nonisolated func metadataURL(for id: UUID) -> URL { folder(for: id).appendingPathComponent("recording.json") }
 
-    /// All recordings, newest first. Folders that cannot be read are skipped.
+    /// All recordings, newest first.
+    ///
+    /// A folder whose `recording.json` cannot be read shows as a damaged recording (see
+    /// ``Recording/isDamaged``). A folder without one is what an import or a new recording left
+    /// when the app stopped before saving it; it is removed when it holds no more than a partial
+    /// copy of the imported file, and shown as damaged otherwise.
     public func all() -> [Recording] {
-        let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        let folders = (try? FileManager.default.contentsOfDirectory(
+            at: root, includingPropertiesForKeys: [.creationDateKey])) ?? []
         return folders.compactMap { folder in
-            guard let id = UUID(uuidString: folder.lastPathComponent),
-                  let data = try? Data(contentsOf: metadataURL(for: id))
-            else { return nil }
-            return try? decoder.decode(Recording.self, from: data)
+            guard let id = UUID(uuidString: folder.lastPathComponent) else { return nil }
+            let metadata = metadataURL(for: id)
+            if let data = try? Data(contentsOf: metadata), let recording = try? decoder.decode(Recording.self, from: data) {
+                return recording
+            }
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            if !FileManager.default.fileExists(atPath: metadata.path), files.allSatisfy({ $0.hasPrefix("audio.") }) {
+                try? FileManager.default.removeItem(at: folder)
+                return nil
+            }
+            return damaged(id, folder: folder)
         }
         .sorted { $0.createdAt > $1.createdAt }
+    }
+
+    private func damaged(_ id: UUID, folder: URL) -> Recording {
+        let created = (try? folder.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
+        let audio = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
+            .first { $0.hasPrefix("audio.") && $0 != "audio-16k.f32" } ?? "audio.m4a"
+        return Recording(
+            id: id, title: "", createdAt: created, importedAt: created, duration: 0, audioFileName: audio,
+            originalFileName: "", state: .failed, failure: nil, wordCount: 0, wordList: nil, isDamaged: true)
     }
 
     /// Copies `file` into a new recording folder. The caller holds any security-scoped access.
@@ -118,10 +143,15 @@ public actor RecordingStore {
         root.deletingLastPathComponent().appendingPathComponent("word-lists.json")
     }
 
-    /// The user's word lists, in their order.
+    /// The user's word lists, in their order. A file that cannot be read is kept aside as
+    /// `word-lists.damaged.json` (the next save would replace it) and no lists are returned.
     public func wordLists() -> [WordList] {
         guard let data = try? Data(contentsOf: wordListsURL) else { return [] }
-        return (try? decoder.decode([WordList].self, from: data)) ?? []
+        if let lists = try? decoder.decode([WordList].self, from: data) { return lists }
+        let aside = wordListsURL.deletingLastPathComponent().appendingPathComponent("word-lists.damaged.json")
+        try? FileManager.default.removeItem(at: aside)
+        try? FileManager.default.moveItem(at: wordListsURL, to: aside)
+        return []
     }
 
     public func saveWordLists(_ lists: [WordList]) throws {
@@ -131,6 +161,7 @@ public actor RecordingStore {
     }
 
     public func save(_ recording: Recording) throws {
+        guard recording.isDamaged != true else { return }
         try encoder.encode(recording).write(to: metadataURL(for: recording.id), options: .atomic)
     }
 

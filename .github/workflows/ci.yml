@@ -54,3 +54,7 @@ jobs:
         run: >
           xcodebuild test -project apps/apple/NoteTaker.xcodeproj -scheme NoteTaker-macOS
           -destination 'platform=macOS' -derivedDataPath build/DerivedData
+      - name: String catalogs
+        run: python3 scripts/check-strings.py
+      - name: Release build, up to signing
+        run: ./scripts/release.sh --unsigned

@@ -42,8 +42,23 @@ public final class AppendableAudioFile: AudioSource, @unchecked Sendable {
     public func append(_ samples: [Float]) throws {
         guard !samples.isEmpty else { return }
         try lock.withLock {
-            try samples.withUnsafeBytes { try writer.write(contentsOf: $0) }
+            do {
+                try samples.withUnsafeBytes { try writer.write(contentsOf: $0) }
+            } catch {
+                // Part of the chunk may be in the file (a full disk): cut it off, so the samples
+                // stay aligned and the file ends where `count` says.
+                try? writer.truncate(atOffset: UInt64(count) * 4)
+                throw error
+            }
             count += samples.count
+        }
+    }
+
+    /// Pushes what was appended so far to the disk (fsync), so a power cut keeps it. The caller
+    /// orders this before writing anything that refers to these samples (a journal checkpoint).
+    public func synchronize() throws {
+        try lock.withLock {
+            if fsync(writer.fileDescriptor) != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         }
     }
 

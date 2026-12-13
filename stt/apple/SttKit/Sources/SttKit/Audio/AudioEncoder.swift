@@ -5,8 +5,9 @@ public enum AudioEncoder {
     /// Writes `source` as AAC in an MPEG-4 file (`.m4a`): 16 kHz mono at 32 kbit/s, about 14 MB an
     /// hour. Replaces `destination` if it exists.
     public static func encodeAAC(_ source: any AudioSource, to destination: URL) throws {
-        let temporary = destination.deletingLastPathComponent()
-            .appendingPathComponent(".\(UUID().uuidString).m4a")
+        let folder = destination.deletingLastPathComponent()
+        removeUnfinished(in: folder)
+        let temporary = folder.appendingPathComponent(".\(UUID().uuidString).m4a")
         defer { try? FileManager.default.removeItem(at: temporary) }
         let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
         let settings: [String: Any] = [
@@ -34,6 +35,14 @@ public enum AudioEncoder {
             _ = try FileManager.default.replaceItemAt(destination, withItemAt: temporary)
         } else {
             try FileManager.default.moveItem(at: temporary, to: destination)
+        }
+    }
+
+    /// Removes what an encode stopped by a crash left: its hidden temporary file.
+    static func removeUnfinished(in folder: URL) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        for name in names where name.hasPrefix(".") && name.hasSuffix(".m4a") {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
         }
     }
 }

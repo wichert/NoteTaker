@@ -13,7 +13,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld segments, %lld words in %@ s"
+            "value": "%lld passages, %lld words in %@ s"
           }
         }
       }
@@ -66,18 +66,18 @@
         }
       }
     },
-    "Afronden is niet gelukt. Probeer het later opnieuw.": {
+    "Het afronden is niet gelukt. Probeer het later opnieuw.": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Afronden is niet gelukt. Probeer het later opnieuw."
+            "value": "Het afronden is niet gelukt. Probeer het later opnieuw."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t finish. Please try again later."
+            "value": "Couldn’t finish the recording. Try again later."
           }
         }
       }
@@ -418,18 +418,18 @@
         }
       }
     },
-    "Er is al iemand die %@ heet. Samengevoegd wordt alles wat ze zeggen aan één persoon gegeven.": {
+    "Er is al iemand die %@ heet. Als je ze samenvoegt, komt alles wat ze zeggen bij één persoon.": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Er is al iemand die %@ heet. Samengevoegd wordt alles wat ze zeggen aan één persoon gegeven."
+            "value": "Er is al iemand die %@ heet. Als je ze samenvoegt, komt alles wat ze zeggen bij één persoon."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Someone is already called %@. Merging gives everything they say to one person."
+            "value": "Someone is already called %@. If you merge them, everything they say goes to one person."
           }
         }
       }
@@ -445,7 +445,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Something is not right"
+            "value": "Something’s not right"
           }
         }
       }
@@ -493,7 +493,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No internet connection. Try again once you are online."
+            "value": "No internet connection. Try again once you’re online."
           }
         }
       }
@@ -541,7 +541,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The download did not succeed. Please try again."
+            "value": "The download didn’t finish. Try again."
           }
         }
       }
@@ -797,7 +797,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Did not succeed"
+            "value": "Failed"
           }
         }
       }
@@ -845,7 +845,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "New word list"
+            "value": "New Word List"
           }
         }
       }
@@ -925,7 +925,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Notulist writes these words as they appear here when they are said in a new recording or import. Under “also said as”, put how it was written wrongly, or how it sounds."
+            "value": "Note Taker writes these words as they appear here when they’re said in a new recording or import. Under “Also said as”, enter how they were written wrongly, or how they sound."
           }
         }
       }
@@ -1133,7 +1133,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Try again"
+            "value": "Try Again"
           }
         }
       }
@@ -1165,7 +1165,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Download speech recognition"
+            "value": "Download Speech Recognition"
           }
         }
       }
@@ -1390,7 +1390,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Transcription did not succeed"
+            "value": "Couldn’t transcribe"
           }
         }
       }
@@ -1475,18 +1475,18 @@
         }
       }
     },
-    "Wacht op de beurt": {
+    "In de wachtrij": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wacht op de beurt"
+            "value": "In de wachtrij"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waiting for its turn"
+            "value": "Waiting"
           }
         }
       }
@@ -1854,7 +1854,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Don't Remember"
+            "value": "Don’t Remember"
           }
         }
       }
@@ -1886,7 +1886,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "For next recordings."
+            "value": "For future recordings."
           }
         }
       }
@@ -2110,7 +2110,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Take Suggestion"
+            "value": "Accept Suggestion"
           }
         }
       }
@@ -2222,7 +2222,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Take"
+            "value": "Accept"
           }
         }
       }
@@ -2263,6 +2263,278 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "Er is niet genoeg ruimte op deze Mac om op te nemen. Maak eerst ruimte vrij.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Er is niet genoeg ruimte op deze Mac om op te nemen. Maak eerst ruimte vrij."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There isn’t enough space on this Mac to record. Free up some space first."
+          }
+        }
+      }
+    },
+    "Deze Mac is bijna vol. De opname is gestopt en bewaard.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze Mac is bijna vol. De opname is gestopt en bewaard."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac is almost full. The recording has stopped and was kept."
+          }
+        }
+      }
+    },
+    "Er is niet genoeg ruimte op deze Mac om „%@” toe te voegen.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Er is niet genoeg ruimte op deze Mac om „%@” toe te voegen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There isn’t enough space on this Mac to add “%@”."
+          }
+        }
+      }
+    },
+    "„%@” kan niet worden toegevoegd.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„%@” kan niet worden toegevoegd."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” can’t be added."
+          }
+        }
+      }
+    },
+    "Notulist is al geopend": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notulist is al geopend"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note Taker is already open"
+          }
+        }
+      }
+    },
+    "Er draait al een ander exemplaar van Notulist. Ga daar verder en stop dit exemplaar.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Er draait al een ander exemplaar van Notulist. Ga daar verder en stop dit exemplaar."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another copy of Note Taker is already running. Continue there, and quit this one."
+          }
+        }
+      }
+    },
+    "Er is weinig ruimte op deze Mac": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Er is weinig ruimte op deze Mac"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac is low on space"
+          }
+        }
+      }
+    },
+    "Toch opnemen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toch opnemen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record Anyway"
+          }
+        }
+      }
+    },
+    "Een opname van een uur heeft ongeveer 250 MB nodig. Maak ruimte vrij, of neem korter op.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een opname van een uur heeft ongeveer 250 MB nodig. Maak ruimte vrij, of neem korter op."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An hour of recording takes about 250 MB. Free up some space, or record for less time."
+          }
+        }
+      }
+    },
+    "Onleesbare opname": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Onleesbare opname"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unreadable recording"
+          }
+        }
+      }
+    },
+    "Het verslag kan niet worden gelezen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Het verslag kan niet worden gelezen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The transcript can’t be read"
+          }
+        }
+      }
+    },
+    "Het bestand is beschadigd of komt van een nieuwere versie van Notulist. De opname zelf is bewaard.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Het bestand is beschadigd of komt van een nieuwere versie van Notulist. De opname zelf is bewaard."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file is damaged, or comes from a newer version of Note Taker. The recording itself has been kept."
+          }
+        }
+      }
+    },
+    "Deze opname kan niet worden gelezen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze opname kan niet worden gelezen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This recording can’t be read"
+          }
+        }
+      }
+    },
+    "Een bestand van deze opname is beschadigd. Als je de opname verwijdert, gaat die naar de prullenmand.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een bestand van deze opname is beschadigd. Als je de opname verwijdert, gaat die naar de prullenmand."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A file of this recording is damaged. If you delete the recording, it goes to the Trash."
+          }
+        }
+      }
+    },
+    "Notulist kan dit bestand niet uitschrijven. Misschien is het beschadigd, of zit er geen geluid in.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notulist kan dit bestand niet uitschrijven. Misschien is het beschadigd, of zit er geen geluid in."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note Taker can’t transcribe this file. It may be damaged, or have no sound in it."
+          }
+        }
+      }
+    },
+    "Niet bewaard": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Niet bewaard"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not saved"
+          }
+        }
+      }
+    },
+    "Een wijziging kon niet worden bewaard. Misschien is er te weinig ruimte op deze Mac.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een wijziging kon niet worden bewaard. Misschien is er te weinig ruimte op deze Mac."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A change couldn’t be saved. This Mac may be low on space."
           }
         }
       }

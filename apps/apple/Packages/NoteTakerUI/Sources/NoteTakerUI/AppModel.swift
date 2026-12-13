@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Observation
 import SttKit
@@ -94,10 +95,23 @@ public final class AppModel {
     public var microphoneDenied = false
     /// Something went wrong with a recording, for an alert.
     public var recordingError: String?
+    /// Recording was asked for with little room left on the Mac: ask first
+    /// (``startRecording(now:anyway:)`` with `anyway`).
+    public var lowSpaceWarning = false
+    /// Another copy of the app has this library open: this one shows only a message.
+    public private(set) var libraryInUse = false
+    /// A change could not be saved (the disk is full, for one), for an alert.
+    public var saveError: String?
+    /// Recordings whose transcript file could not be read (it is left as it is).
+    public private(set) var unreadableTranscripts: Set<UUID> = []
 
     public let store: RecordingStore
     private let models: ModelProvider
     private let input: AudioInput
+    private let space: DiskSpace
+    /// Whether the library is locked against other copies of the app (``libraryInUse``).
+    private let exclusive: Bool
+    private var libraryLock: LibraryLock?
     private var session: LiveRecording?
     private var capture: (any AudioCapture)?
     private var captureTask: Task<Void, Never>?
@@ -113,10 +127,17 @@ public final class AppModel {
     public internal(set) var wordLists: [WordList] = []
     var savingWordLists: Task<Void, Never>?
 
-    public init(store: RecordingStore, models: ModelProvider, input: AudioInput = .microphone) {
+    /// `exclusive`: lock the library, so a second copy of the app shows ``libraryInUse`` (the app
+    /// does; tests that open a library twice do not).
+    public init(
+        store: RecordingStore, models: ModelProvider, input: AudioInput = .microphone, space: DiskSpace = .system,
+        exclusive: Bool = false
+    ) {
         self.store = store
         self.models = models
         self.input = input
+        self.space = space
+        self.exclusive = exclusive
     }
 
     /// The app's own folders and the real models. Debug builds launched with
@@ -128,17 +149,26 @@ public final class AppModel {
         let store = defaults.string(forKey: "LibraryFolder").map { RecordingStore(baseDirectory: URL(fileURLWithPath: $0)) }
             ?? RecordingStore()
         if let path = defaults.string(forKey: "FakeMicrophoneFile") {
-            return AppModel(store: store, models: .real(SpeechModels()), input: .playing(URL(fileURLWithPath: path)))
+            return AppModel(
+                store: store, models: .real(SpeechModels()), input: .playing(URL(fileURLWithPath: path)), exclusive: true)
         }
-        return AppModel(store: store, models: .real(SpeechModels()))
+        return AppModel(store: store, models: .real(SpeechModels()), exclusive: true)
         #else
-        return AppModel(store: RecordingStore(), models: .real(SpeechModels()))
+        return AppModel(store: RecordingStore(), models: .real(SpeechModels()), exclusive: true)
         #endif
     }
 
     // MARK: Setup
 
     public func start() async {
+        if exclusive {
+            guard libraryLock == nil else { return }
+            guard let lock = LibraryLock.acquire(store) else {
+                libraryInUse = true
+                return
+            }
+            libraryLock = lock
+        }
         recordings = await store.all()
         wordLists = await store.wordLists()
         if models.isDownloaded() {
@@ -203,7 +233,14 @@ public final class AppModel {
         for url in urls {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            guard let recording = try? await store.add(copying: url, wordList: wordListInUse) else { continue }
+            if await !roomToImport(url) {
+                recordingError = String(localized: "Er is niet genoeg ruimte op deze Mac om „\(url.lastPathComponent)” toe te voegen.", bundle: .module)
+                continue
+            }
+            guard let recording = try? await store.add(copying: url, wordList: wordListInUse) else {
+                recordingError = String(localized: "„\(url.lastPathComponent)” kan niet worden toegevoegd.", bundle: .module)
+                continue
+            }
             recordings.insert(recording, at: 0)
             added.append(recording.id)
             enqueue(recording.id)
@@ -211,6 +248,15 @@ public final class AppModel {
         recordings.sort { $0.createdAt > $1.createdAt }
         if let first = added.first { selection = first }
         return added
+    }
+
+    /// Whether the copy, its 16 kHz version (4 bytes per sample) and some room to spare fit.
+    private func roomToImport(_ url: URL) async -> Bool {
+        guard let free = space.available(store.root) else { return true }
+        let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        let seconds = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 0
+        let decoded = seconds.isFinite ? Int64(seconds * 16_000 * 4) : 0
+        return free >= size + decoded + DiskSpace.stopBelow
     }
 
     public func recording(_ id: UUID) -> Recording? { recordings.first { $0.id == id } }
@@ -248,7 +294,14 @@ public final class AppModel {
     /// The stored transcript of a finished recording.
     public func transcript(for id: UUID) async -> Transcript? {
         if let t = transcripts[id] { return t }
-        guard let t = try? await store.transcript(for: id) else { return nil }
+        let loaded: Transcript?
+        do {
+            loaded = try await store.transcript(for: id)
+        } catch {
+            unreadableTranscripts.insert(id)
+            return nil
+        }
+        guard let t = loaded else { return nil }
         // Another caller may have loaded and changed it meanwhile: that one stays.
         if let t = transcripts[id] { return t }
         transcripts[id] = t
@@ -314,14 +367,23 @@ public final class AppModel {
         guard let old = transcripts[id] else { return }
         transcripts[id] = new
         let store = store, previous = saving
-        saving = Task {
+        saving = Task { [weak self] in
             await previous?.value
-            try? await store.saveTranscript(new, for: id)
+            do {
+                try await store.saveTranscript(new, for: id)
+            } catch {
+                self?.saveFailed(error)
+            }
         }
         undo?.registerUndo(withTarget: self) { model in
             MainActor.assumeIsolated { model.replaceTranscript(id, with: old, undo: undo, action: action) }
         }
         undo?.setActionName(action)
+    }
+
+    func saveFailed(_ error: Error) {
+        saveError = String(
+            localized: "Een wijziging kon niet worden bewaard. Misschien is er te weinig ruimte op deze Mac.", bundle: .module)
     }
 
     /// Waits until every edit is on disk.
@@ -339,9 +401,10 @@ public final class AppModel {
         recording.state == .recording && active?.id != recording.id && !queue.contains(recording.id)
     }
 
-    /// Starts a new recording from the microphone.
-    public func startRecording(now: Date = .now) async {
-        guard canRecord, await microphoneAllowed() else { return }
+    /// Starts a new recording from the microphone. With little room left on the Mac it asks first
+    /// (``lowSpaceWarning``); `anyway` is the answer.
+    public func startRecording(now: Date = .now, anyway: Bool = false) async {
+        guard canRecord, roomToRecord(anyway: anyway), await microphoneAllowed() else { return }
         do {
             let title = String(
                 localized: "Opname \(now.formatted(.dateTime.day().month().hour().minute()))", bundle: .module)
@@ -354,9 +417,23 @@ public final class AppModel {
         }
     }
 
+    private func roomToRecord(anyway: Bool) -> Bool {
+        switch space.level(at: store.root) {
+        case .enough: return true
+        case .low:
+            if anyway { return true }
+            lowSpaceWarning = true
+            return false
+        case .full:
+            recordingError = String(localized: "Er is niet genoeg ruimte op deze Mac om op te nemen. Maak eerst ruimte vrij.", bundle: .module)
+            return false
+        }
+    }
+
     /// Records on into an interrupted recording, after what was already captured.
     public func continueRecording(_ id: UUID) async {
-        guard canRecord, let recording = recording(id), isInterrupted(recording), await microphoneAllowed() else { return }
+        guard canRecord, let recording = recording(id), isInterrupted(recording), roomToRecord(anyway: true),
+              await microphoneAllowed() else { return }
         selection = id
         do {
             try await record(recording)
@@ -423,7 +500,8 @@ public final class AppModel {
         let id = recording.id
         active = ActiveRecording(id: id)
         let engines = try await readyEngines()
-        let session = try await LiveRecording.open(recording, store: store, engines: engines, mode: .record)
+        let session = try await LiveRecording.open(
+            recording, store: store, engines: engines, mode: .record, space: space)
         self.session = session
         for segment in await session.transcript().segments { active?.segments[segment.id] = segment }
         let capture = input.makeCapture()
@@ -435,6 +513,9 @@ public final class AppModel {
         captureTask = Task {
             do {
                 try await session.record(from: stream)
+            } catch RecordingError.diskFull {
+                recordingError = String(localized: "Deze Mac is bijna vol. De opname is gestopt en bewaard.", bundle: .module)
+                Task { await stopRecording() }
             } catch {
                 recordingError = String(localized: "De microfoon is gestopt. Wat al is opgenomen, is bewaard.", bundle: .module)
                 Task { await stopRecording() }
@@ -603,7 +684,7 @@ public final class AppModel {
             await events.value
             findSuggestions(id)
         } catch {
-            recordingError = String(localized: "Afronden is niet gelukt. Probeer het later opnieuw.", bundle: .module)
+            recordingError = String(localized: "Het afronden is niet gelukt. Probeer het later opnieuw.", bundle: .module)
         }
         importProgress[id] = nil
         liveSegments[id] = nil

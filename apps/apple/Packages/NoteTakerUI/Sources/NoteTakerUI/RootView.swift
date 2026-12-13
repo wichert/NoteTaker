@@ -11,9 +11,18 @@ public struct RootView: View {
 
     public var body: some View {
         Group {
-            switch model.setup {
-            case .ready: LibraryView(model: model)
-            default: SetupView(model: model)
+            if model.libraryInUse {
+                ContentUnavailableView {
+                    Label { Text("Notulist is al geopend", bundle: .module) } icon: { Image(systemName: "macwindow.on.rectangle") }
+                } description: {
+                    Text("Er draait al een ander exemplaar van Notulist. Ga daar verder en stop dit exemplaar.", bundle: .module)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                switch model.setup {
+                case .ready: LibraryView(model: model)
+                default: SetupView(model: model)
+                }
             }
         }
         .task { await model.start() }
