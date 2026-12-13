@@ -66,3 +66,66 @@ M2 results, M1 Max, December 2026.
 | Journal | resumed from 4:53.6 with 30 final segments: only the last 6.4 s were transcribed again |
 | Recording on to the end | **7.54% WER**, identical to an uninterrupted run (same substitutions, deletions and insertions) |
 | Finishing instead (`--finish`) | the 5 minutes were done 0.3 s after opening |
+
+## Speakers (M3)
+
+`apple-eval diarize` runs SttKit's speaker pipeline on audio files and writes RTTMs for `eval/der.py`. Per file, under `--out`:
+
+- `turns/`: FluidAudio's offline speaker pass on the whole file, without transcription;
+- `final/`: the speakers of the transcript's words after an import;
+- with `--live`, `live/`: the labels shown while "recording" the file at `--speed` × real time;
+- with `--live`, `live-final/`: the same recording after Stop.
+
+`--speaker-threshold`, `--speaker-window` and `--speaker-min-new` override the live settings; `--live-only` skips `turns` and `final`.
+
+The data comes from `eval/data/` (not in git):
+- AMI SDM test meetings ES2004a, IS1009a, EN2002a and TS3003a (Array1-01), with references and UEMs from `pyannote/AMI-diarization-setup` (`only_words`);
+- `conversation-60m.wav` (and its first 10 minutes, `conversation-10m.wav`): 4 Dutch speakers from the Multilingual LibriSpeech test split, joined into turns by `eval/make_conversation.py`.
+
+```bash
+E=apps/apple/Tools/apple-eval/.build/release/apple-eval
+$E diarize --audio "$(ls eval/data/ami/audio/*.wav | paste -sd, -)" --out eval/results/m3/ami --live --speed 30
+python3 -I eval/der.py eval/data/ami/rttm eval/results/m3/ami/final --uem eval/data/ami/uem
+python3 -I eval/der.py eval/data/mls-nl/conversation-60m.rttm eval/results/m3/dutch/live/conversation-60m.rttm --stability 600
+```
+
+M3 results, M1 Max, December 2026. DER with a ±0.25 s collar; "overlap skipped" leaves out stretches where two people speak at once.
+
+**AMI, 4 meetings (92 minutes).** These numbers check the integration; they say little about Dutch.
+
+| | DER, overlap skipped | DER, overlap scored |
+|---|---|---|
+| Speaker pass alone (`turns`) | **13.6%** | 19.8% |
+| Transcript after import (`final`) | 21.0% | 31.9% |
+| Live labels (`live`) | 21.7% | 32.4% |
+
+- **The speaker pass alone is in line with FluidAudio's published 12.0%** on these meetings. It finds 4, 4, 3 and 2 of the 4 speakers: in IS1009a and TS3003a it merges people.
+- **The transcript scores worse mainly through missed speech, not through wrong speakers.** Its RTTM covers only the words, so pauses inside turns and speech without words count as missed. Confusion (speech given to the wrong person) is about the same as the speaker pass: 1.0–7.4% per meeting against 1.6–8.2%.
+- **Live labels** come within one point of the final ones. They show 4–7 speakers where there are 4. The extra labels are short stretches, and they are gone after Stop. The speakers are then numbered 1, 2, 3… in the order they first speak (ES2004a: the live labels used 1–7, and the four final speakers read 1, 2, 3, 4 down the page).
+
+**Dutch, 1 hour, 4 speakers.**
+
+| | |
+|---|---|
+| DER after import | **2.7%** (missed 0.5, false alarm 1.5, confusion 0.8) |
+| DER of the live labels | **3.0%** |
+| DER after Stop | 2.7%. Numbered by first appearance, live Spreker 2 and 3 swap: one speaker's first turn was too short to start a live label |
+| Stability, live | **≥ 95.1%** of each speaker's speech on their main label in every 10-minute block (target ≥ 95%) |
+| Stability after Stop | ≥ 95.7% |
+| Speaker pass | 18.9 s for 60 minutes (191× real time) |
+| Import with speakers | 51.3 s (70× real time); the speaker pass runs alongside transcription |
+| Done after Stop | 22.2 s, at 30× speed (mostly the speaker pass, 19 s) |
+
+**Live threshold.** Swept on the 10-minute Dutch conversation and ES2004a (live DER, overlap skipped):
+
+| Threshold | Dutch | ES2004a | Speakers shown on ES2004a |
+|---|---|---|---|
+| 0.2 | 41.7% (2 of 4 people) | 22.5% | 7 |
+| **0.25** | **3.4%** | **21.9%** | 7 |
+| 0.3 | 7.1% | 24.1% | 15 |
+| 0.4 | 7.1% | 25.6% | 34 |
+| 0.5 | 9.6% | 31.0% | 52 |
+
+0.25 is the default. A minimum of 3 s instead of 1.5 s before a new speaker merged the Dutch speakers. On the full hour, 0.3 gave 10.4% against 3.0%.
+
+**Your recordings** set the target for M3's DER. None are in `eval/recordings/` yet; see `recordings/README.md` for the speaker label format.

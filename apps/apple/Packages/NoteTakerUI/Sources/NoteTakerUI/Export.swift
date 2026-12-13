@@ -8,7 +8,8 @@ struct ExportedText: FileDocument {
     let text: String
 
     init(transcript: Transcript, format: ExportFormat, title: String) {
-        text = exportTranscript(transcript: transcript, format: format, title: title)
+        text = exportTranscript(
+            transcript: transcript, format: format, title: title, speakerLabel: AppModel.speakerFallback)
     }
 
     init(configuration: ReadConfiguration) throws { text = "" }

@@ -1,11 +1,25 @@
 import SttKit
 import SwiftUI
 
+/// What a transcript view can do with speakers: show their names, and (for a finished
+/// recording) name them and give a paragraph to someone else.
+struct SpeakerActions {
+    var transcript: Transcript
+    /// Ask for a name for this speaker.
+    var rename: ((UInt32) -> Void)?
+    /// Give the paragraph to this speaker, or to a new one (`nil`).
+    var move: ((Paragraph, UInt32?) -> Void)?
+
+    func name(_ id: UInt32) -> String { AppModel.speakerName(id, in: transcript) }
+    func isNamed(_ id: UInt32) -> Bool { transcript.speakers.first { $0.id == id }?.name != nil }
+}
+
 /// The transcript as paragraphs; clicking a sentence plays the recording from there, and the
 /// sentence being played is highlighted.
 struct TranscriptView: View {
     let paragraphs: [Paragraph]
     let player: PlayerModel?
+    var speakers: SpeakerActions?
 
     /// Start times of every sentence, in order, with their (paragraph, sentence) position.
     private var starts: [(Double, Int, Int)] {
@@ -21,7 +35,15 @@ struct TranscriptView: View {
                 ForEach(Array(paragraphs.enumerated()), id: \.offset) { index, paragraph in
                     ParagraphView(
                         paragraph: paragraph, index: index,
-                        active: active?.0 == index ? active?.1 : nil
+                        active: active?.0 == index ? active?.1 : nil,
+                        speaker: speakers == nil ? nil : paragraph.speaker.map { id in
+                            ParagraphView.SpeakerInfo(
+                                id: id, name: speakers?.name(id) ?? "", named: speakers?.isNamed(id) ?? false)
+                        },
+                        others: (speakers?.transcript.speakers ?? []).filter { $0.id != paragraph.speaker }
+                            .map { ($0.id, speakers?.name($0.id) ?? "") },
+                        rename: speakers?.rename,
+                        move: speakers?.move.map { move in { move(paragraph, $0) } }
                     )
                     .equatable()
                 }
@@ -54,9 +76,26 @@ struct TranscriptView: View {
 }
 
 struct ParagraphView: View, Equatable {
+    struct SpeakerInfo: Equatable {
+        let id: UInt32
+        let name: String
+        let named: Bool
+    }
+
     let paragraph: Paragraph
     let index: Int
     let active: Int?
+    var speaker: SpeakerInfo?
+    /// The other speakers, to give this paragraph to.
+    var others: [(UInt32, String)] = []
+    var rename: ((UInt32) -> Void)?
+    var move: ((UInt32?) -> Void)?
+
+    /// The actions are left out: a view keeps the same ones.
+    nonisolated static func == (a: ParagraphView, b: ParagraphView) -> Bool {
+        a.paragraph == b.paragraph && a.index == b.index && a.active == b.active && a.speaker == b.speaker
+            && a.others.map(\.0) == b.others.map(\.0) && a.others.map(\.1) == b.others.map(\.1)
+    }
 
     static let scheme = "notulist-sentence"
 
@@ -68,15 +107,41 @@ struct ParagraphView: View, Equatable {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(verbatim: Formatting.clock(paragraph.start))
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .monospacedDigit()
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if let speaker {
+                    SpeakerName(speaker: speaker, rename: rename) { speakerMenu }
+                }
+                Text(verbatim: Formatting.clock(paragraph.start))
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
+            }
             Text(attributed)
                 .font(.body)
                 .lineSpacing(3)
                 .textSelection(.enabled)
                 .tint(.primary)
+        }
+        // Selectable text has its own menu (Copy…), so this one shows on the speaker line; the
+        // speaker's name opens the same menu.
+        .contextMenu { speakerMenu }
+    }
+
+    /// "Naam geven…" and "Andere spreker ▸ Anna / Spreker 2 / Nieuwe spreker".
+    @ViewBuilder private var speakerMenu: some View {
+        if let speaker, let rename {
+            Button { rename(speaker.id) } label: { Text("Naam geven…", bundle: .module) }
+        }
+        if let move, speaker != nil {
+            Menu {
+                ForEach(others, id: \.0) { other in
+                    Button { move(other.0) } label: { Text(verbatim: other.1) }
+                }
+                if !others.isEmpty { Divider() }
+                Button { move(nil) } label: { Text("Nieuwe spreker", bundle: .module) }
+            } label: {
+                Text("Andere spreker", bundle: .module)
+            }
         }
     }
 
@@ -90,5 +155,34 @@ struct ParagraphView: View, Equatable {
             if i < paragraph.sentences.count - 1 { out += AttributedString(" ") }
         }
         return out
+    }
+}
+
+/// A paragraph's speaker: "Anna", or "Spreker 3 · Naam geven". Clicking the name opens `menu`
+/// (naming, another speaker); "Naam geven" names them at once.
+private struct SpeakerName<MenuContent: View>: View {
+    let speaker: ParagraphView.SpeakerInfo
+    let rename: ((UInt32) -> Void)?
+    @ViewBuilder let menu: () -> MenuContent
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if let rename {
+                Menu { menu() } label: { Text(verbatim: speaker.name) }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                if !speaker.named {
+                    Button { rename(speaker.id) } label: { Text("Naam geven", bundle: .module) }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                }
+            } else {
+                Text(verbatim: speaker.name)
+            }
+        }
+        .font(.callout.weight(.semibold))
+        .foregroundStyle(.secondary)
     }
 }

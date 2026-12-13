@@ -60,6 +60,10 @@ impl Driver {
                 Output::SegmentFinalized { segment } => self.finals.push(segment),
                 Output::SegmentRemoved { .. } => self.removed += 1,
                 Output::RunVad { .. } => unreachable!("stt-eval uses the energy segmenter"),
+                Output::RunEmbedding { .. } | Output::RunDiarization { .. } => {
+                    unreachable!("stt-eval runs without speakers")
+                }
+                Output::SpeakersUpdated => {}
             }
         }
         Ok(())

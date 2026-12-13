@@ -1,6 +1,6 @@
 //! Deterministic test inputs, so every host (Rust, Swift, JS) benchmarks the same thing.
 
-use crate::{AsrResult, Token, TokenKind, SAMPLE_RATE};
+use crate::{AsrResult, SpeakerTurn, Token, TokenKind, SAMPLE_RATE};
 
 struct XorShift(u64);
 
@@ -61,4 +61,97 @@ pub fn fake_asr(num_samples: u64) -> AsrResult {
         kind: TokenKind::SentencePiece,
         tokens,
     }
+}
+
+/// Loudness of synthetic speaker `k` (uniform noise amplitude); [`fake_embedding`] tells them
+/// apart by it.
+fn speaker_amp(k: u32) -> f32 {
+    0.06 + 0.04 * k as f32
+}
+
+/// Like [`synthetic_audio`], with each burst spoken by one of `speakers` voices (told apart by
+/// loudness). Also returns the true turns.
+pub fn synthetic_conversation(
+    seconds: u32,
+    seed: u64,
+    speakers: u32,
+) -> (Vec<f32>, Vec<SpeakerTurn>) {
+    let total = seconds as usize * SAMPLE_RATE as usize;
+    let mut rng = XorShift(seed.max(1));
+    let mut out = Vec::with_capacity(total);
+    let mut turns = Vec::new();
+    let mut speaker = 0;
+    let mut speech = false;
+    while out.len() < total {
+        let (lo, hi) = if speech { (1.0, 8.0) } else { (0.3, 1.5) };
+        let len = ((lo + (hi - lo) * rng.unit()) * SAMPLE_RATE as f32) as usize;
+        let len = len.min(total - out.len());
+        if speech {
+            // Usually someone else's turn, sometimes the same speaker goes on.
+            if rng.unit() < 0.7 {
+                speaker = (speaker + 1 + (rng.next() % (speakers.max(2) as u64 - 1)) as u32)
+                    % speakers.max(1);
+            }
+            let amp = speaker_amp(speaker);
+            let start = out.len();
+            for _ in 0..len {
+                out.push(amp * (2.0 * rng.unit() - 1.0));
+            }
+            turns.push(SpeakerTurn {
+                start: start as f64 / SAMPLE_RATE as f64,
+                end: out.len() as f64 / SAMPLE_RATE as f64,
+                speaker: speaker + 1,
+            });
+        } else {
+            for _ in 0..len {
+                out.push(0.0005 * (2.0 * rng.unit() - 1.0));
+            }
+        }
+        speech = !speech;
+    }
+    (out, turns)
+}
+
+/// The synthetic voice of the loud part of `samples`, as an 8-dimensional embedding; empty
+/// when there is no voice. A stand-in for a speaker embedding model.
+pub fn fake_embedding(samples: &[f32]) -> Vec<f32> {
+    let loud: Vec<f32> = samples
+        .chunks(480)
+        .map(|c| (c.iter().map(|x| x * x).sum::<f32>() / c.len() as f32).sqrt())
+        .filter(|r| *r > 0.01)
+        .collect();
+    if loud.is_empty() {
+        return Vec::new();
+    }
+    let rms = loud.iter().sum::<f32>() / loud.len() as f32;
+    let amp = rms * 3f32.sqrt();
+    let k = ((amp - speaker_amp(0)) / 0.04).round().clamp(0.0, 7.0) as usize;
+    let mut v = vec![0.05; 8];
+    v[k] = 1.0;
+    v
+}
+
+/// Who speaks when in synthetic audio, from [`fake_embedding`] on half-second steps. A stand-in
+/// for a diarization model; speaker numbers are arbitrary.
+pub fn fake_diarization(samples: &[f32]) -> Vec<SpeakerTurn> {
+    let step = SAMPLE_RATE as usize / 2;
+    let mut turns: Vec<SpeakerTurn> = Vec::new();
+    for (i, chunk) in samples.chunks(step).enumerate() {
+        let e = fake_embedding(chunk);
+        let Some(k) = e.iter().position(|x| *x == 1.0) else {
+            continue;
+        };
+        let speaker = 100 + k as u32; // the host's own numbers
+        let start = (i * step) as f64 / SAMPLE_RATE as f64;
+        let end = (i * step + chunk.len()) as f64 / SAMPLE_RATE as f64;
+        match turns.last_mut() {
+            Some(t) if t.speaker == speaker && (start - t.end).abs() < 1e-9 => t.end = end,
+            _ => turns.push(SpeakerTurn {
+                start,
+                end,
+                speaker,
+            }),
+        }
+    }
+    turns
 }

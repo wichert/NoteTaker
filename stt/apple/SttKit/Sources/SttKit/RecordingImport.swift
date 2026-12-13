@@ -26,7 +26,8 @@ public enum RecordingImport {
                     let audio = try MappedAudioFile(url: analysis)
                     recording.duration = audio.duration
                     try await store.save(recording)
-                    for try await event in FileTranscription.transcribe(audio, asr: engines.asr, vad: engines.vad) {
+                    for try await event in FileTranscription.transcribe(
+                        audio, asr: engines.asr, vad: engines.vad, speakers: engines.speakers) {
                         switch event {
                         case .progress(let p): continuation.yield(.progress(decodeShare + (1 - decodeShare) * p))
                         case .transcript(let e): continuation.yield(.transcript(e))

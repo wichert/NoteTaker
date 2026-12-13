@@ -89,6 +89,7 @@ mod tests {
             end: id as f64 + 0.5,
             status: SegmentStatus::Final,
             sentences: vec![crate::Sentence {
+                speaker: None,
                 start: id as f64,
                 end: id as f64 + 0.5,
                 text: text.into(),
@@ -102,6 +103,7 @@ mod tests {
             resume_sample: next * 16_000,
             next_segment_id: next,
             last_closed_end_sample: Some(next * 16_000 - 100),
+            speakers: Vec::new(),
         }
     }
 

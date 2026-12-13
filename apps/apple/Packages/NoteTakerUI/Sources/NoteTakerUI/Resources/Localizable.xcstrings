@@ -18,6 +18,22 @@
         }
       }
     },
+    "%lld sprekers": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld sprekers"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld speakers"
+          }
+        }
+      }
+    },
     "%lld woorden": {
       "localizations": {
         "nl": {
@@ -130,6 +146,38 @@
         }
       }
     },
+    "Andere spreker": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Andere spreker"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Different Speaker"
+          }
+        }
+      }
+    },
+    "Annuleren": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Annuleren"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        }
+      }
+    },
     "Begin maar met praten": {
       "localizations": {
         "nl": {
@@ -142,6 +190,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Start talking"
+          }
+        }
+      }
+    },
+    "Bewaren": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bewaren"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save"
           }
         }
       }
@@ -174,6 +238,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "The microphone can’t continue recording."
+          }
+        }
+      }
+    },
+    "De naam komt overal in deze opname te staan.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De naam komt overal in deze opname te staan."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The name is used throughout this recording."
           }
         }
       }
@@ -334,6 +414,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Record and transcribe a conversation"
+          }
+        }
+      }
+    },
+    "Er is al iemand die %@ heet. Samengevoegd wordt alles wat ze zeggen aan één persoon gegeven.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Er is al iemand die %@ heet. Samengevoegd wordt alles wat ze zeggen aan één persoon gegeven."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Someone is already called %@. Merging gives everything they say to one person."
           }
         }
       }
@@ -514,6 +610,38 @@
         }
       }
     },
+    "Is dit dezelfde persoon?": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Is dit dezelfde persoon?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Is this the same person?"
+          }
+        }
+      }
+    },
+    "Ja, samenvoegen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ja, samenvoegen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yes, Merge"
+          }
+        }
+      }
+    },
     "Kies een opname": {
       "localizations": {
         "nl": {
@@ -526,6 +654,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "Choose a recording"
+          }
+        }
+      }
+    },
+    "Naam": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Naam"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name"
+          }
+        }
+      }
+    },
+    "Naam geven": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Naam geven"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Name"
+          }
+        }
+      }
+    },
+    "Naam geven…": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Naam geven…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Name…"
+          }
+        }
+      }
+    },
+    "Nee, apart houden": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nee, apart houden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No, Keep Separate"
           }
         }
       }
@@ -574,6 +766,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Not Now"
+          }
+        }
+      }
+    },
+    "Nieuwe spreker": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nieuwe spreker"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Speaker"
           }
         }
       }
@@ -894,6 +1102,55 @@
           "stringUnit": {
             "state": "translated",
             "value": "Getting speech recognition ready…"
+          }
+        }
+      }
+    },
+    "Spreker {}": {
+      "comment": "An unnamed speaker; {} is their number",
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spreker {}"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speaker {}"
+          }
+        }
+      }
+    },
+    "Sprekers herkennen…": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sprekers herkennen…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recognizing speakers…"
+          }
+        }
+      }
+    },
+    "Sprekers samenvoegen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sprekers samenvoegen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge Speakers"
           }
         }
       }

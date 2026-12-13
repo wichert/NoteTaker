@@ -32,6 +32,8 @@ public actor LiveRecording {
     public enum Event: Sendable {
         case transcript(TranscriptEvent)
         case status(Status)
+        /// After Stop: how far telling the speakers apart is, 0...1.
+        case speakers(Double)
         /// Transcription stopped (the recording itself is safe on disk).
         case failed(any Error)
     }
@@ -58,9 +60,10 @@ public actor LiveRecording {
     private var finished = false
 
     /// Opens `recording` (state `.recording`) for recording or finishing. An existing journal and
-    /// audio are picked up from the last checkpoint.
+    /// audio are picked up from the last checkpoint. `config` replaces the mode's settings (for
+    /// measurements).
     public static func open(
-        _ recording: Recording, store: RecordingStore, engines: Engines, mode: Mode
+        _ recording: Recording, store: RecordingStore, engines: Engines, mode: Mode, config: CoreConfig? = nil
     ) async throws -> LiveRecording {
         let audio = try AppendableAudioFile(url: store.analysisURL(for: recording.id))
         let journalURL = store.journalURL(for: recording.id)
@@ -72,7 +75,8 @@ public actor LiveRecording {
             try Data().write(to: journalURL)
         }
         let host = try SessionHost(
-            asr: engines.asr, vad: engines.vad, config: mode == .record ? liveConfig() : importConfig(),
+            asr: engines.asr, vad: engines.vad, speakers: engines.speakers,
+            config: config ?? (mode == .record ? liveConfig() : importConfig()),
             source: audio, resume: resume,
             liveBacklogLimit: mode == .record ? liveBacklogLimit : nil)
         let journal = try FileHandle(forWritingTo: journalURL)
@@ -150,6 +154,8 @@ public actor LiveRecording {
         await worker?.value
         if let failure { throw failure }
         try await catchUp()
+        let output = output
+        await host.onSpeakerProgress { output.yield(.speakers($0)) }
         try await handle(host.finish())
         let transcript = await host.transcript()
         try await store.saveTranscript(transcript, for: recording.id)
