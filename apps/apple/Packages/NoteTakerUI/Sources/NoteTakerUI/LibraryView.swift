@@ -8,6 +8,9 @@ struct LibraryView: View {
     @State private var search = ""
     @State private var importing = false
     @State private var confirmDelete: Recording?
+    /// The recording being renamed from the sidebar, and the name typed so far.
+    @State private var renaming: Recording?
+    @State private var newTitle = ""
     @State private var dropTargeted = false
     @Environment(\.undoManager) private var undo
 
@@ -37,6 +40,13 @@ struct LibraryView: View {
                             live: model.active?.id == r.id ? model.active : nil)
                             .tag(r.id)
                             .contextMenu {
+                                Button {
+                                    newTitle = r.title
+                                    renaming = r
+                                } label: {
+                                    Text("Naam wijzigen…", bundle: .module)
+                                }
+                                .disabled(r.isDamaged == true)
                                 Button(role: .destructive) { confirmDelete = r } label: {
                                     Text("Verwijderen…", bundle: .module)
                                 }
@@ -172,6 +182,15 @@ struct LibraryView: View {
             } label: { Text("Verwijderen", bundle: .module) }
         } message: { _ in
             Text("De opname en het verslag gaan naar de prullenmand.", bundle: .module)
+        }
+        .alert(
+            Text("Naam wijzigen", bundle: .module),
+            isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
+            presenting: renaming
+        ) { r in
+            TextField(text: $newTitle) { Text("Naam van de opname", bundle: .module) }
+            Button { model.rename(r.id, to: newTitle, undo: undo) } label: { Text("Bewaren", bundle: .module) }
+            Button(role: .cancel) {} label: { Text("Annuleren", bundle: .module) }
         }
         .alert(Text("Notulist mag de microfoon niet gebruiken", bundle: .module), isPresented: $model.microphoneDenied) {
             Button { openMicrophoneSettings() } label: { Text("Systeeminstellingen openen", bundle: .module) }

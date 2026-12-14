@@ -35,6 +35,24 @@ struct RecordingStoreTests {
         #expect(await store.all().isEmpty)
     }
 
+    @Test func anImportKeepsATitleGivenMeanwhile() async throws {
+        let wav = try FileTranscriptionTests().writeWav(seconds: 4)
+        let store = RecordingStore(baseDirectory: base)
+        let added = try await store.add(copying: wav)
+        let renamed = try #require(try await store.rename(added.id, to: "Overleg"))
+        #expect(renamed.state == .importing && renamed.duration == added.duration)
+
+        var done: Recording?
+        for try await event in RecordingImport.run(added, store: store, engines: .fake) {
+            if case .finished(let r) = event { done = r }
+        }
+        #expect(done?.title == "Overleg" && done?.state == .ready)
+        #expect(await store.all().map(\.title) == ["Overleg"])
+
+        #expect(try await store.rename(UUID(), to: "Niets") == nil)
+        #expect(await store.all().count == 1)
+    }
+
     @Test func aFailedImportSaysWhy() async throws {
         let text = base.appendingPathComponent("in").appendingPathExtension("txt")
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)

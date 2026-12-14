@@ -27,7 +27,7 @@ public enum RecordingImport {
                     }
                     let audio = try MappedAudioFile(url: analysis)
                     recording.duration = audio.duration
-                    try await store.save(recording)
+                    recording = try await store.save(recording)
                     for try await event in FileTranscription.transcribe(
                         audio, asr: engines.asr, vad: engines.vad, speakers: engines.speakers,
                         config: config ?? importConfig().with(wordList: recording.wordList ?? [])) {
@@ -41,7 +41,7 @@ public enum RecordingImport {
                     }
                     recording.state = .ready
                     recording.failure = nil
-                    try await store.save(recording)
+                    recording = try await store.save(recording)
                     continuation.yield(.finished(recording))
                     continuation.finish()
                 } catch is CancellationError {
@@ -49,7 +49,7 @@ public enum RecordingImport {
                 } catch {
                     recording.state = .failed
                     recording.failure = error.localizedDescription
-                    try? await store.save(recording)
+                    recording = (try? await store.save(recording)) ?? recording
                     continuation.finish(throwing: error)
                 }
             }
