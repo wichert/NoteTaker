@@ -100,8 +100,9 @@ public final class MicrophoneCapture: @unchecked Sendable {
         state.withLockUnchecked { $0.converter = converter }
         // About 100 ms per callback at any device rate.
         let frames = AVAudioFrameCount(format.sampleRate / 10)
-        input.installTap(onBus: 0, bufferSize: frames, format: format) { [weak self] buffer, _ in
-            self?.process(buffer, mono: mono)
+        try input.installAudioTap(onBus: 0, bufferSize: frames, format: format) { [weak self] buffer, _ in
+            // The tap's buffer is read-only; the conversion below wants its own (100 ms, cheap).
+            self?.process(AVAudioPCMBuffer(copying: buffer), mono: mono)
         }
     }
 
