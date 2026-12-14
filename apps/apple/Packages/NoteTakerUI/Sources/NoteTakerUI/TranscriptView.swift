@@ -52,7 +52,8 @@ struct TranscriptView: View {
     }
 
     var body: some View {
-        let active = activeSentence()
+        let snippet = player?.snippet?.words
+        let active = snippet == nil ? activeSentence() : nil
         let firstWords = firstWords
         ScrollViewReader { proxy in
         ScrollView {
@@ -64,6 +65,7 @@ struct TranscriptView: View {
                         paragraph: paragraph, index: index, firstWord: first,
                         suggested: Set(suggested.filter { $0 >= first && $0 < first + count }.map { $0 - first }),
                         active: active?.0 == index ? active?.1 : nil,
+                        highlighted: snippet.flatMap { Self.part(of: $0, first: first, count: count) },
                         speaker: speakers == nil ? nil : paragraph.speaker.map { id in
                             ParagraphView.SpeakerInfo(
                                 id: id, name: speakers?.name(id) ?? "", named: speakers?.isNamed(id) ?? false)
@@ -88,6 +90,14 @@ struct TranscriptView: View {
             guard let reveal, let p = firstWords.lastIndex(where: { $0 <= reveal.word }) else { return }
             withAnimation { proxy.scrollTo(p, anchor: .center) }
         }
+        .onChange(of: player?.snippet) { _, snippet in
+            guard let word = snippet?.words.lowerBound, let p = firstWords.lastIndex(where: { $0 <= word })
+            else { return }
+            let count = paragraphs[p].sentences.reduce(0) { $0 + $1.words.count }
+            withAnimation {
+                proxy.scrollTo(p, anchor: UnitPoint(x: 0.5, y: Self.anchor(word - firstWords[p], of: count)))
+            }
+        }
         }
         .environment(\.openURL, OpenURLAction { url in
             guard let (p, s) = ParagraphView.position(url), p < paragraphs.count, s < paragraphs[p].sentences.count
@@ -95,6 +105,21 @@ struct TranscriptView: View {
             player?.play(from: paragraphs[p].sentences[s].start)
             return .handled
         })
+    }
+
+    /// Where to put a paragraph so that its word `word` (of `count`) is in view: a short one in
+    /// the middle, a long one as far down as the word is in it.
+    static func anchor(_ word: Int, of count: Int) -> Double {
+        guard count > 0 else { return 0.5 }
+        let at = Double(word) / Double(count)
+        return 0.5 + (at - 0.5) * min(1, Double(count) / 120)
+    }
+
+    /// The part of `words` (by place among all words) in the paragraph with words
+    /// `first..<first + count`, by place in that paragraph.
+    static func part(of words: Range<Int>, first: Int, count: Int) -> Range<Int>? {
+        let lo = max(words.lowerBound, first), hi = min(words.upperBound, first + count)
+        return lo < hi ? (lo - first)..<(hi - first) : nil
     }
 
     /// The last sentence that started at or before the play position.
@@ -125,6 +150,8 @@ struct ParagraphView: View, Equatable {
     /// Words with a suggestion, by place in the paragraph.
     var suggested: Set<Int> = []
     let active: Int?
+    /// Words being listened to (a suggestion's), by place in the paragraph.
+    var highlighted: Range<Int>?
     var speaker: SpeakerInfo?
     /// The other speakers, to give this paragraph to.
     var others: [(UInt32, String)] = []
@@ -137,7 +164,7 @@ struct ParagraphView: View, Equatable {
     /// The actions are left out: a view keeps the same ones.
     nonisolated static func == (a: ParagraphView, b: ParagraphView) -> Bool {
         a.paragraph == b.paragraph && a.index == b.index && a.firstWord == b.firstWord && a.active == b.active
-            && a.suggested == b.suggested
+            && a.suggested == b.suggested && a.highlighted == b.highlighted
             && a.speaker == b.speaker && (a.fix == nil) == (b.fix == nil) && (a.give == nil) == (b.give == nil)
             && a.others.map(\.0) == b.others.map(\.0) && a.others.map(\.1) == b.others.map(\.1)
     }
@@ -163,7 +190,8 @@ struct ParagraphView: View, Equatable {
             }
             #if os(macOS)
             ParagraphText(
-                paragraph: paragraph, firstWord: firstWord, suggested: suggested, active: active, play: play, fix: fix,
+                paragraph: paragraph, firstWord: firstWord, suggested: suggested, active: active,
+                highlighted: highlighted, play: play, fix: fix,
                 speakers: give.map { give in
                     ParagraphText.SpeakerChoice(
                         speakers: ((speaker.map { [($0.id, $0.name)] } ?? []) + others).sorted { $0.0 < $1.0 },
