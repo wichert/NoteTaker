@@ -674,6 +674,22 @@
         }
       }
     },
+    "Klik om de naam te wijzigen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klik om de naam te wijzigen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click to rename"
+          }
+        }
+      }
+    },
     "Naam": {
       "localizations": {
         "nl": {
@@ -738,6 +754,22 @@
         }
       }
     },
+    "Naam van de opname": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Naam van de opname"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording name"
+          }
+        }
+      }
+    },
     "Naam wijzigen": {
       "localizations": {
         "nl": {
@@ -750,6 +782,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rename"
+          }
+        }
+      }
+    },
+    "Naam wijzigen…": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Naam wijzigen…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename…"
           }
         }
       }

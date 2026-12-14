@@ -228,7 +228,7 @@ public actor LiveRecording {
         recording.duration = audio.duration
         recording.wordCount = Int(transcriptWordCount(transcript: transcript))
         recording.state = .ready
-        try await store.save(recording)
+        recording = try await store.save(recording)
         try? journal.close()
         try? FileManager.default.removeItem(at: store.journalURL(for: recording.id))
         updateStatus(level: 0)

@@ -42,7 +42,10 @@ struct AppModelTests {
         let transcript = try #require(await model.transcript(for: id))
         #expect(!transcript.segments.isEmpty)
 
-        await model.rename(id, to: "  Projectoverleg  ")
+        model.rename(id, to: "  Projectoverleg  ")
+        model.rename(id, to: "   ") // an empty name is not taken
+        #expect(model.recording(id)?.title == "Projectoverleg")
+        await model.saved()
         let reloaded = AppModel(store: RecordingStore(baseDirectory: base), models: .fake)
         await reloaded.start()
         #expect(reloaded.recordings.map(\.title) == ["Projectoverleg"])
@@ -113,6 +116,30 @@ struct RecordingTests {
         let transcript = try #require(await model.transcript(for: id))
         #expect(transcript.segments.allSatisfy { $0.status == .final })
         #expect(FileManager.default.fileExists(atPath: model.audioURL(for: done).path))
+    }
+
+    @Test func aRecordingRenamedWhileRecordingKeepsItsName() async throws {
+        let model = await model(.fake(speech, speed: 20))
+        await model.startRecording()
+        let id = try #require(model.active?.id)
+        let first = try #require(model.recording(id)?.title)
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        model.rename(id, to: "Weekoverleg", undo: undo)
+        undo.endUndoGrouping()
+        try await waitUntil { (model.active?.status.duration ?? 0) >= 5 }
+        await model.stopRecording()
+        #expect(model.recording(id)?.state == .ready)
+        #expect(model.recording(id)?.title == "Weekoverleg")
+        await model.saved()
+        #expect(await model.store.all().first { $0.id == id }?.title == "Weekoverleg")
+
+        undo.undo()
+        #expect(model.recording(id)?.title == first)
+        await model.saved()
+        let stored = try #require(await model.store.all().first { $0.id == id })
+        #expect(stored.title == first && stored.state == .ready)
     }
 
     @Test func pauseRecordsNothing() async throws {

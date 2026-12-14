@@ -288,12 +288,28 @@ public final class AppModel {
 
     public func recording(_ id: UUID) -> Recording? { recordings.first { $0.id == id } }
 
-    public func rename(_ id: UUID, to title: String) async {
+    /// Gives a recording another title, also while it is being recorded or imported. Shown at
+    /// once, saved in the order made, and undone in one step.
+    public func rename(_ id: UUID, to title: String, undo: UndoManager? = nil) {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, var r = recording(id), r.title != title else { return }
-        r.title = title
-        replace(r)
-        try? await store.save(r)
+        guard !title.isEmpty, let i = recordings.firstIndex(where: { $0.id == id }),
+              recordings[i].isDamaged != true, recordings[i].title != title else { return }
+        let old = recordings[i].title
+        recordings[i].title = title
+        let store = store, previous = saving
+        saving = Task { [weak self] in
+            await previous?.value
+            do {
+                try await store.rename(id, to: title)
+            } catch {
+                self?.saveFailed(error)
+            }
+        }
+        let action = String(localized: "Naam wijzigen", bundle: .module)
+        undo?.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated { model.rename(id, to: old, undo: undo) }
+        }
+        undo?.setActionName(action)
     }
 
     /// Moves the recording to the Trash (stopping its import first).
@@ -733,8 +749,13 @@ public final class AppModel {
         liveSegments[id] = nil
     }
 
+    /// Puts in what an import, a recording or the store returned. The title stays: a rename may
+    /// still be on its way to disk.
     private func replace(_ r: Recording) {
-        if let i = recordings.firstIndex(where: { $0.id == r.id }) { recordings[i] = r }
+        guard let i = recordings.firstIndex(where: { $0.id == r.id }) else { return }
+        var r = r
+        r.title = recordings[i].title
+        recordings[i] = r
     }
 
     static func describe(_ error: Error) -> String {

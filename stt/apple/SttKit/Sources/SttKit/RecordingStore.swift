@@ -133,7 +133,7 @@ public actor RecordingStore {
             id: id, title: file.deletingPathExtension().lastPathComponent, createdAt: min(created, now),
             importedAt: now, duration: 0, audioFileName: audioName, originalFileName: file.lastPathComponent,
             state: .importing, failure: nil, wordCount: 0, wordList: wordList.isEmpty ? nil : wordList)
-        try save(recording)
+        try write(recording)
         return recording
     }
 
@@ -148,7 +148,7 @@ public actor RecordingStore {
             id: id, title: title, createdAt: now, importedAt: now, duration: 0, audioFileName: "audio.m4a",
             originalFileName: "", state: .recording, failure: nil, wordCount: 0,
             wordList: wordList.isEmpty ? nil : wordList, source: source == .microphone ? nil : source)
-        try save(recording)
+        try write(recording)
         return recording
     }
 
@@ -173,8 +173,34 @@ public actor RecordingStore {
         try encoder.encode(lists).write(to: wordListsURL, options: .atomic)
     }
 
-    public func save(_ recording: Recording) throws {
-        guard recording.isDamaged != true else { return }
+    /// Writes `recording.json`. The title is the person's (``rename(_:to:)``): a save from an
+    /// import or a recording, which started with an older copy, keeps the title on disk.
+    /// Returns what was written.
+    @discardableResult
+    public func save(_ recording: Recording) throws -> Recording {
+        guard recording.isDamaged != true else { return recording }
+        var recording = recording
+        if let stored = stored(recording.id) { recording.title = stored.title }
+        try write(recording)
+        return recording
+    }
+
+    /// Gives a recording another title, and changes nothing else on disk. Returns nil for a
+    /// recording whose `recording.json` is missing or cannot be read (it is not overwritten).
+    @discardableResult
+    public func rename(_ id: UUID, to title: String) throws -> Recording? {
+        guard var recording = stored(id) else { return nil }
+        recording.title = title
+        try write(recording)
+        return recording
+    }
+
+    private func stored(_ id: UUID) -> Recording? {
+        guard let data = try? Data(contentsOf: metadataURL(for: id)) else { return nil }
+        return try? decoder.decode(Recording.self, from: data)
+    }
+
+    private func write(_ recording: Recording) throws {
         try encoder.encode(recording).write(to: metadataURL(for: recording.id), options: .atomic)
     }
 

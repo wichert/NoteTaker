@@ -6,7 +6,6 @@ struct RecordingDetailView: View {
     let model: AppModel
     let recording: Recording
     @State private var player: PlayerModel?
-    @State private var title = ""
     @State private var exporting: ExportFormat?
     /// The speaker being named, and the name typed so far.
     @State private var naming: UInt32?
@@ -39,8 +38,7 @@ struct RecordingDetailView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .navigationTitle($title)
-        .onChange(of: title) { _, new in rename(to: new) }
+        .navigationTitle(recording.title)
         .toolbar {
             if transcript != nil {
                 ToolbarItem { suggestionsButton }
@@ -63,7 +61,6 @@ struct RecordingDetailView: View {
             defaultFilename: recording.title
         ) { _ in exporting = nil }
         .task(id: recording.state) {
-            title = recording.title
             // A recording made here gets its playback file when it ends.
             if player == nil && recording.state != .recording {
                 player = PlayerModel(url: model.audioURL(for: recording), duration: recording.duration)
@@ -162,21 +159,29 @@ struct RecordingDetailView: View {
             })
     }
 
-    private func rename(to new: String) {
-        Task { await model.rename(recording.id, to: new) }
-    }
-
+    /// The title, which is changed by typing in it, and the facts.
     private var header: some View {
-        HStack(spacing: 6) {
-            Chip(Formatting.dayAndTime(recording.createdAt))
-            if recording.duration > 0 { Chip(Formatting.length(recording.duration)) }
-            if let transcript, recording.state == .ready {
-                Chip(String(localized: "\(Int(transcriptWordCount(transcript: transcript))) woorden", bundle: .module))
-                if transcript.speakers.count > 1 {
-                    Chip(String(localized: "\(transcript.speakers.count) sprekers", bundle: .module))
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            if recording.isDamaged == true {
+                Text("Onleesbare opname", bundle: .module).font(.title2.weight(.semibold))
+            } else {
+                CommitField(
+                    value: recording.title, prompt: Text("Naam van de opname", bundle: .module),
+                    font: .title2.weight(.semibold)
+                ) { model.rename(recording.id, to: $0, undo: undoManager) }
+                .help(Text("Klik om de naam te wijzigen", bundle: .module))
             }
-            Spacer()
+            HStack(spacing: 6) {
+                Chip(Formatting.dayAndTime(recording.createdAt))
+                if recording.duration > 0 { Chip(Formatting.length(recording.duration)) }
+                if let transcript, recording.state == .ready {
+                    Chip(String(localized: "\(Int(transcriptWordCount(transcript: transcript))) woorden", bundle: .module))
+                    if transcript.speakers.count > 1 {
+                        Chip(String(localized: "\(transcript.speakers.count) sprekers", bundle: .module))
+                    }
+                }
+                Spacer()
+            }
         }
     }
 
