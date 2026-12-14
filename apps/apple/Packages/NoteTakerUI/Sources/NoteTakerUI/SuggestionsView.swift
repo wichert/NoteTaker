@@ -31,7 +31,8 @@ struct SuggestionsView: View {
                 ForEach(suggestions, id: \.id) { suggestion in
                     SuggestionCard(
                         suggestion: suggestion,
-                        listen: player.map { player in { player.play(from: max(0, suggestion.start - 1)) } },
+                        playing: player?.isPlaying(suggestion.id) ?? false,
+                        listen: player.map { player in { player.listen(to: .init(suggestion)) } },
                         dismiss: {
                             Task { await model.dismissSuggestion(recording, suggestion: suggestion.id, undo: undoManager) }
                         },
@@ -51,6 +52,8 @@ struct SuggestionsView: View {
 
 private struct SuggestionCard: View {
     let suggestion: Suggestion
+    /// Its words are being listened to: the button stops them.
+    let playing: Bool
     let listen: (() -> Void)?
     let dismiss: () -> Void
     let accept: () -> Void
@@ -91,7 +94,11 @@ private struct SuggestionCard: View {
             HStack(spacing: 8) {
                 if let listen {
                     Button(action: listen) {
-                        Label { Text("Beluisteren", bundle: .module) } icon: { Image(systemName: "play.fill") }
+                        if playing {
+                            Label { Text("Stoppen", bundle: .module) } icon: { Image(systemName: "stop.fill") }
+                        } else {
+                            Label { Text("Beluisteren", bundle: .module) } icon: { Image(systemName: "play.fill") }
+                        }
                     }
                 }
                 Spacer()
@@ -103,5 +110,14 @@ private struct SuggestionCard: View {
         }
         .padding(12)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+extension PlayerModel.Snippet {
+    /// A suggestion's words and when they are said.
+    init(_ suggestion: Suggestion) {
+        self.init(
+            id: suggestion.id, words: Int(suggestion.first)..<Int(suggestion.first + suggestion.count),
+            start: suggestion.start, end: suggestion.end)
     }
 }

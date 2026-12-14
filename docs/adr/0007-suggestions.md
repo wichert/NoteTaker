@@ -45,8 +45,9 @@ So the model's output cannot be shown as is. A language model knows what reads w
   - See Results for the threshold.
 - **Stored in the transcript.** `Transcript.suggestions` holds what was kept, and `Transcript.dismissed` what a person ignored.
   - Both are left out of the JSON when empty, so older transcripts and the parity reference are unchanged.
-  - A stored suggestion is found again by its start time and old text, so edits elsewhere don't move it. One whose words changed or were edited no longer applies and is dropped.
+  - A stored suggestion is found again by its start time and old text, so edits elsewhere don't move it. One whose words changed or were edited no longer applies and is dropped: a person's fix on its words (`edit_words`) resolves it at once, without counting as ignored.
 - **Taking a suggestion over** (`accept_suggestion`) is a person's edit (`edit_words`), so its words are locked. **Ignoring one** (`dismiss_suggestion`) moves it to `dismissed`, and it is not made again.
+- **Listening to one** (Beluisteren) plays its words with a second around them and stops (`PlayerModel.listen`). The transcript scrolls to them and highlights them while they play; the button then says Stoppen, and starting another one stops the first.
 
 ### Hosts
 - SttKit has `protocol LanguageModel` with two implementations:

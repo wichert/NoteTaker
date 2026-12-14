@@ -769,7 +769,8 @@ impl Transcript {
         true
     }
 
-    fn prune_suggestions(&mut self) {
+    /// Forgets the suggestions that no longer apply (their words changed or were edited).
+    pub(crate) fn prune_suggestions(&mut self) {
         let words = self.words();
         let keep: Vec<bool> = self
             .suggestions
@@ -1070,6 +1071,31 @@ mod tests {
         );
         assert_eq!(verdict(&s, "grood"), "dismissed before");
         assert!(s.result().suggestions.is_empty());
+    }
+
+    #[test]
+    fn a_persons_fix_resolves_the_suggestions_it_touches() {
+        let t = transcript(&["de deadline van maar.", "het huis is grood.", "dat klopt."]);
+        let mut s = SuggestionSearch::new(t, vec![], pieces());
+        run(
+            &mut s,
+            &[r#"{"fixes":[{"old":"van maar","new":"van maart"},{"old":"grood","new":"groot"}]}"#],
+            false,
+        );
+        let mut t = s.result();
+        assert_eq!(t.suggestions().len(), 2);
+        // Only "maar." of "van maar.", written another way than suggested.
+        t.edit_words(3, 1, "mei.");
+        assert_eq!(t.suggestions().len(), 1);
+        assert_eq!(t.suggestions()[0].old_text, "grood.");
+        // Gone from the transcript too, not only hidden; nothing is dismissed.
+        assert_eq!(t.suggestions.len(), 1);
+        assert!(t.dismissed.is_empty());
+        // A fix next to a suggestion leaves it.
+        t.edit_words(6, 1, "erg");
+        assert_eq!(t.suggestions.len(), 1);
+        t.edit_words(7, 1, "groot.");
+        assert!(t.suggestions.is_empty());
     }
 
     #[test]

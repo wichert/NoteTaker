@@ -8,11 +8,27 @@ final class PlayerModel {
     private(set) var isPlaying = false
     /// Whether playback has been started at least once (only then is a sentence highlighted).
     private(set) var hasStarted = false
+    /// The snippet being listened to (a suggestion's words), until it ends or playback stops.
+    private(set) var snippet: Snippet?
     /// Length in seconds. Follows the recording; read from the file while that is still unknown.
     var duration: Double
     private let player: AVPlayer
     @ObservationIgnored private var observer: Any?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
+    @ObservationIgnored private var snippetObserver: Any?
+
+    /// A few words to listen to, with a little of what is said around them.
+    struct Snippet: Equatable {
+        /// Tells snippets apart (a suggestion's id).
+        let id: UInt32
+        /// The words, by place among all the transcript's words.
+        let words: Range<Int>
+        let start: Double
+        let end: Double
+
+        /// Seconds played before and after the words.
+        static let margin = 1.0
+    }
 
     init(url: URL, duration: Double) {
         self.duration = duration
@@ -25,7 +41,10 @@ final class PlayerModel {
         endObserver = NotificationCenter.default.addObserver(
             forName: AVPlayerItem.didPlayToEndTimeNotification, object: player.currentItem, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.isPlaying = false }
+            MainActor.assumeIsolated {
+                self?.isPlaying = false
+                self?.endSnippet()
+            }
         }
         if duration <= 0, let asset = player.currentItem?.asset {
             Task { [weak self] in
@@ -37,6 +56,7 @@ final class PlayerModel {
 
     isolated deinit {
         if let observer { player.removeTimeObserver(observer) }
+        if let snippetObserver { player.removeTimeObserver(snippetObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
     }
 
@@ -47,29 +67,70 @@ final class PlayerModel {
     }
 
     func toggle() {
+        endSnippet()
         if isPlaying {
             player.pause()
             isPlaying = false
         } else {
-            if duration > 0 && time >= duration - 0.05 { seek(to: 0) }
+            if duration > 0 && time >= duration - 0.05 { move(to: 0) }
             play()
         }
     }
 
     func play(from seconds: Double) {
-        seek(to: seconds)
+        endSnippet()
+        move(to: seconds)
         play()
     }
 
     func seek(to seconds: Double) {
-        let t = duration > 0 ? max(0, min(seconds, duration)) : max(0, seconds)
-        time = t
-        player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        endSnippet()
+        move(to: seconds)
     }
 
     func pause() {
+        endSnippet()
         player.pause()
         isPlaying = false
+    }
+
+    /// Whether this snippet is being listened to.
+    func isPlaying(_ id: UInt32) -> Bool { snippet?.id == id }
+
+    /// Plays a snippet and stops after it; for the snippet being played, stops it.
+    func listen(to snippet: Snippet) {
+        if isPlaying(snippet.id) {
+            pause()
+            return
+        }
+        endSnippet()
+        move(to: max(0, snippet.start - Snippet.margin))
+        // Crossed while playing, not by seeking.
+        let stop = CMTime(seconds: snippet.end + Snippet.margin, preferredTimescale: 600)
+        snippetObserver = player.addBoundaryTimeObserver(forTimes: [NSValue(time: stop)], queue: .main) {
+            [weak self] in
+            MainActor.assumeIsolated { self?.snippetEnded() }
+        }
+        self.snippet = snippet
+        play()
+    }
+
+    /// The snippet has been played to its end.
+    func snippetEnded() {
+        guard snippet != nil else { return }
+        pause()
+    }
+
+    private func endSnippet() {
+        if let snippetObserver { player.removeTimeObserver(snippetObserver) }
+        snippetObserver = nil
+        snippet = nil
+    }
+
+    private func move(to seconds: Double) {
+        let t = duration > 0 ? max(0, min(seconds, duration)) : max(0, seconds)
+        time = t
+        player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     private func play() {

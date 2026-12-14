@@ -79,7 +79,8 @@ impl Transcript {
     /// Replaces `count` words from word `first` with `text`, as a person's edit: the new words
     /// take the old ones' time and are marked edited. An empty `text` removes the words. The
     /// sentences around the edit are rebuilt (keeping their speakers); the rest stay as they are.
-    /// Returns false (and changes nothing) for a range outside the transcript.
+    /// Suggestions on the words it changes are resolved: forgotten, as the person has written
+    /// them. Returns false (and changes nothing) for a range outside the transcript.
     pub fn edit_words(&mut self, first: usize, count: usize, text: &str) -> bool {
         let at = positions(self);
         if count == 0 || first + count > at.len() {
@@ -124,6 +125,7 @@ impl Transcript {
             self.segments[g].sentences.splice(lo..=hi, rebuilt);
         }
         self.refresh_speakers();
+        self.prune_suggestions();
         true
     }
 

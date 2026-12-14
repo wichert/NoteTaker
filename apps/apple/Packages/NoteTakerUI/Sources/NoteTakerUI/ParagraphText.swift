@@ -14,6 +14,8 @@ struct ParagraphText: NSViewRepresentable {
     /// Words with a suggestion (by place in the paragraph): underlined with dots.
     var suggested: Set<Int> = []
     let active: Int?
+    /// Words being listened to (by place in the paragraph): highlighted.
+    var highlighted: Range<Int>?
     var play: ((Int) -> Void)?
     var fix: FixActions?
     var speakers: SpeakerChoice?
@@ -128,6 +130,13 @@ struct ParagraphText: NSViewRepresentable {
             if i == active {
                 out.addAttribute(.backgroundColor, value: NSColor.controlAccentColor.withAlphaComponent(0.18), range: range)
             }
+        }
+        if let highlighted, let first = ranges[safe: highlighted.lowerBound],
+            let last = ranges[safe: highlighted.upperBound - 1]
+        {
+            out.addAttribute(
+                .backgroundColor, value: NSColor.findHighlightColor.withAlphaComponent(0.6),
+                range: NSRange(location: first.location, length: NSMaxRange(last) - first.location))
         }
         return (out, ranges)
     }
@@ -246,5 +255,8 @@ struct ParagraphText: NSViewRepresentable {
             self.popover = popover
         }
     }
+}
+private extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }
 #endif
