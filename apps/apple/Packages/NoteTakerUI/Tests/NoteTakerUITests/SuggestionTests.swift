@@ -79,4 +79,28 @@ struct SuggestionTests {
         await model.saved()
         #expect(try await model.store.transcript(for: id) == model.transcripts[id])
     }
+
+    @Test func aPersonsFixResolvesTheSuggestion() async throws {
+        let llm = FakeLanguageModel(fixes: [("woordem", "woorden")])
+        let (model, id) = try await imported(llm)
+        try await idle(model)
+        try #require(fix.words(model, id).count >= 4)
+        try await misheard(model, id)
+        model.findSuggestions(id)
+        try await fix.waitUntil { model.suggesting == id || !Suggestions.list(model.transcripts[id]!).isEmpty }
+        try await idle(model)
+        try #require(Suggestions.list(try #require(model.transcripts[id])).count == 1)
+
+        // Written another way than suggested: the suggestion is gone, not ignored.
+        let undo = fix.undoManager()
+        await fix.step(undo) {
+            await model.applyFix(
+                id, edit: Edit(first: 2, count: 1, text: "worden.", wrong: "woordem", right: "worden"), undo: undo)
+        }
+        #expect(Suggestions.list(model.transcripts[id]!).isEmpty)
+        #expect(model.transcripts[id]?.suggestions.isEmpty == true)
+        #expect(model.transcripts[id]?.dismissed.isEmpty == true)
+        undo.undo()
+        #expect(Suggestions.list(model.transcripts[id]!).count == 1)
+    }
 }
