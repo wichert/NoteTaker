@@ -255,3 +255,24 @@ eval/crash/full-runs.sh                                # recordings on a small d
 ```
 
 The results, and what they mean for a base M1 with 8 GB, are in `docs/release/base-m1.md` and `docs/release/crash-safety.md`.
+
+## Meetings (ADR 0009)
+
+`apple-eval live --echo MS,DB` "records" a meeting heard through the Mac's speakers: the audio as the Mac plays it, mixed through `AudioMixer` with the microphone hearing it again MS later and DB quieter (default 40 ms, −12 dB). Compare its WER with a plain run (headphones).
+
+```bash
+$E live --tsv eval/data/fleurs-nl/test.tsv --audio-dir eval/data/fleurs-nl/test --speed 10 --out eval/results/meeting/live-plain.json
+$E live --tsv eval/data/fleurs-nl/test.tsv --audio-dir eval/data/fleurs-nl/test --speed 10 --echo 40,-12 --out eval/results/meeting/live-40_-12.json
+```
+
+`apple-eval macsound --seconds N [--out F.f32]` records N seconds of the Mac's sound through `SystemAudioCapture` and reports its loudness. macOS silently denies the permission to a bare command-line binary (it gets only silence), so run it as an app bundle:
+
+```bash
+mkdir -p /tmp/apple-eval.app/Contents/MacOS && cp $E /tmp/apple-eval.app/Contents/MacOS/
+cp apps/apple/Tools/apple-eval/Info.plist /tmp/apple-eval.app/Contents/
+/usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string apple-eval" /tmp/apple-eval.app/Contents/Info.plist
+codesign -s - -f /tmp/apple-eval.app
+open -W --stderr /tmp/macsound.log /tmp/apple-eval.app --args macsound --seconds 10 && cat /tmp/macsound.log
+```
+
+Results are in ADR 0009.

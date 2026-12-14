@@ -33,6 +33,22 @@
           }
         }
       }
+    },
+    "NSAudioCaptureUsageDescription": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notulist neemt het geluid van deze Mac op, zodat ook de anderen in een online vergadering worden uitgeschreven. Alles blijft op deze Mac."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note Taker records the sound of this Mac, so the others in an online meeting are transcribed too. Everything stays on this Mac."
+          }
+        }
+      }
     }
   }
 }

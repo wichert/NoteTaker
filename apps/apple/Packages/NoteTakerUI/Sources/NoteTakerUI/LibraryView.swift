@@ -96,6 +96,10 @@ struct LibraryView: View {
                     Button { Task { await model.startRecording() } } label: { Text("Opnemen", bundle: .module) }
                         .buttonStyle(.borderedProminent)
                         .disabled(!model.canRecord)
+                    Button { Task { await model.startRecording(meeting: true) } } label: {
+                        Text("Vergadering opnemen", bundle: .module)
+                    }
+                    .disabled(!model.canRecord)
                     Button { importing = true } label: { Text("Importeren…", bundle: .module) }
                 }
             } else {
@@ -118,6 +122,16 @@ struct LibraryView: View {
                     }
                     .help(Text("Een gesprek opnemen en uitschrijven", bundle: .module))
                     .keyboardShortcut("r", modifiers: .command)
+                    .disabled(!model.canRecord)
+                }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                if model.active == nil {
+                    Button { Task { await model.startRecording(meeting: true) } } label: {
+                        Label { Text("Vergadering opnemen", bundle: .module) } icon: { Image(systemName: "person.2.wave.2") }
+                    }
+                    .help(Text("Een online vergadering op deze Mac opnemen: je eigen stem en wat de anderen zeggen", bundle: .module))
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
                     .disabled(!model.canRecord)
                 }
             }
@@ -174,7 +188,7 @@ struct LibraryView: View {
             Text(model.saveError ?? "")
         }
         .alert(Text("Er is weinig ruimte op deze Mac", bundle: .module), isPresented: $model.lowSpaceWarning) {
-            Button { Task { await model.startRecording(anyway: true) } } label: { Text("Toch opnemen", bundle: .module) }
+            Button { Task { await model.startRecording(meeting: model.lowSpaceForMeeting, anyway: true) } } label: { Text("Toch opnemen", bundle: .module) }
             Button(role: .cancel) {} label: { Text("Annuleren", bundle: .module) }
         } message: {
             Text("Een opname van een uur heeft ongeveer 250 MB nodig. Maak ruimte vrij, of neem korter op.", bundle: .module)

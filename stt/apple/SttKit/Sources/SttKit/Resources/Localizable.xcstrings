@@ -49,6 +49,22 @@
           }
         }
       }
+    },
+    "Het geluid van deze Mac kan niet worden opgenomen.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Het geluid van deze Mac kan niet worden opgenomen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The sound of this Mac can't be recorded."
+          }
+        }
+      }
     }
   }
 }

@@ -60,6 +60,7 @@ if [ "$nested_failed" = 1 ]; then problems=$((problems + 1)); else ok "nested co
 [ -n "$(plist CFBundleShortVersionString)" ] && ok "version $(plist CFBundleShortVersionString) ($(plist CFBundleVersion))" || bad "no version"
 [ "$(plist CFBundleIdentifier)" = biz.simplon.notetaker ] && ok "bundle id" || bad "bundle id is $(plist CFBundleIdentifier)"
 [ -n "$(plist NSMicrophoneUsageDescription)" ] && ok "microphone prompt" || bad "no NSMicrophoneUsageDescription"
+[ -n "$(plist NSAudioCaptureUsageDescription)" ] && ok "Mac sound prompt" || bad "no NSAudioCaptureUsageDescription"
 if [ -d "$APP/Contents/Frameworks/Sparkle.framework" ]; then
   feed="$(plist SUFeedURL)"; key="$(plist SUPublicEDKey)"
   case "$feed" in https://*) ok "update feed $feed" ;; *) bad "SUFeedURL is not https: '$feed'" ;; esac

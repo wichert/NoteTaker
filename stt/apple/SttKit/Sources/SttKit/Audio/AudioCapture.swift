@@ -8,6 +8,12 @@ public protocol AudioCapture: Sendable {
     func pause()
     func resume() throws
     func stop()
+    /// For a meeting recording: whether any sound from the Mac has come in yet. Nil otherwise.
+    var macSoundHeard: Bool? { get }
+}
+
+extension AudioCapture {
+    public var macSoundHeard: Bool? { nil }
 }
 
 extension MicrophoneCapture: AudioCapture {}

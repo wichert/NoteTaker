@@ -7,6 +7,12 @@ let package = Package(
     platforms: [.macOS("27.0")],
     dependencies: [.package(path: "../../../../stt/apple/SttKit")],
     targets: [
-        .executableTarget(name: "apple-eval", dependencies: [.product(name: "SttKit", package: "SttKit")]),
+        .executableTarget(
+            name: "apple-eval", dependencies: [.product(name: "SttKit", package: "SttKit")],
+            // An embedded Info.plist, so macOS can ask to record the Mac's sound (`macsound`).
+            linkerSettings: [.unsafeFlags([
+                "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist",
+                "-Xlinker", Context.packageDirectory + "/Info.plist",
+            ])]),
     ]
 )

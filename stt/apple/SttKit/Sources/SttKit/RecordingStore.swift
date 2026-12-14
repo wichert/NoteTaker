@@ -12,6 +12,14 @@ public struct Recording: Codable, Identifiable, Sendable, Hashable {
         case failed
     }
 
+    /// Where a recording made in the app gets its sound.
+    public enum Source: String, Codable, Sendable {
+        /// The microphone only.
+        case microphone
+        /// An online meeting on this Mac: the microphone and the sound the Mac plays, mixed.
+        case meeting
+    }
+
     public let id: UUID
     public var title: String
     /// When the audio was made (the file's creation date), or imported.
@@ -31,6 +39,9 @@ public struct Recording: Codable, Identifiable, Sendable, Hashable {
     /// The word list it is transcribed with: the lists in use when it was made. Kept, so an
     /// interrupted recording or import goes on with the same words.
     public var wordList: [WordListTerm]?
+    /// For a recording made in the app: where its sound comes from. Missing means the microphone
+    /// (and for imports, nothing).
+    public var source: Source? = nil
     /// `recording.json` could not be read: this stands in for it, so the recording stays in the
     /// library (to delete it, or to look at its folder). Never saved.
     public var isDamaged: Bool? = nil
@@ -127,14 +138,16 @@ public actor RecordingStore {
     }
 
     /// A new, empty recording to record into.
-    public func addRecording(title: String, wordList: [WordListTerm] = [], now: Date = .now) throws -> Recording {
+    public func addRecording(
+        title: String, wordList: [WordListTerm] = [], source: Recording.Source = .microphone, now: Date = .now
+    ) throws -> Recording {
         let id = UUID()
         try FileManager.default.createDirectory(at: folder(for: id), withIntermediateDirectories: true)
         let now = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))
         let recording = Recording(
             id: id, title: title, createdAt: now, importedAt: now, duration: 0, audioFileName: "audio.m4a",
             originalFileName: "", state: .recording, failure: nil, wordCount: 0,
-            wordList: wordList.isEmpty ? nil : wordList)
+            wordList: wordList.isEmpty ? nil : wordList, source: source == .microphone ? nil : source)
         try save(recording)
         return recording
     }

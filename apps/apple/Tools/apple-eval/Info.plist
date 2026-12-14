@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Linked into the binary (Package.swift), so macOS can ask for permission to record the Mac's
+     sound (`apple-eval macsound`). Without it the tap only delivers silence. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>biz.simplon.notetaker.apple-eval</string>
+	<key>CFBundleName</key>
+	<string>apple-eval</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>apple-eval records the sound of this Mac to check meeting recordings.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>apple-eval records the microphone to check meeting recordings.</string>
+</dict>
+</plist>

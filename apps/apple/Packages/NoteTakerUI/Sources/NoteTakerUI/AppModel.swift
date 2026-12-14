@@ -27,16 +27,34 @@ public struct ModelProvider: Sendable {
     }
 }
 
-/// Where recordings get their audio. `.microphone` is the Mac's input; tests play samples instead.
+/// Where recordings get their audio. `.microphone` is the Mac's input (and for a meeting, also
+/// the sound the Mac plays); tests play samples instead.
 public struct AudioInput: Sendable {
     public var permission: @Sendable () -> MicrophoneCapture.Permission
     public var requestPermission: @Sendable () async -> Bool
     public var makeCapture: @Sendable () -> any AudioCapture
+    /// For an online meeting on this Mac (``Recording/Source/meeting``).
+    public var makeMeetingCapture: @Sendable () -> any AudioCapture
+
+    /// Without `makeMeetingCapture`, a meeting is `makeCapture`'s audio with a silent Mac.
+    public init(
+        permission: @escaping @Sendable () -> MicrophoneCapture.Permission,
+        requestPermission: @escaping @Sendable () async -> Bool,
+        makeCapture: @escaping @Sendable () -> any AudioCapture,
+        makeMeetingCapture: (@Sendable () -> any AudioCapture)? = nil
+    ) {
+        self.permission = permission
+        self.requestPermission = requestPermission
+        self.makeCapture = makeCapture
+        self.makeMeetingCapture = makeMeetingCapture
+            ?? { MeetingCapture(microphone: makeCapture(), system: FakeAudioCapture(samples: [])) }
+    }
 
     public static let microphone = AudioInput(
         permission: { MicrophoneCapture.permission },
         requestPermission: { await MicrophoneCapture.requestPermission() },
-        makeCapture: { MicrophoneCapture() })
+        makeCapture: { MicrophoneCapture() },
+        makeMeetingCapture: { MeetingCapture() })
 
     /// Plays `samples` as the "microphone", then silence until stopped.
     public static func fake(_ samples: [Float], speed: Double = .infinity, permitted: Bool = true) -> AudioInput {
@@ -54,6 +72,13 @@ public struct ActiveRecording: Equatable, Sendable {
     /// Final and live text by segment id.
     public var segments: [UInt64: Segment] = [:]
     public var isPaused = false
+    /// An online meeting: the microphone and the Mac's sound.
+    public var isMeeting = false
+    /// For a meeting: whether any sound from the Mac has come in yet.
+    public var macSoundHeard: Bool?
+    /// A meeting that has gone on for a while without any sound from the Mac: most likely the
+    /// permission to record it is missing.
+    public var hearsNothingFromTheMac: Bool { isMeeting && macSoundHeard == false && status.duration >= 30 }
     /// Stop was pressed: the last words are being transcribed.
     public var isStopping = false
     /// After Stop: how far telling the speakers apart is, 0...1.
@@ -98,6 +123,8 @@ public final class AppModel {
     /// Recording was asked for with little room left on the Mac: ask first
     /// (``startRecording(now:anyway:)`` with `anyway`).
     public var lowSpaceWarning = false
+    /// What ``lowSpaceWarning`` was about: a meeting or a plain recording.
+    public private(set) var lowSpaceForMeeting = false
     /// Another copy of the app has this library open: this one shows only a message.
     public private(set) var libraryInUse = false
     /// A change could not be saved (the disk is full, for one), for an alert.
@@ -409,14 +436,19 @@ public final class AppModel {
         recording.state == .recording && active?.id != recording.id && !queue.contains(recording.id)
     }
 
-    /// Starts a new recording from the microphone. With little room left on the Mac it asks first
+    /// Starts a new recording from the microphone, or with `meeting` an online meeting on this Mac
+    /// (the microphone and the Mac's sound). With little room left on the Mac it asks first
     /// (``lowSpaceWarning``); `anyway` is the answer.
-    public func startRecording(now: Date = .now, anyway: Bool = false) async {
+    public func startRecording(meeting: Bool = false, now: Date = .now, anyway: Bool = false) async {
+        lowSpaceForMeeting = meeting
         guard canRecord, roomToRecord(anyway: anyway), await microphoneAllowed() else { return }
         do {
-            let title = String(
-                localized: "Opname \(now.formatted(.dateTime.day().month().hour().minute()))", bundle: .module)
-            let recording = try await store.addRecording(title: title, wordList: wordListInUse, now: now)
+            let when = now.formatted(.dateTime.day().month().hour().minute())
+            let title = meeting
+                ? String(localized: "Vergadering \(when)", bundle: .module)
+                : String(localized: "Opname \(when)", bundle: .module)
+            let recording = try await store.addRecording(
+                title: title, wordList: wordListInUse, source: meeting ? .meeting : .microphone, now: now)
             recordings.insert(recording, at: 0)
             selection = recording.id
             try await record(recording)
@@ -506,13 +538,14 @@ public final class AppModel {
 
     private func record(_ recording: Recording) async throws {
         let id = recording.id
-        active = ActiveRecording(id: id)
+        let meeting = recording.source == .meeting
+        active = ActiveRecording(id: id, isMeeting: meeting)
         let engines = try await readyEngines()
         let session = try await LiveRecording.open(
             recording, store: store, engines: engines, mode: .record, space: space)
         self.session = session
         for segment in await session.transcript().segments { active?.segments[segment.id] = segment }
-        let capture = input.makeCapture()
+        let capture = meeting ? input.makeMeetingCapture() : input.makeCapture()
         let stream = try capture.start()
         self.capture = capture
         eventTask = Task {
@@ -533,7 +566,9 @@ public final class AppModel {
 
     private func apply(_ event: LiveRecording.Event) {
         switch event {
-        case .status(let status): active?.status = status
+        case .status(let status):
+            active?.status = status
+            if active?.isMeeting == true { active?.macSoundHeard = capture?.macSoundHeard }
         case .speakers(let p): active?.speakerProgress = p
         case .transcript(.speakersUpdated): break
         case .transcript(.updated(let segment)), .transcript(.finalized(let segment)):
