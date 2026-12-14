@@ -4,7 +4,8 @@ import SttKit
 import SwiftUI
 
 /// A paragraph's sentences as selectable text: a click plays a sentence, the sentence being
-/// played is highlighted, and selected words can be fixed ("Verbeteren…" in the context menu).
+/// played is highlighted, and selected words can be fixed ("Verbeteren…" in the context menu) or
+/// given to another speaker ("Spreker kiezen").
 /// AppKit, because SwiftUI's selectable `Text` does not say what is selected.
 struct ParagraphText: NSViewRepresentable {
     let paragraph: Paragraph
@@ -15,6 +16,17 @@ struct ParagraphText: NSViewRepresentable {
     let active: Int?
     var play: ((Int) -> Void)?
     var fix: FixActions?
+    var speakers: SpeakerChoice?
+
+    /// The speakers selected words can be given to.
+    struct SpeakerChoice {
+        /// Everyone, by number, with the name shown.
+        let speakers: [(UInt32, String)]
+        /// The paragraph's speaker.
+        let current: UInt32?
+        /// Gives words (first, count, by place among all words) to a speaker, or to a new one (`nil`).
+        let give: (UInt32, UInt32, UInt32?) -> Void
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -154,14 +166,50 @@ struct ParagraphText: NSViewRepresentable {
             for item in menu.items where item.action.map(NSStringFromSelector)?.contains("Link") == true {
                 menu.removeItem(item)
             }
-            guard parent?.fix != nil, request(for: view.selectedRange()) != nil else { return menu }
-            let item = NSMenuItem(
-                title: String(localized: "Verbeteren…", bundle: .module), action: #selector(fixSelection),
-                keyEquivalent: "")
-            item.target = self
-            menu.insertItem(item, at: 0)
-            menu.insertItem(.separator(), at: 1)
+            guard request(for: view.selectedRange()) != nil else { return menu }
+            var at = 0
+            if parent?.fix != nil {
+                let item = NSMenuItem(
+                    title: String(localized: "Verbeteren…", bundle: .module), action: #selector(fixSelection),
+                    keyEquivalent: "")
+                item.target = self
+                menu.insertItem(item, at: at)
+                at += 1
+            }
+            if let choice = parent?.speakers {
+                menu.insertItem(speakerItem(choice), at: at)
+                at += 1
+            }
+            if at > 0 { menu.insertItem(.separator(), at: at) }
             return menu
+        }
+
+        /// "Spreker kiezen ▸ Anna ✓ / Spreker 2 / Nieuwe spreker".
+        private func speakerItem(_ choice: SpeakerChoice) -> NSMenuItem {
+            let submenu = NSMenu()
+            for (id, name) in choice.speakers {
+                let item = NSMenuItem(title: name, action: #selector(giveSelection(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = id
+                item.state = id == choice.current ? .on : .off
+                submenu.addItem(item)
+            }
+            if !choice.speakers.isEmpty { submenu.addItem(.separator()) }
+            let new = NSMenuItem(
+                title: String(localized: "Nieuwe spreker", bundle: .module), action: #selector(giveSelection(_:)),
+                keyEquivalent: "")
+            new.target = self
+            submenu.addItem(new)
+            let item = NSMenuItem(title: String(localized: "Spreker kiezen", bundle: .module), action: nil, keyEquivalent: "")
+            item.submenu = submenu
+            return item
+        }
+
+        @objc func giveSelection(_ sender: NSMenuItem) {
+            guard let view, let choice = parent?.speakers, let request = request(for: view.selectedRange()) else { return }
+            let speaker = sender.representedObject as? UInt32
+            if let speaker, speaker == choice.current { return }
+            choice.give(request.first, request.count, speaker)
         }
 
         /// The words a selection touches.

@@ -834,6 +834,23 @@
         }
       }
     },
+    "Spreker kiezen": {
+      "comment": "Context menu item for selected words: give them to another speaker",
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spreker kiezen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select Speaker"
+          }
+        }
+      }
+    },
     "Nieuwe woordenlijst": {
       "localizations": {
         "nl": {
