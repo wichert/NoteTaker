@@ -253,4 +253,28 @@ struct SpeakerTests {
         undo.undo()
         #expect(!speakers(model, id).contains(4))
     }
+
+    @Test func selectedWordsCanGoToSomeoneElse() async throws {
+        let (model, id) = try await recorded()
+        let t = try #require(await model.transcript(for: id))
+        let before = t.segments.flatMap(\.sentences).flatMap { s in s.words.map { (s.speaker, $0) } }
+        // A word in the middle of what one person says, to someone else.
+        let i = try #require(before.indices.dropFirst().dropLast().first {
+            before[$0 - 1].0 == before[$0].0 && before[$0].0 == before[$0 + 1].0
+        })
+        let own = before[i].0
+        let other = try #require(t.speakers.first { $0.id != own }?.id)
+        let undo = undoManager()
+        await step(undo) { await model.giveWords(id, first: UInt32(i), count: 1, to: other, undo: undo) }
+        let changed = try #require(model.transcripts[id])
+        let after = changed.segments.flatMap(\.sentences).flatMap { s in s.words.map { (s.speaker, $0) } }
+        // The same words; only that one is someone else's, in a paragraph of its own.
+        #expect(after.map(\.1) == before.map(\.1))
+        #expect(after.map(\.0) == before.indices.map { $0 == i ? other : before[$0].0 })
+        #expect(transcriptParagraphs(transcript: changed).count == transcriptParagraphs(transcript: t).count + 2)
+        await model.saved()
+        #expect(try await model.store.transcript(for: id) == changed)
+        undo.undo()
+        #expect(model.transcripts[id] == t)
+    }
 }

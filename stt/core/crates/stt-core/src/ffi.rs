@@ -168,6 +168,19 @@ pub fn transcript_set_speaker(
     transcript
 }
 
+/// Gives `count` words from word `first` to `speaker`, or to a new speaker (`None`), splitting
+/// sentences where needed. Unchanged for a range outside the transcript.
+#[uniffi::export]
+pub fn transcript_give_words(
+    mut transcript: Transcript,
+    first: u32,
+    count: u32,
+    speaker: Option<u32>,
+) -> Transcript {
+    transcript.give_words(first as usize, count as usize, speaker);
+    transcript
+}
+
 #[uniffi::export]
 pub fn export_file_extension(format: ExportFormat) -> String {
     format.file_extension().to_string()

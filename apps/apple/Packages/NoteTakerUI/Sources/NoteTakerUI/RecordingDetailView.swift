@@ -156,6 +156,9 @@ struct RecordingDetailView: View {
             rename: { askName($0) },
             move: { paragraph, speaker in
                 Task { await model.setSpeaker(id, of: paragraph, to: speaker, undo: undo) }
+            },
+            give: { first, count, speaker in
+                Task { await model.giveWords(id, first: first, count: count, to: speaker, undo: undo) }
             })
     }
 

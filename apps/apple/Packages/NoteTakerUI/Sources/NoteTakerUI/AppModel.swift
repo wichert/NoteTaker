@@ -353,6 +353,14 @@ public final class AppModel {
         }
     }
 
+    /// Gives selected words (by place among all words) to another speaker, or to a new one
+    /// (`nil`): where they start or end inside a sentence, it is split.
+    public func giveWords(_ id: UUID, first: UInt32, count: UInt32, to speaker: UInt32?, undo: UndoManager? = nil) async {
+        await edit(id, undo: undo, action: String(localized: "Andere spreker", bundle: .module)) {
+            transcriptGiveWords(transcript: $0, first: first, count: count, speaker: speaker)
+        }
+    }
+
     /// Changes a stored transcript, saves it, and makes the change undoable.
     private func edit(_ id: UUID, undo: UndoManager?, action: String, _ change: (Transcript) -> Transcript) async {
         guard let old = await transcript(for: id) else { return }

@@ -9,6 +9,9 @@ struct SpeakerActions {
     var rename: ((UInt32) -> Void)?
     /// Give the paragraph to this speaker, or to a new one (`nil`).
     var move: ((Paragraph, UInt32?) -> Void)?
+    /// Give selected words (first, count, by place among all words) to this speaker, or to a new
+    /// one (`nil`).
+    var give: ((UInt32, UInt32, UInt32?) -> Void)?
 
     func name(_ id: UInt32) -> String { AppModel.speakerName(id, in: transcript) }
     func isNamed(_ id: UInt32) -> Bool { transcript.speakers.first { $0.id == id }?.name != nil }
@@ -70,7 +73,8 @@ struct TranscriptView: View {
                         rename: speakers?.rename,
                         move: speakers?.move.map { move in { move(paragraph, $0) } },
                         play: player.map { player in { player.play(from: paragraph.sentences[$0].start) } },
-                        fix: fix
+                        fix: fix,
+                        give: speakers?.give
                     )
                     .equatable()
                     .id(index)
@@ -128,12 +132,13 @@ struct ParagraphView: View, Equatable {
     var move: ((UInt32?) -> Void)?
     var play: ((Int) -> Void)?
     var fix: FixActions?
+    var give: ((UInt32, UInt32, UInt32?) -> Void)?
 
     /// The actions are left out: a view keeps the same ones.
     nonisolated static func == (a: ParagraphView, b: ParagraphView) -> Bool {
         a.paragraph == b.paragraph && a.index == b.index && a.firstWord == b.firstWord && a.active == b.active
             && a.suggested == b.suggested
-            && a.speaker == b.speaker && (a.fix == nil) == (b.fix == nil)
+            && a.speaker == b.speaker && (a.fix == nil) == (b.fix == nil) && (a.give == nil) == (b.give == nil)
             && a.others.map(\.0) == b.others.map(\.0) && a.others.map(\.1) == b.others.map(\.1)
     }
 
@@ -158,7 +163,12 @@ struct ParagraphView: View, Equatable {
             }
             #if os(macOS)
             ParagraphText(
-                paragraph: paragraph, firstWord: firstWord, suggested: suggested, active: active, play: play, fix: fix)
+                paragraph: paragraph, firstWord: firstWord, suggested: suggested, active: active, play: play, fix: fix,
+                speakers: give.map { give in
+                    ParagraphText.SpeakerChoice(
+                        speakers: ((speaker.map { [($0.id, $0.name)] } ?? []) + others).sorted { $0.0 < $1.0 },
+                        current: speaker?.id, give: give)
+                })
             #else
             Text(attributed)
                 .font(.body)

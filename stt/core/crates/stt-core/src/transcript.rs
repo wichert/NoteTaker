@@ -212,6 +212,75 @@ impl Transcript {
         }
         self.refresh_speakers();
     }
+
+    /// Gives words `first..first + count` (by place among all words, as in
+    /// [`Transcript::edit_words`]) to `speaker`, or to a new speaker (`None`). A sentence the
+    /// words cover only partly is split where they start and end, so they can be a paragraph of
+    /// their own. If nobody has a speaker yet, the other words first become one speaker's, so the
+    /// recording then has two. Returns false (and changes nothing) for a range outside the
+    /// transcript.
+    pub fn give_words(&mut self, first: usize, count: usize, speaker: Option<u32>) -> bool {
+        let at = crate::corrections::positions(self);
+        if count == 0 || first + count > at.len() {
+            return false;
+        }
+        let nobody = self
+            .segments
+            .iter()
+            .flat_map(|s| &s.sentences)
+            .all(|s| s.speaker.is_none());
+        if nobody && speaker.is_none() {
+            let everyone = self.new_speaker_id();
+            for sentence in self.segments.iter_mut().flat_map(|s| &mut s.sentences) {
+                sentence.speaker = Some(everyone);
+            }
+            self.refresh_speakers();
+        }
+        let speaker = speaker.unwrap_or_else(|| self.new_speaker_id());
+        let (from, to) = (at[first], at[first + count - 1]);
+        // Back to front, so the places of the sentences still to do stay the same.
+        for g in (from.0..=to.0).rev() {
+            let sentences = &mut self.segments[g].sentences;
+            let lo = if g == from.0 { from.1 } else { 0 };
+            let hi = if g == to.0 { to.1 } else { sentences.len() - 1 };
+            for s in (lo..=hi).rev() {
+                let sentence = &sentences[s];
+                if sentence.speaker == Some(speaker) {
+                    continue;
+                }
+                let start = if (g, s) == (from.0, from.1) {
+                    from.2
+                } else {
+                    0
+                };
+                let end = if (g, s) == (to.0, to.1) {
+                    to.2 + 1
+                } else {
+                    sentence.words.len()
+                };
+                let mut parts = Vec::new();
+                for (range, who) in [
+                    (0..start, sentence.speaker),
+                    (start..end, Some(speaker)),
+                    (end..sentence.words.len(), sentence.speaker),
+                ] {
+                    if !range.is_empty() {
+                        let mut part = crate::text::make_sentence(sentence.words[range].to_vec());
+                        part.speaker = who;
+                        parts.push(part);
+                    }
+                }
+                if let [only] = parts.as_slice() {
+                    // Not split: keep the sentence as it was (its text and times).
+                    sentences[s].speaker = only.speaker;
+                } else {
+                    sentences.splice(s..=s, parts);
+                }
+            }
+        }
+        self.refresh_speakers();
+        true
+    }
 }
 
 #[cfg(test)]
@@ -365,5 +434,113 @@ pub(crate) mod tests {
         t.rename_speaker(1, "");
         assert_eq!(t.speaker_label(1, "Spreker {}"), "Spreker 1");
         assert_eq!(Transcript::from_json(&t.to_json()).unwrap(), t);
+    }
+
+    /// (speaker, text) of every paragraph.
+    fn said(t: &Transcript) -> Vec<(Option<u32>, String)> {
+        t.paragraphs()
+            .iter()
+            .map(|p| {
+                let words: Vec<&str> = p
+                    .sentences
+                    .iter()
+                    .flat_map(|s| &s.words)
+                    .map(|w| w.text.as_str())
+                    .collect();
+                (p.speaker, words.join(" "))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn giving_words_in_a_sentence_to_another_speaker_splits_it() {
+        let mut t = with_speakers();
+        let words = t.words();
+        // "met de" in "We beginnen met de planning." (words 4 and 5).
+        assert!(t.give_words(4, 2, Some(2)));
+        assert_eq!(
+            said(&t),
+            vec![
+                (Some(1), "Goedemorgen allemaal. We beginnen".into()),
+                (Some(2), "met de".into()),
+                (Some(1), "planning.".into()),
+                (Some(2), "Daarna het budget.".into()),
+                (Some(1), "Na de pauze verder.".into()),
+            ]
+        );
+        // The words themselves, their places and times stay the same.
+        assert_eq!(t.words(), words);
+        let split = &t.segments[0].sentences;
+        assert_eq!(split.len(), 4);
+        assert_eq!(
+            (split[2].text.as_str(), split[2].start),
+            ("met de", words[4].start)
+        );
+        assert_eq!(split[2].end, words[5].end);
+        // The sentence before is untouched.
+        assert_eq!(split[0], with_speakers().segments[0].sentences[0]);
+        assert_eq!(Transcript::from_json(&t.to_json()).unwrap(), t);
+    }
+
+    #[test]
+    fn giving_words_across_sentences_and_segments() {
+        let mut t = with_speakers();
+        // "planning." to "Daarna": the end of segment 1 and the start of segment 2, to someone new.
+        assert!(t.give_words(6, 2, None));
+        assert_eq!(
+            said(&t),
+            vec![
+                (Some(1), "Goedemorgen allemaal. We beginnen met de".into()),
+                (Some(3), "planning. Daarna".into()),
+                (Some(2), "het budget.".into()),
+                (Some(1), "Na de pauze verder.".into()),
+            ]
+        );
+        assert_eq!(
+            t.speakers.iter().map(|s| s.id).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        // Whole sentences keep their text and are not split.
+        let mut t = with_speakers();
+        assert!(t.give_words(2, 6, Some(2)));
+        assert_eq!(t.segments[0].sentences.len(), 2);
+        assert_eq!(t.segments[1].sentences.len(), 1);
+        assert_eq!(
+            said(&t)[..2],
+            [
+                (Some(1), "Goedemorgen allemaal.".into()),
+                (
+                    Some(2),
+                    "We beginnen met de planning. Daarna het budget.".into()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn giving_words_when_nobody_has_a_speaker_makes_two() {
+        let mut t = sample();
+        assert!(t.give_words(7, 3, None));
+        assert_eq!(
+            said(&t),
+            vec![
+                (
+                    Some(1),
+                    "Goedemorgen allemaal. We beginnen met de planning.".into()
+                ),
+                (Some(2), "Daarna het budget.".into()),
+                (Some(1), "Na de pauze verder.".into()),
+            ]
+        );
+        assert_eq!(t.speakers.len(), 2);
+    }
+
+    #[test]
+    fn giving_words_outside_the_transcript_changes_nothing() {
+        let mut t = with_speakers();
+        let n = t.words().len();
+        assert!(!t.give_words(n - 1, 2, Some(2)));
+        assert!(!t.give_words(0, 0, None));
+        assert_eq!(t, with_speakers());
     }
 }
