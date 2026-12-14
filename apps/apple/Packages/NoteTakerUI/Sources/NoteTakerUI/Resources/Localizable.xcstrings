@@ -2555,6 +2555,102 @@
           }
         }
       }
+    },
+    "Vergadering %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vergadering %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meeting %@"
+          }
+        }
+      }
+    },
+    "Vergadering opnemen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vergadering opnemen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record meeting"
+          }
+        }
+      }
+    },
+    "Een online vergadering op deze Mac opnemen: je eigen stem en wat de anderen zeggen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een online vergadering op deze Mac opnemen: je eigen stem en wat de anderen zeggen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record an online meeting on this Mac: your own voice and what the others say"
+          }
+        }
+      }
+    },
+    "De anderen in de vergadering zijn nog niet te horen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De anderen in de vergadering zijn nog niet te horen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The others in the meeting can't be heard yet"
+          }
+        }
+      }
+    },
+    "Zet Notulist aan bij Privacy en beveiliging › Scherm- en systeemaudio-opname. Je eigen stem wordt wel opgenomen.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zet Notulist aan bij Privacy en beveiliging › Scherm- en systeemaudio-opname. Je eigen stem wordt wel opgenomen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Note Taker in Privacy & Security › Screen & System Audio Recording. Your own voice is being recorded."
+          }
+        }
+      }
+    },
+    "Met een koptelefoon wordt de tekst beter.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Met een koptelefoon wordt de tekst beter."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Headphones give a better transcript."
+          }
+        }
+      }
     }
   }
 }

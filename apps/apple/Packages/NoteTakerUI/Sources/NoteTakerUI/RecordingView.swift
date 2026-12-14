@@ -13,6 +13,7 @@ struct RecordingView: View {
             controls
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
+            if active.isMeeting { meetingNote }
             Divider()
             LiveTranscript(segments: active.orderedSegments)
             Divider()
@@ -25,6 +26,44 @@ struct RecordingView: View {
             levels.removeFirst()
             levels.append(active.isPaused ? 0 : status.level)
         }
+    }
+
+    /// For a meeting: a tip, or a hint when nothing is heard from the Mac.
+    @ViewBuilder private var meetingNote: some View {
+        Divider()
+        if active.hearsNothingFromTheMac {
+            HStack(spacing: 10) {
+                Image(systemName: "speaker.slash").foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("De anderen in de vergadering zijn nog niet te horen", bundle: .module)
+                        .font(.callout.weight(.semibold))
+                    Text("Zet Notulist aan bij Privacy en beveiliging › Scherm- en systeemaudio-opname. Je eigen stem wordt wel opgenomen.", bundle: .module)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button { openSoundSettings() } label: { Text("Systeeminstellingen openen", bundle: .module) }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
+        } else {
+            Label { Text("Met een koptelefoon wordt de tekst beter.", bundle: .module) } icon: {
+                Image(systemName: "headphones")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 6)
+        }
+    }
+
+    private func openSoundSettings() {
+        #if os(macOS)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+        #endif
     }
 
     private var controls: some View {

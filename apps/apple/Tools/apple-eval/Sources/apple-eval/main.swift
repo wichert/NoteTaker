@@ -14,6 +14,12 @@
 //       the free-space check, so recording goes on until a write fails. With --kill-after,
 //       the process kills itself (SIGKILL) after that many seconds of audio, leaving the
 //       recording in --store as a crash would.
+//       With --echo MS[,DB] (default 40 ms, -12 dB) the audio is a meeting heard through the
+//       Mac's speakers: the Mac's sound mixed (AudioMixer) with the microphone hearing it again
+//       MS later and DB quieter. Compare its WER with a plain run (ADR 0009).
+//   apple-eval macsound --seconds N [--out F.f32]
+//       Records N seconds of the sound this Mac plays (SystemAudioCapture), as a meeting
+//       recording would, and reports its loudness; with --out also writes the 16 kHz samples.
 //   apple-eval resume --tsv T --audio-dir D --out O.json --store DIR [--finish] [--speed 1]
 //       Picks up the recording a killed `live` run left in --store, as the app does after a
 //       relaunch: records the rest of the audio into it, or with --finish only finishes it.
@@ -277,6 +283,23 @@ func systemUsedMB() -> Double {
     return pages * Double(sysconf(_SC_PAGESIZE)) / 1_048_576
 }
 
+/// A meeting heard through the Mac's speakers: `audio` as the Mac plays it, mixed with the
+/// microphone hearing it again `delayMs` later and `db` quieter, the way ``MeetingCapture`` mixes
+/// them (100 ms chunks).
+func withEcho(_ audio: [Float], delayMs: Double, db: Double) -> [Float] {
+    let delay = Int(delayMs * 16), gain = Float(pow(10, db / 20))
+    var mixer = AudioMixer()
+    var out: [Float] = []
+    out.reserveCapacity(audio.count)
+    for start in stride(from: 0, to: audio.count, by: 1_600) {
+        let end = min(start + 1_600, audio.count)
+        mixer.addSystem(Array(audio[start..<end]))
+        let heard = (start..<end).map { $0 >= delay ? audio[$0 - delay] * gain : 0 }
+        out += mixer.mix(heard)
+    }
+    return out
+}
+
 struct Report: Sendable {
     let recorded, backlog, wall, rss, footprint, cpu: Double
     var json: [String: Any] {
@@ -410,6 +433,25 @@ struct AppleEval {
                 limitWords: arg("--limit-words").flatMap(Int.init))
             return
         }
+        if mode == "macsound" {
+            let seconds = Double(arg("--seconds") ?? "5") ?? 5
+            let capture = SystemAudioCapture()
+            var samples: [Float] = []
+            let stop = Task {
+                try? await Task.sleep(for: .seconds(seconds))
+                capture.stop()
+            }
+            for try await chunk in try capture.start() { samples += chunk }
+            stop.cancel()
+            let rms = (samples.reduce(0) { $0 + $1 * $1 } / Float(max(samples.count, 1))).squareRoot()
+            let nonzero = samples.filter { $0 != 0 }.count
+            log(String(format: "%.2f s of Mac sound, RMS %.1f dBFS, %d of %d samples not silent",
+                       Double(samples.count) / 16_000, 20 * log10(max(rms, 1e-9)), nonzero, samples.count))
+            if let out = arg("--out") {
+                try samples.withUnsafeBufferPointer { Data(buffer: $0) }.write(to: URL(fileURLWithPath: out))
+            }
+            return
+        }
         if mode == "diarize" {
             guard let audio = arg("--audio"), let out = arg("--out") else {
                 log("usage: apple-eval diarize --audio A[,B...] --out DIR [--live] [--speed 10] [--models DIR]")
@@ -461,14 +503,22 @@ struct AppleEval {
         }
 
         if mode == "live" {
-            let audio = try await concatenate(rows, dir: dir, gap: gap, scratch: scratch)
+            var audio = try await concatenate(rows, dir: dir, gap: gap, scratch: scratch)
+            var extra: [String: Any] = [:]
+            if let echo = arg("--echo") {
+                let parts = echo.split(separator: ",").compactMap { Double($0) }
+                let ms = parts.first ?? 40, db = parts.count > 1 ? parts[1] : -12
+                audio = withEcho(audio, delayMs: ms, db: db)
+                extra = ["echo_ms": ms, "echo_db": db]
+                log(String(format: "echo: %.0f ms later, %.0f dB", ms, db))
+            }
             let recording = try await store.addRecording(title: "apple-eval live", wordList: wordList)
             let live = try await LiveRecording.open(
                 recording, store: store, engines: engines, mode: .record, config: tuned(liveConfig()),
                 space: CommandLine.arguments.contains("--no-space-check") ? DiskSpace { _ in nil } : .system)
             try await record(
                 audio[...], into: live, store: store, speed: speed, killAfter: arg("--kill-after").flatMap(Double.init),
-                reportEvery: reportEvery, rows: rows, extra: [:], out: out, engines: engines,
+                reportEvery: reportEvery, rows: rows, extra: extra, out: out, engines: engines,
                 suggest: CommandLine.arguments.contains("--suggest"))
         } else if mode == "resume" {
             let audio = try await concatenate(rows, dir: dir, gap: gap, scratch: scratch)

@@ -165,6 +165,66 @@ struct RecordingTests {
         #expect(abs((model.recording(recording.id)?.duration ?? 0) - 30) < 0.2)
         #expect(model.recording(recording.id)?.state == .ready)
     }
+
+    /// Plays `speech` like `.fake`, and counts which kind of capture was asked for.
+    final class Asked: @unchecked Sendable {
+        private let lock = NSLock()
+        private var counts: [String: Int] = [:]
+        func add(_ kind: String) { lock.withLock { counts[kind, default: 0] += 1 } }
+        func count(_ kind: String) -> Int { lock.withLock { counts[kind] ?? 0 } }
+    }
+
+    func counting(_ asked: Asked, _ samples: [Float]) -> AudioInput {
+        AudioInput(
+            permission: { .granted }, requestPermission: { true },
+            makeCapture: { asked.add("microphone"); return FakeAudioCapture(samples: samples) },
+            makeMeetingCapture: {
+                asked.add("meeting")
+                return MeetingCapture(microphone: FakeAudioCapture(samples: samples), system: FakeAudioCapture(samples: []))
+            })
+    }
+
+    @Test func recordsAMeeting() async throws {
+        let asked = Asked()
+        let model = await model(counting(asked, speech))
+        await model.startRecording(meeting: true, now: Date(timeIntervalSince1970: 1_800_000_000))
+        let id = try #require(model.active?.id)
+        #expect(model.active?.isMeeting == true)
+        #expect(model.recording(id)?.source == .meeting)
+        // "Vergadering 15 jan. 09:00" (or English).
+        #expect(model.recording(id)?.title.contains("15") == true)
+        #expect(model.recording(id)?.title.hasPrefix("Opname") == false)
+        #expect(asked.count("meeting") == 1 && asked.count("microphone") == 0)
+        try await waitUntil { (model.active?.status.duration ?? 0) >= 30 }
+        // The Mac stayed silent the whole time: the screen says so.
+        #expect(model.active?.macSoundHeard == false)
+        #expect(model.active?.hearsNothingFromTheMac == true)
+        await model.stopRecording()
+        #expect(model.recording(id)?.state == .ready)
+        #expect(model.recording(id)?.wordCount ?? 0 > 0)
+    }
+
+    @Test func aPlainRecordingIsNoMeeting() async throws {
+        let asked = Asked()
+        let model = await model(counting(asked, speech))
+        await model.startRecording()
+        #expect(model.active?.isMeeting == false)
+        #expect(model.active?.hearsNothingFromTheMac == false)
+        #expect(asked.count("microphone") == 1 && asked.count("meeting") == 0)
+        await model.stopRecording()
+    }
+
+    @Test func continuesAnInterruptedMeetingAsAMeeting() async throws {
+        let store = RecordingStore(baseDirectory: base)
+        let recording = try await store.addRecording(title: "Overleg", source: .meeting)
+        try AppendableAudioFile(url: store.analysisURL(for: recording.id)).append(Array(speech[..<(5 * 16_000)]))
+        let asked = Asked()
+        let model = await model(counting(asked, Array(speech[..<(5 * 16_000)])))
+        await model.continueRecording(recording.id)
+        #expect(model.active?.isMeeting == true)
+        #expect(asked.count("meeting") == 1)
+        await model.stopRecording()
+    }
 }
 
 @MainActor
