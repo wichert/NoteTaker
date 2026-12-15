@@ -28,6 +28,6 @@
 	<key>SUFeedURL</key>
 	<string>https://github.com/wichert/NoteTaker-releases/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
-	<string></string>
+    <string>nNpuV9Kkhm7cWppQ0Yc1egInO3O5NYrfEbHIum4CQro=</string>
 </dict>
 </plist>
