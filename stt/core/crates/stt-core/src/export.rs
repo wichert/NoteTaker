@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 pub enum ExportFormat {
     /// Plain text, one paragraph per block.
     Text,
-    /// Title, then paragraphs with a time stamp.
+    /// Title, then one paragraph per block, led by the speaker's name in bold.
     Markdown,
     /// SubRip subtitles.
     Srt,
@@ -81,21 +81,20 @@ fn markdown(t: &Transcript, title: &str, name: impl Fn(Option<u32>) -> Option<St
     if !title.is_empty() {
         out.push_str(&format!("# {}\n\n", title.replace('\n', " ")));
     }
-    for p in t.paragraphs() {
-        match name(p.speaker) {
-            Some(n) => out.push_str(&format!(
-                "**{}** · {}\n{}\n\n",
-                n.replace('*', "\\*"),
-                clock(p.start),
+    let paras: Vec<String> = t
+        .paragraphs()
+        .iter()
+        .map(|p| match name(p.speaker) {
+            Some(n) => format!(
+                "**{}** {}",
+                n.replace('\n', " ").replace('*', "\\*"),
                 paragraph_text(&p.sentences)
-            )),
-            None => out.push_str(&format!(
-                "**{}** {}\n\n",
-                clock(p.start),
-                paragraph_text(&p.sentences)
-            )),
-        }
-    }
+            ),
+            None => paragraph_text(&p.sentences),
+        })
+        .collect();
+    out.push_str(&paras.join("\n\n"));
+    out.push('\n');
     out
 }
 
@@ -228,9 +227,10 @@ mod tests {
             export(&t, ExportFormat::Text, "Overleg", "Spreker {}"),
             "Overleg\n\nGoedemorgen allemaal. We beginnen met de planning. Daarna het budget.\n\nNa de pauze verder.\n"
         );
-        let md = export(&t, ExportFormat::Markdown, "Overleg", "Spreker {}");
-        assert!(md.starts_with("# Overleg\n\n**0:01** Goedemorgen allemaal."));
-        assert!(md.contains("\n\n**0:12** Na de pauze verder.\n"));
+        assert_eq!(
+            export(&t, ExportFormat::Markdown, "Overleg", "Spreker {}"),
+            "# Overleg\n\nGoedemorgen allemaal. We beginnen met de planning. Daarna het budget.\n\nNa de pauze verder.\n"
+        );
     }
 
     #[test]
@@ -259,13 +259,17 @@ mod tests {
             export(&t, ExportFormat::Text, "", "Spreker {}"),
             "Anna: Goedemorgen allemaal. We beginnen met de planning.\n\nSpreker 2: Daarna het budget.\n\nAnna: Na de pauze verder.\n"
         );
-        let md = export(&t, ExportFormat::Markdown, "", "Speaker {}");
-        assert!(md.starts_with("**Anna** · 0:01\nGoedemorgen allemaal."));
-        assert!(md.contains("\n\n**Speaker 2** · 0:05\nDaarna het budget.\n"));
+        assert_eq!(
+            export(&t, ExportFormat::Markdown, "", "Speaker {}"),
+            "**Anna** Goedemorgen allemaal. We beginnen met de planning.\n\n**Speaker 2** Daarna het budget.\n\n**Anna** Na de pauze verder.\n"
+        );
         let srt = export(&t, ExportFormat::Srt, "", "Spreker {}");
         assert!(srt.contains("\nAnna: Goedemorgen allemaal.\n"));
         assert!(srt.contains("\nWe beginnen met de planning.\n")); // same speaker: no name
         assert!(srt.contains("\nSpreker 2: Daarna het budget.\n"));
+        t.rename_speaker(2, "*Bea*");
+        assert!(export(&t, ExportFormat::Markdown, "", "Speaker {}")
+            .contains("\n\n**\\*Bea\\*** Daarna het budget.\n"));
     }
 
     #[test]

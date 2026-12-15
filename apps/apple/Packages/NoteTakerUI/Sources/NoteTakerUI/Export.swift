@@ -30,7 +30,7 @@ struct ExportMenu: View {
     var body: some View {
         Menu {
             Button { choose(.text) } label: { Text("Tekst", bundle: .module) }
-            Button { choose(.markdown) } label: { Text("Tekst met tijden (Markdown)", bundle: .module) }
+            Button { choose(.markdown) } label: { Text("Tekst (Markdown)", bundle: .module) }
             Divider()
             Button { choose(.srt) } label: { Text("Ondertitels (SRT)", bundle: .module) }
             Button { choose(.webVtt) } label: { Text("Ondertitels (WebVTT)", bundle: .module) }
