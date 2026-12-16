@@ -70,6 +70,13 @@ struct DocumentTextTests {
         #expect(first.lowerBound < second.lowerBound)
     }
 
+    @Test func theFastRecognizerReadsDutch() async throws {
+        // What a Mac without a Neural Engine falls back to (GitHub's runners use only this).
+        let picture = try #require(image(["Bewonersavond Schonauwen", "Rijkswaterstaat"], width: 1800, height: 500, size: 90))
+        let text = try await TextRecognition.text(in: picture, orientation: .up, language: .nl, level: .fast)
+        #expect(lines(text.lowercased()) == ["bewonersavond schonauwen", "rijkswaterstaat"], "\(text)")
+    }
+
     @Test func aPhotoOnItsSideIsReadTopDown() async throws {
         // A phone stores the picture turned and says how to show it: here the pixels are
         // turned a quarter clockwise, and orientation 8 turns them back.
