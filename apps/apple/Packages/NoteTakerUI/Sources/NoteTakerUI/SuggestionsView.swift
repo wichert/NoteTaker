@@ -10,7 +10,9 @@ struct SuggestionsView: View {
     let recording: UUID
     let suggestions: [Suggestion]
     let player: PlayerModel?
-    /// Show this suggestion's place in the transcript.
+    /// The suggestion being looked at: its card is outlined.
+    var looking: UInt32?
+    /// Show this suggestion's place in the transcript, and highlight its words.
     let reveal: (Suggestion) -> Void
     @Environment(\.undoManager) private var undoManager
 
@@ -46,10 +48,16 @@ struct SuggestionsView: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(suggestions, id: \.id) { suggestion in
+                    let playing = player?.isPlaying(suggestion.id) ?? false
                     SuggestionCard(
-                        suggestion: suggestion, source: source(of: suggestion),
-                        playing: player?.isPlaying(suggestion.id) ?? false,
-                        listen: player.map { player in { player.listen(to: .init(suggestion)) } },
+                        suggestion: suggestion, source: source(of: suggestion), looking: looking == suggestion.id,
+                        playing: playing,
+                        listen: player.map { player in
+                            {
+                                if !playing { reveal(suggestion) }
+                                player.listen(to: .init(suggestion))
+                            }
+                        },
                         dismiss: {
                             Task { await model.dismissSuggestion(recording, suggestion: suggestion.id, undo: undoManager) }
                         },
@@ -120,6 +128,8 @@ private struct SuggestionCard: View {
     let suggestion: Suggestion
     /// For a word-list suggestion: where its word comes from.
     let source: String?
+    /// Its words are highlighted in the transcript.
+    let looking: Bool
     /// Its words are being listened to: the button stops them.
     let playing: Bool
     let listen: (() -> Void)?
@@ -183,14 +193,24 @@ private struct SuggestionCard: View {
         }
         .padding(12)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+        .overlay {
+            if looking {
+                RoundedRectangle(cornerRadius: 10).strokeBorder(TextHighlight.suggestionOutline, lineWidth: 2)
+            }
+        }
     }
+}
+
+extension Suggestion {
+    /// Its words, by place among all the transcript's words.
+    var words: Range<Int> { Int(first)..<Int(first + count) }
 }
 
 extension PlayerModel.Snippet {
     /// A suggestion's words and when they are said.
     init(_ suggestion: Suggestion) {
         self.init(
-            id: suggestion.id, words: Int(suggestion.first)..<Int(suggestion.first + suggestion.count),
+            id: suggestion.id, words: suggestion.words,
             start: suggestion.start, end: suggestion.end)
     }
 }
