@@ -9,7 +9,7 @@ Sparkle's own windows (the update prompt and progress) come with Sparkle's Dutch
 
 ## Rules checked
 
-- **No technical terms** (`docs/design/mockups.html`). Format names stay in the export menu: "Ondertitels (SRT)", "Alle gegevens (JSON)" and "Tekst met tijden (Markdown)" name the kind of file you get.
+- **No technical terms** (`docs/design/mockups.html`). Format names stay in the export menu: "Ondertitels (SRT)", "Alle gegevens (JSON)" and "Tekst (Markdown)" name the kind of file you get.
 - **The same word for the same thing:**
 
   | Dutch | English |

@@ -38,7 +38,7 @@ FluidAudio 0.18.6 offers three speaker systems. Its own AMI SDM numbers:
 - Transcript schema v2: `Sentence.speaker`, `Transcript.speakers` (`id`, optional `name`). v1 still reads, without speakers.
 - Naming, merging and moving a paragraph to another (or a new) speaker are core functions on the transcript (`transcript_rename_speaker`, `transcript_merge_speakers`, `transcript_set_speaker`). The app only calls them, saves, and registers undo.
 - A name another speaker already has is not applied directly. The app asks "Is dit dezelfde persoon?": merge, or keep two people with the same name.
-- Exports name the speaker: above each paragraph (text, Markdown), as a `Name: ` prefix at a change of speaker (SRT, VTT).
+- Exports name the speaker: before each paragraph (text, Markdown in bold), as a `Name: ` prefix at a change of speaker (SRT, VTT).
 
 ### Configuration
 - `speakers` (final pass) and `live_speakers` (live labels) are off by default, so the parity reference (88 segments, 907 words) is unchanged. `CoreConfig::import()` turns on `speakers`, and `live()` turns on both.

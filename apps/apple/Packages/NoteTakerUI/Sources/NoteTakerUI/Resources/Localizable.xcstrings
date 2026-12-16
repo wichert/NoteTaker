@@ -1308,18 +1308,18 @@
         }
       }
     },
-    "Tekst met tijden (Markdown)": {
+    "Tekst (Markdown)": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tekst met tijden (Markdown)"
+            "value": "Tekst (Markdown)"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Text with times (Markdown)"
+            "value": "Text (Markdown)"
           }
         }
       }
