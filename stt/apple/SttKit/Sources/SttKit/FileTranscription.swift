@@ -20,9 +20,13 @@ public enum FileTranscription {
 
     /// Transcribes `audio` with the import settings (voice activity segments, final pass only) and,
     /// with a speaker engine, tells the speakers apart at the same time.
+    /// - Parameter vocabulary: words that may change while this runs (ADR 0010). Its words are
+    ///   read before each step and replace the configuration's list from then on; at the end,
+    ///   its ``VocabularyFeed/midway`` gets the words added meanwhile.
     public static func transcribe(
         _ audio: any AudioSource, asr: any AsrEngine, vad: any VoiceActivityDetector,
-        speakers: (any SpeakerEngine)? = nil, config: CoreConfig = importConfig()
+        speakers: (any SpeakerEngine)? = nil, config: CoreConfig = importConfig(),
+        vocabulary: VocabularyFeed? = nil
     ) -> AsyncThrowingStream<FileTranscriptionEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
@@ -45,16 +49,33 @@ public enum FileTranscription {
                     let total = audio.sampleCount
                     let step = stepSeconds * 16_000
                     report()
+                    // The feed's words before the first step too: they may have changed since
+                    // `config` was made. The same words change nothing.
+                    var seen: Int?
+                    func follow() async {
+                        guard let vocabulary else { return }
+                        let (terms, version) = vocabulary.snapshot()
+                        guard version != seen else { return }
+                        seen = version
+                        await host.setVocabulary(terms.map(\.term))
+                    }
                     var end = 0
+                    var index = 0
                     while end < total {
+                        await follow()
                         end = min(end + step, total)
                         for event in try await host.feed(upTo: end) { continuation.yield(.transcript(event)) }
                         let done = Double(end) / Double(max(total, 1))
                         parts.withLock { $0.transcribed = done }
                         report()
+                        vocabulary?.afterStep?(index)
+                        index += 1
                     }
+                    await follow()
                     for event in try await host.finish() { continuation.yield(.transcript(event)) }
-                    continuation.yield(.finished(await host.transcript(), await host.stats))
+                    let transcript = await host.transcript()
+                    vocabulary?.midway = MidwayTerm.midway(await host.vocabulary(), in: transcript)
+                    continuation.yield(.finished(transcript, await host.stats))
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)

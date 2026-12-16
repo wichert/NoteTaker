@@ -167,6 +167,19 @@ struct CrashSafetyTests {
         #expect(try Data(contentsOf: aside) == Data("[{ niet af".utf8))
     }
 
+    @Test func damagedContextsAreKeptAside() async throws {
+        try await store.saveContexts([RecordingContext(name: "Team", terms: [WordListTerm(text: "Kees")])])
+        let url = store.contextsURL
+        try Data(#"{"contexts": [{ niet af"#.utf8).write(to: url)
+        let contexts = try await store.contexts(defaultName: "Algemeen")
+        #expect(contexts.map(\.name) == ["Algemeen"] && contexts[0].terms.isEmpty)
+        let aside = url.deletingLastPathComponent().appendingPathComponent("contexts.damaged.json")
+        #expect(try Data(contentsOf: aside) == Data(#"{"contexts": [{ niet af"#.utf8))
+        try await store.saveContexts(contexts)
+        #expect(try await store.contexts(defaultName: "Algemeen") == contexts)
+        #expect(try Data(contentsOf: aside) == Data(#"{"contexts": [{ niet af"#.utf8))
+    }
+
     var base: URL { store.root }
 }
 

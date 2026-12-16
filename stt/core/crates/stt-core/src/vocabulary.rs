@@ -7,13 +7,14 @@
 //! ([`ScoreCandidate`]), and the term replaces the words when its score comes close enough
 //! ([`viterbi`], [`CoreConfig::vocabulary_boost`](crate::CoreConfig::vocabulary_boost)).
 
+use crate::language::{english_sound, SpokenLanguage};
 use crate::{Token, Word};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ops::Range;
 
 /// A word-list entry: how to write it, and other ways it is written or said.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct Term {
     pub text: String,
@@ -21,6 +22,36 @@ pub struct Term {
     /// exactly one of these become `text`.
     #[serde(default)]
     pub alternatives: Vec<String>,
+}
+
+impl Term {
+    /// Alternatives trimmed, empty ones dropped, sorted and deduplicated (ADR 0010: compared as a
+    /// set).
+    pub fn normalized(mut self) -> Term {
+        let mut alternatives: Vec<String> = self
+            .alternatives
+            .iter()
+            .map(|a| a.trim())
+            .filter(|a| !a.is_empty())
+            .map(String::from)
+            .collect();
+        alternatives.sort();
+        alternatives.dedup();
+        self.alternatives = alternatives;
+        self
+    }
+}
+
+/// A word-list term and the segments it applies to (ADR 0010): from `from_segment` (0: from the
+/// start) up to, not including, `until_segment`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct VocabularyTerm {
+    pub term: Term,
+    pub from_segment: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "uniffi", uniffi(default = None))]
+    pub until_segment: Option<u64>,
 }
 
 /// Splits text into the model's token pieces the way its SentencePiece BPE tokenizer does:
@@ -149,9 +180,9 @@ fn plain(s: &str) -> String {
         .collect()
 }
 
-/// A rough Dutch sound key: spellings that sound alike map to the same letters.
-pub fn sound(s: &str) -> String {
-    let s: String = plain(s)
+/// Lowercase letters and digits, with accents folded ("é" as "e").
+pub(crate) fn folded(s: &str) -> String {
+    plain(s)
         .chars()
         .map(|c| match c {
             'á' | 'à' | 'ä' | 'â' => 'a',
@@ -161,8 +192,23 @@ pub fn sound(s: &str) -> String {
             'ú' | 'ù' | 'ü' | 'û' => 'u',
             c => c,
         })
-        .collect();
-    let mut s = s;
+        .collect()
+}
+
+/// `s` with each run of the same letter written once.
+pub(crate) fn undoubled(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if !out.ends_with(c) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// A rough Dutch sound key: spellings that sound alike map to the same letters.
+pub fn sound(s: &str) -> String {
+    let mut s = folded(s);
     for (from, to) in [
         ("sch", "s"),
         ("ch", "g"),
@@ -189,13 +235,15 @@ pub fn sound(s: &str) -> String {
         s.pop();
         s.push('t');
     }
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if !out.ends_with(c) {
-            out.push(c);
-        }
+    undoubled(&s)
+}
+
+/// The sound key for `language` ([`sound`] for Dutch, [`english_sound`] for English).
+pub fn sound_in(s: &str, language: SpokenLanguage) -> String {
+    match language {
+        SpokenLanguage::Nl => sound(s),
+        SpokenLanguage::En => english_sound(s),
     }
-    out
 }
 
 fn levenshtein(a: &[char], b: &[char]) -> usize {
@@ -214,9 +262,15 @@ fn levenshtein(a: &[char], b: &[char]) -> usize {
     row[b.len()]
 }
 
-/// 1 for the same sound key, down to 0.
+/// 1 for the same (Dutch) sound key, down to 0.
 pub fn similarity(a: &str, b: &str) -> f32 {
-    let (a, b): (Vec<char>, Vec<char>) = (sound(a).chars().collect(), sound(b).chars().collect());
+    similarity_in(a, b, SpokenLanguage::Nl)
+}
+
+/// [`similarity`] with the sound key for `language`.
+pub fn similarity_in(a: &str, b: &str, language: SpokenLanguage) -> f32 {
+    let a: Vec<char> = sound_in(a, language).chars().collect();
+    let b: Vec<char> = sound_in(b, language).chars().collect();
     key_similarity(&a, &b)
 }
 
@@ -320,17 +374,20 @@ const TAIL: u64 = 3_840;
 const CONTEXT_TOKENS: usize = 10;
 /// At most this many forms of one term per candidate.
 const MAX_FORMS: usize = 4;
-/// At most this many candidates per utterance.
-const MAX_CANDIDATES: usize = 64;
+/// At most this many candidates per utterance. Tunable; measure with `apple-eval … --vocabulary`
+/// (`candidates_capped`).
+pub const MAX_CANDIDATES: usize = 64;
 
 /// Places in `words` (from `tokens`) where a term may have been misheard. `end_sample` is the
 /// end of the utterance's audio. Word times are seconds from the start of the recording.
+/// Words sound alike by the sound key for `language` ([`sound_in`]).
 pub fn find(
     terms: &[Term],
     pieces: &Pieces,
     words: &[HypWord],
     tokens: &[Token],
     end_sample: u64,
+    language: SpokenLanguage,
 ) -> Vec<Fix> {
     let mut fixes = Vec::new();
     let mut scored: Vec<(f32, Fix)> = Vec::new();
@@ -352,14 +409,14 @@ pub fn find(
     let spans: Vec<Vec<Span>> = (0..words.len())
         .map(|i| {
             (1..=4.min(words.len() - i))
-                .map(|n| Span::new(&words[i..i + n]))
+                .map(|n| Span::new(&words[i..i + n], language))
                 .collect()
         })
         .collect();
     for (t, term) in terms.iter().enumerate() {
         let forms: Vec<Form> = std::iter::once(term.text.as_str())
             .chain(term.alternatives.iter().map(String::as_str))
-            .map(Form::new)
+            .map(|f| Form::new(f, language))
             .collect();
         let text_key = plain(&term.text);
         let text_lower = term.text.to_lowercase();
@@ -459,7 +516,7 @@ struct Span {
 }
 
 impl Span {
-    fn new(words: &[HypWord]) -> Span {
+    fn new(words: &[HypWord], language: SpokenLanguage) -> Span {
         let said = words
             .iter()
             .map(|w| w.word.text.as_str())
@@ -469,7 +526,7 @@ impl Span {
         let (plain, lower, sound) = (
             plain(bare),
             bare.to_lowercase(),
-            sound(bare).chars().collect(),
+            sound_in(bare, language).chars().collect(),
         );
         Span {
             said,
@@ -489,12 +546,12 @@ struct Form<'a> {
 }
 
 impl Form<'_> {
-    fn new(text: &str) -> Form<'_> {
+    fn new(text: &str, language: SpokenLanguage) -> Form<'_> {
         Form {
             text,
             words: text.split_whitespace().count(),
             plain: plain(text),
-            sound: sound(text).chars().collect(),
+            sound: sound_in(text, language).chars().collect(),
         }
     }
 }
@@ -656,6 +713,8 @@ pub fn replace(words: &mut Vec<HypWord>, range: Range<usize>, term: &str) {
 mod tests {
     use super::*;
 
+    const NL: SpokenLanguage = SpokenLanguage::Nl;
+
     fn pieces() -> Pieces {
         let list: Vec<String> = [
             "<unk>", " ", "a", "d", "e", "f", "h", "i", "l", "m", "n", "o", "p", "r", "s", "t",
@@ -693,6 +752,99 @@ mod tests {
         assert!(similarity("FluidAudio", "fluid audio") > 0.99);
         assert!(similarity("Layton", "lethon") > 0.6);
         assert!(similarity("Simplon", "tafel") < 0.4);
+    }
+
+    #[test]
+    fn english_sound_keys_join_spellings_that_sound_alike() {
+        let en = SpokenLanguage::En;
+        for (a, b) in [
+            ("Philips", "Filips"),
+            ("Catherine", "Katherine"),
+            ("Smith", "Smyth"),
+            ("Knight", "Nite"),
+            ("Cyrus", "Sirus"),
+        ] {
+            assert_eq!(sound_in(a, en), sound_in(b, en), "{a} and {b}");
+        }
+        assert!(similarity_in("Stephen", "Steven", en) >= 0.8);
+        assert!(similarity_in("Smith", "Jones", en) < 0.6);
+    }
+
+    #[test]
+    fn the_dutch_key_is_the_default() {
+        for word in [
+            "Cesium",
+            "sesium",
+            "ruggengraat",
+            "ruggengraad",
+            "Lijden",
+            "leiden",
+            "FluidAudio",
+            "fluid audio",
+            "Layton",
+            "lethon",
+            "Simplon",
+            "tafel",
+            "Schiphol",
+            "Gerrit",
+            "Cherrit",
+        ] {
+            assert_eq!(sound_in(word, NL), sound(word), "{word}");
+            assert_eq!(
+                similarity_in(word, "Simplon", NL),
+                similarity(word, "Simplon")
+            );
+        }
+        assert_eq!(SpokenLanguage::default(), NL);
+    }
+
+    #[test]
+    fn the_english_key_separates_what_dutch_joins() {
+        // Dutch reads "ch" as "g"; English as "sh".
+        assert_eq!(sound_in("Gerrit", NL), sound_in("Cherrit", NL));
+        let en = SpokenLanguage::En;
+        assert_ne!(sound_in("Gerrit", en), sound_in("Cherrit", en));
+    }
+
+    #[test]
+    fn an_english_word_list_finds_english_sound_alikes() {
+        // Every letter is a piece, so both spellings can be encoded.
+        let mut list: Vec<String> = vec![" ".into()];
+        list.extend(('a'..='z').chain('A'..='Z').map(String::from));
+        let p = Pieces::new(&list);
+        let words: Vec<Word> = ["we", "bought", "Philips", "lamps"]
+            .iter()
+            .enumerate()
+            .map(|(i, w)| Word {
+                text: w.to_string(),
+                start: i as f64,
+                end: i as f64 + 0.8,
+                confidence: 0.9,
+                edited: false,
+            })
+            .collect();
+        let (words, tokens) = crate::corrections::tokenize(&words, &p);
+        let fixes = find(
+            &[term("Filips", &[])],
+            &p,
+            &words,
+            &tokens,
+            16_000 * 4,
+            SpokenLanguage::En,
+        );
+        let filips = p.encode("Filips").unwrap();
+        let found = fixes.iter().any(|f| match f {
+            Fix::Score {
+                words, candidate, ..
+            } => {
+                *words == (2..3)
+                    && candidate.sequences[1..]
+                        .iter()
+                        .any(|s| s.starts_with(&filips))
+            }
+            Fix::Spelling { .. } => false,
+        });
+        assert!(found, "{fixes:?}");
     }
 
     fn lattice(emit_best: &[usize], frames: usize, tokens: usize) -> SequenceScores {
@@ -773,7 +925,7 @@ mod tests {
             term("FluidAudio", &["fluid audio"]),
             term("Midden-Oosten", &[]),
         ];
-        let fixes = find(&terms, &Pieces::default(), &words, &tokens, 16_000 * 6);
+        let fixes = find(&terms, &Pieces::default(), &words, &tokens, 16_000 * 6, NL);
         assert_eq!(
             fixes,
             vec![
@@ -803,7 +955,7 @@ mod tests {
     fn a_difference_in_case_only_is_scored_strictly() {
         let p = pieces();
         let (words, tokens) = hyp(&["het", "worden", "simpel"]);
-        let fixes = find(&[term("Worden", &[])], &p, &words, &tokens, 16_000 * 3);
+        let fixes = find(&[term("Worden", &[])], &p, &words, &tokens, 16_000 * 3, NL);
         let [Fix::Score {
             candidate,
             strict: true,
@@ -825,6 +977,7 @@ mod tests {
             &words,
             &tokens,
             16_000 * 3,
+            NL,
         );
         assert!(fixes.is_empty());
     }
@@ -840,7 +993,7 @@ mod tests {
     fn similar_words_are_scored_against_the_term() {
         let p = pieces();
         let (words, tokens) = hyp(&["het", "woorden", "simpel"]);
-        let fixes = find(&[term("worden", &[])], &p, &words, &tokens, 16_000 * 3);
+        let fixes = find(&[term("worden", &[])], &p, &words, &tokens, 16_000 * 3, NL);
         let [Fix::Score {
             words: range,
             candidate,

@@ -2,12 +2,16 @@ import SttKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Recordings in the sidebar, the selected one on the right (mockup 1).
+/// Recordings in the sidebar, grouped by context; the selected recording or context on the right
+/// (mockups 1 and 6).
 struct LibraryView: View {
     @Bindable var model: AppModel
     @State private var search = ""
-    @State private var importing = false
     @State private var confirmDelete: Recording?
+    /// The request the sound file panel was shown for (it is cleared before the files come).
+    @State private var importing: AppModel.ImportRequest?
+    /// The contexts shown open in the sidebar.
+    @State private var expanded: Set<UUID> = []
     /// The recording being renamed from the sidebar, and the name typed so far.
     @State private var renaming: Recording?
     @State private var newTitle = ""
@@ -18,85 +22,81 @@ struct LibraryView: View {
 
     private var query: String { search.trimmingCharacters(in: .whitespaces) }
 
-    private var visible: [Recording] {
-        guard !query.isEmpty else { return model.recordings }
-        return model.recordings.filter { $0.title.localizedStandardContains(query) }
+    /// Where a click on Opnemen, Vergadering opnemen or Importeren puts the recording.
+    private var contextName: String { model.currentContext.name }
+
+    /// The context ``AppModel/confirmDeleteContext`` asks about, while it can be deleted.
+    private var contextToDelete: RecordingContext? {
+        guard let id = model.confirmDeleteContext, model.canDeleteContext(id) else { return nil }
+        return model.context(id)
     }
 
-    private var visibleWordLists: [WordList] {
-        guard !query.isEmpty else { return model.wordLists }
-        return model.wordLists.filter { list in
-            list.title.localizedStandardContains(query) || list.terms.contains { $0.text.localizedStandardContains(query) }
-        }
+    /// Whether the context's name or one of its words matches the search.
+    private func matches(_ context: RecordingContext) -> Bool {
+        context.name.localizedStandardContains(query) || context.terms.contains { $0.text.localizedStandardContains(query) }
+    }
+
+    /// The context's recordings the search finds: all of them when the context itself matches.
+    private func visible(in context: RecordingContext) -> [Recording] {
+        let recordings = model.recordings(in: context.id)
+        guard !query.isEmpty, !matches(context) else { return recordings }
+        return recordings.filter { $0.title.localizedStandardContains(query) }
+    }
+
+    private var visibleContexts: [RecordingContext] {
+        guard !query.isEmpty else { return model.sidebarContexts }
+        return model.sidebarContexts.filter { matches($0) || !visible(in: $0).isEmpty }
+    }
+
+    /// Open while searching, so what is found shows.
+    private func isExpanded(_ id: UUID) -> Binding<Bool> {
+        Binding(
+            get: { !query.isEmpty || expanded.contains(id) },
+            set: { open in if open { expanded.insert(id) } else { expanded.remove(id) } })
     }
 
     var body: some View {
         NavigationSplitView {
             List(selection: $model.selection) {
-                Section {
-                    ForEach(visible) { r in
-                        RecordingRow(
-                            recording: r, progress: model.importProgress[r.id], queued: model.queue.contains(r.id),
-                            live: model.active?.id == r.id ? model.active : nil)
-                            .tag(r.id)
-                            .contextMenu {
-                                Button {
-                                    newTitle = r.title
-                                    renaming = r
-                                } label: {
-                                    Text("Naam wijzigen…", bundle: .module)
-                                }
-                                .disabled(r.isDamaged == true)
-                                Button(role: .destructive) { confirmDelete = r } label: {
-                                    Text("Verwijderen…", bundle: .module)
-                                }
-                            }
+                ForEach(visibleContexts) { context in
+                    DisclosureGroup(isExpanded: isExpanded(context.id)) {
+                        ForEach(visible(in: context)) { r in recordingRow(r) }
+                    } label: {
+                        contextLabel(context)
                     }
-                } header: {
-                    Text("Opnames", bundle: .module)
                 }
-                Section {
-                    ForEach(visibleWordLists) { list in
-                        Label {
-                            Text(list.title).lineLimit(1)
-                                .foregroundStyle(list.inUse ? .primary : .secondary)
-                        } icon: {
-                            Image(systemName: "character.book.closed")
-                        }
-                        .tag(list.id)
-                        .help(list.inUse ? Text("Wordt gebruikt bij nieuwe opnames", bundle: .module) : Text("Staat uit", bundle: .module))
-                        .contextMenu {
-                            Button(role: .destructive) { model.deleteWordList(list.id, undo: undo) } label: {
-                                Text("Verwijderen", bundle: .module)
-                            }
-                        }
-                    }
-                    Button { model.newWordList(undo: undo) } label: {
-                        Label { Text("Nieuwe woordenlijst", bundle: .module) } icon: { Image(systemName: "plus") }
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
-                } header: {
-                    Text("Woordenlijsten", bundle: .module)
+                Button { model.newContext(undo: undo) } label: {
+                    Label { Text("Nieuwe context", bundle: .module) } icon: { Image(systemName: "plus") }
                 }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
             }
             .searchable(text: $search, placement: .sidebar, prompt: Text("Zoeken", bundle: .module))
             .navigationSplitViewColumnWidth(min: 210, ideal: 250)
             .onDeleteCommand {
                 guard let id = model.selection else { return }
-                if model.wordList(id) != nil {
-                    model.deleteWordList(id, undo: undo)
+                if model.context(id) != nil {
+                    if model.canDeleteContext(id) { model.confirmDeleteContext = id }
                 } else {
                     confirmDelete = model.recording(id)
                 }
             }
+            .onAppear { expanded.insert(model.currentContext.id) }
+            .onChange(of: model.selection) { _, id in
+                // A recording chosen elsewhere (a new one, an import) shows in its open context.
+                if let id, let r = model.recording(id) { expanded.insert(model.context(of: r).id) }
+            }
         } detail: {
             if let id = model.selection, let recording = model.recording(id) {
                 RecordingDetailView(model: model, recording: recording)
+                    // Documents dropped here go on its own list (the recording screen has its own drop).
+                    .modifier(FileDrop(
+                        model: model, documents: recording.isDamaged == true ? nil : .recording(recording.id)))
                     .id(recording.id)
-            } else if let id = model.selection, let list = model.wordList(id) {
-                WordListView(model: model, list: list)
-                    .id(list.id)
+            } else if let id = model.selection, let context = model.context(id) {
+                ContextView(model: model, context: context)
+                    .modifier(FileDrop(model: model, documents: .context(context.id), context: context.id))
+                    .id(context.id)
             } else if model.recordings.isEmpty {
                 ContentUnavailableView {
                     Label { Text("Nog geen opnames", bundle: .module) } icon: { Image(systemName: "waveform") }
@@ -110,7 +110,7 @@ struct LibraryView: View {
                         Text("Vergadering opnemen", bundle: .module)
                     }
                     .disabled(!model.canRecord)
-                    Button { importing = true } label: { Text("Importeren…", bundle: .module) }
+                    Button { model.importRequest = .now } label: { Text("Importeren…", bundle: .module) }
                 }
             } else {
                 ContentUnavailableView {
@@ -127,40 +127,79 @@ struct LibraryView: View {
                     .help(Text("De opname stoppen", bundle: .module))
                     .disabled(active.isStopping)
                 } else {
-                    Button { Task { await model.startRecording() } } label: {
+                    // A click records at once; the arrow has the second way: prepare it first
+                    // (mockup 6). The keys are in the Archief menu (LibraryCommands).
+                    Menu {
+                        Button { Task { await model.startRecording() } } label: {
+                            Text("Opnemen in \(contextName)", bundle: .module)
+                        }
+                        Button { model.prepareRecording(meeting: false) } label: {
+                            Text("Opname voorbereiden…", bundle: .module)
+                        }
+                    } label: {
                         Label { Text("Opnemen", bundle: .module) } icon: { Image(systemName: "record.circle") }
+                    } primaryAction: {
+                        Task { await model.startRecording() }
                     }
-                    .help(Text("Een gesprek opnemen en uitschrijven", bundle: .module))
-                    .keyboardShortcut("r", modifiers: .command)
+                    .help(Text("Een gesprek opnemen in \(contextName)", bundle: .module))
                     .disabled(!model.canRecord)
                 }
             }
             ToolbarItem(placement: .primaryAction) {
                 if model.active == nil {
-                    Button { Task { await model.startRecording(meeting: true) } } label: {
+                    Menu {
+                        Button { Task { await model.startRecording(meeting: true) } } label: {
+                            Text("Vergadering opnemen in \(contextName)", bundle: .module)
+                        }
+                        Button { model.prepareRecording(meeting: true) } label: {
+                            Text("Vergadering voorbereiden…", bundle: .module)
+                        }
+                    } label: {
                         Label { Text("Vergadering opnemen", bundle: .module) } icon: { Image(systemName: "person.2.wave.2") }
+                    } primaryAction: {
+                        Task { await model.startRecording(meeting: true) }
                     }
-                    .help(Text("Een online vergadering op deze Mac opnemen: je eigen stem en wat de anderen zeggen", bundle: .module))
-                    .keyboardShortcut("r", modifiers: [.command, .shift])
+                    .help(Text("Een online vergadering op deze Mac opnemen in \(contextName)", bundle: .module))
                     .disabled(!model.canRecord)
                 }
             }
             ToolbarItem(placement: .primaryAction) {
-                Button { importing = true } label: {
+                Menu {
+                    Button { model.importRequest = .now } label: { Text("Importeren…", bundle: .module) }
+                    Button { model.importRequest = .prepare } label: { Text("Import voorbereiden…", bundle: .module) }
+                } label: {
                     Label { Text("Importeren", bundle: .module) } icon: { Image(systemName: "square.and.arrow.down") }
+                } primaryAction: {
+                    model.importRequest = .now
                 }
-                .help(Text("Een geluids- of videobestand uitschrijven", bundle: .module))
-                .keyboardShortcut("i", modifiers: .command)
+                .help(Text("Een geluids- of videobestand uitschrijven in \(contextName)", bundle: .module))
             }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: Self.importTypes, allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { add(urls) }
+        .fileImporter(
+            isPresented: Binding(
+                get: { model.importRequest != nil },
+                set: { shown in
+                    guard !shown else { return }
+                    if let request = model.importRequest { importing = request }
+                    model.importRequest = nil
+                }),
+            allowedContentTypes: Self.importTypes, allowsMultipleSelection: true
+        ) { result in
+            guard case .success(let urls) = result, let request = model.importRequest ?? importing else { return }
+            switch request {
+            case .now: add(urls)
+            case .prepare: model.prepareImport(urls)
+            }
+        }
+        // "Stukken toevoegen…" (the context page, the recording screen); the sheet has its own.
+        // On a view of its own, so it doesn't clash with the sound import's file panel above, and
+        // is there also while the sidebar is hidden.
+        .background { Color.clear.modifier(DocumentImporter(model: model, active: model.prepare == nil)) }
+        .sheet(item: $model.prepare, onDismiss: { model.prepareClosed() }) { request in
+            PrepareSheet(model: model, request: request)
         }
         .dropDestination(for: URL.self) { urls, _ in
-            let files = urls.filter { url in
-                guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
-                return Self.importTypes.contains { type.conforms(to: $0) }
-            }
+            let files = importable(urls)
             add(files)
             return !files.isEmpty
         } isTargeted: { dropTargeted = $0 }
@@ -183,6 +222,26 @@ struct LibraryView: View {
         } message: { _ in
             Text("De opname en het verslag gaan naar de prullenmand.", bundle: .module)
         }
+        // The context's, from the sidebar or the Archief menu (mockup 10).
+        .confirmationDialog(
+            Text("„\(contextToDelete?.name ?? "")” verwijderen?", bundle: .module),
+            isPresented: Binding(
+                get: { contextToDelete != nil }, set: { if !$0 { model.confirmDeleteContext = nil } }),
+            presenting: contextToDelete
+        ) { context in
+            let count = model.recordings(in: context.id).count
+            Button(role: .destructive) {
+                Task { await model.deleteContext(context.id) }
+            } label: {
+                if count == 0 {
+                    Text("Verwijderen", bundle: .module)
+                } else {
+                    Text("\(count) opnames verwijderen", bundle: .module)
+                }
+            }
+        } message: { context in
+            Text(verbatim: deleteMessage(context))
+        }
         .alert(
             Text("Naam wijzigen", bundle: .module),
             isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
@@ -192,7 +251,15 @@ struct LibraryView: View {
             Button { model.rename(r.id, to: newTitle, undo: undo) } label: { Text("Bewaren", bundle: .module) }
             Button(role: .cancel) {} label: { Text("Annuleren", bundle: .module) }
         }
-        .alert(Text("Notulist mag de microfoon niet gebruiken", bundle: .module), isPresented: $model.microphoneDenied) {
+        .alert(
+            Text("Notulist mag de microfoon niet gebruiken", bundle: .module),
+            isPresented: Binding(
+                get: { model.microphoneDenied },
+                set: {
+                    model.microphoneDenied = $0
+                    if !$0 { Task { model.messageClosed() } }
+                })
+        ) {
             Button { openMicrophoneSettings() } label: { Text("Systeeminstellingen openen", bundle: .module) }
             Button(role: .cancel) {} label: { Text("Niet nu", bundle: .module) }
         } message: {
@@ -207,14 +274,29 @@ struct LibraryView: View {
             Text(model.saveError ?? "")
         }
         .alert(Text("Er is weinig ruimte op deze Mac", bundle: .module), isPresented: $model.lowSpaceWarning) {
+            // Also a prepared start the question interrupted (D34).
             Button { Task { await model.startRecording(meeting: model.lowSpaceForMeeting, anyway: true) } } label: { Text("Toch opnemen", bundle: .module) }
-            Button(role: .cancel) {} label: { Text("Annuleren", bundle: .module) }
+            Button(role: .cancel) { model.cancelPendingStart() } label: { Text("Annuleren", bundle: .module) }
         } message: {
             Text("Een opname van een uur heeft ongeveer 250 MB nodig. Maak ruimte vrij, of neem korter op.", bundle: .module)
         }
+        // A document that could not be read, named in the title ("Kon notulen.pdf niet lezen").
+        .alert(
+            Text(verbatim: model.documentError ?? ""),
+            isPresented: Binding(get: { model.documentError != nil }, set: { if !$0 { model.documentError = nil } })
+        ) {
+            Button(role: .cancel) {} label: { Text("OK", bundle: .module) }
+        }
         .alert(
             Text("Opnemen", bundle: .module),
-            isPresented: Binding(get: { model.recordingError != nil }, set: { if !$0 { model.recordingError = nil } })
+            isPresented: Binding(
+                get: { model.recordingError != nil },
+                set: {
+                    if !$0 {
+                        model.recordingError = nil
+                        Task { model.messageClosed() }
+                    }
+                })
         ) {
             Button(role: .cancel) {} label: { Text("OK", bundle: .module) }
         } message: {
@@ -230,9 +312,81 @@ struct LibraryView: View {
         #endif
     }
 
-    private func add(_ urls: [URL]) {
+    private func add(_ urls: [URL], context: UUID? = nil) {
         guard !urls.isEmpty else { return }
-        Task { await model.importFiles(urls) }
+        Task { await model.importFiles(urls, context: context) }
+    }
+
+    /// The sound and video files among `urls`.
+    private func importable(_ urls: [URL]) -> [URL] { urls.filter(Self.isImportable) }
+
+    /// Dropped files: sound and video are imported into `context` (else the current one), other
+    /// files are read as documents for `documents` (none: not taken). Links are not taken: a
+    /// document is read on this Mac. Whether anything was taken.
+    static func drop(_ urls: [URL], on model: AppModel, documents: AppModel.WordTarget?, context: UUID? = nil) -> Bool {
+        let files = urls.filter(\.isFileURL)
+        let sound = files.filter(isImportable)
+        let others = documents == nil ? [] : files.filter { !isImportable($0) }
+        if let documents, !others.isEmpty { model.addDocuments(others, to: documents) }
+        if !sound.isEmpty { Task { await model.importFiles(sound, context: context) } }
+        return !sound.isEmpty || !others.isEmpty
+    }
+
+    static func isImportable(_ url: URL) -> Bool {
+        guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
+        return importTypes.contains { type.conforms(to: $0) }
+    }
+
+    private func recordingRow(_ r: Recording) -> some View {
+        RecordingRow(
+            recording: r, progress: model.importProgress[r.id], queued: model.queue.contains(r.id),
+            live: model.active?.id == r.id ? model.active : nil)
+            .tag(r.id)
+            .contextMenu {
+                Button {
+                    newTitle = r.title
+                    renaming = r
+                } label: {
+                    Text("Naam wijzigen…", bundle: .module)
+                }
+                .disabled(r.isDamaged == true)
+                Button(role: .destructive) { confirmDelete = r } label: {
+                    Text("Verwijderen…", bundle: .module)
+                }
+            }
+    }
+
+    /// The context's name, with its number of recordings while it is closed. Files dropped on it
+    /// are imported into it.
+    private func contextLabel(_ context: RecordingContext) -> some View {
+        HStack {
+            Label { Text(verbatim: context.name).lineLimit(1) } icon: { Image(systemName: "folder") }
+            Spacer()
+            if !isExpanded(context.id).wrappedValue {
+                Text(verbatim: "\(model.recordings(in: context.id).count)")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .tag(context.id)
+        .contextMenu {
+            Button(role: .destructive) { model.confirmDeleteContext = context.id } label: {
+                Text("Context verwijderen…", bundle: .module)
+            }
+            .disabled(!model.canDeleteContext(context.id))
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            return LibraryView.drop(urls, on: model, documents: .context(context.id), context: context.id)
+        }
+    }
+
+    /// "De 12 opnames in deze context gaan naar de prullenmand. De woordenlijst van Zuidrand wordt
+    /// verwijderd." (mockup 10); the first sentence only when it has recordings.
+    private func deleteMessage(_ context: RecordingContext) -> String {
+        let count = model.recordings(in: context.id).count
+        let list = String(localized: "De woordenlijst van \(context.name) wordt verwijderd.", bundle: .module)
+        guard count > 0 else { return list }
+        return String(localized: "De \(count) opnames in deze context gaan naar de prullenmand.", bundle: .module) + " " + list
     }
 }
 
@@ -289,5 +443,29 @@ struct RecordingRow: View {
             .foregroundStyle(.secondary)
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// Files dropped on a page: see ``LibraryView/drop(_:on:documents:context:)``, with the library's
+/// drop frame.
+struct FileDrop: ViewModifier {
+    let model: AppModel
+    var documents: AppModel.WordTarget?
+    var context: UUID?
+    @State private var targeted = false
+
+    func body(content: Content) -> some View {
+        content
+            .dropDestination(for: URL.self) { urls, _ in
+                LibraryView.drop(urls, on: model, documents: documents, context: context)
+            } isTargeted: { targeted = $0 }
+            .overlay {
+                if targeted {
+                    RoundedRectangle(cornerRadius: 12)
+                        .strokeBorder(.tint, lineWidth: 3)
+                        .padding(6)
+                        .allowsHitTesting(false)
+                }
+            }
     }
 }

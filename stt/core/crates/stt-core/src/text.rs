@@ -90,7 +90,8 @@ pub fn word_token_words(tokens: &[Token]) -> Vec<(Word, Range<usize>)> {
     words
 }
 
-fn ends_sentence(word: &str) -> bool {
+/// Whether `word` ends a sentence (terminal punctuation, maybe followed by a closing quote).
+pub(crate) fn ends_sentence(word: &str) -> bool {
     let core = word.trim_end_matches(['"', '\'', ')', ']', '”', '’', '»']);
     core.ends_with(['.', '?', '!', '…'])
 }

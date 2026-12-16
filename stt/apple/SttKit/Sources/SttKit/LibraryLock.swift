@@ -1,9 +1,9 @@
 import Foundation
 
 /// Keeps a second copy of the app (another build, or one started from the disk image while one
-/// from Applications runs) from writing to the same library: both would save recordings and word
-/// lists over each other. Held for as long as the lock object lives; the system lets go when
-/// the process ends, a crash included.
+/// from Applications runs) from writing to the same library: both would save recordings and
+/// contexts (`contexts.json`, with their word lists) over each other. Held for as long as the
+/// lock object lives; the system lets go when the process ends, a crash included.
 public final class LibraryLock: Sendable {
     private let descriptor: Int32
 

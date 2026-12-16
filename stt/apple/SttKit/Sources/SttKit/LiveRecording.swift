@@ -60,12 +60,16 @@ public actor LiveRecording {
     private var finished = false
 
     /// Opens `recording` (state `.recording`) for recording or finishing. An existing journal and
-    /// audio are picked up from the last checkpoint, with the recording's word list. `config`
-    /// replaces the mode's settings and the word list (for measurements).
+    /// audio are picked up from the last checkpoint, with the recording's applied words and its
+    /// language. `config` replaces the mode's settings, the word list and the language (for
+    /// measurements).
     /// `space` is checked every minute while recording; see ``RecordingError/diskFull``.
+    /// `vocabulary` is the recording's word list now (ADR 0010), when it may differ from the one
+    /// the recording started with or the journal has: a change a crash lost is made again, from
+    /// the first utterance not transcribed yet.
     public static func open(
         _ recording: Recording, store: RecordingStore, engines: Engines, mode: Mode, config: CoreConfig? = nil,
-        space: DiskSpace = .system
+        space: DiskSpace = .system, vocabulary: [WordListTerm]? = nil
     ) async throws -> LiveRecording {
         let audio = try AppendableAudioFile(url: store.analysisURL(for: recording.id))
         let journalURL = store.journalURL(for: recording.id)
@@ -81,24 +85,35 @@ public actor LiveRecording {
         }
         let host = try SessionHost(
             asr: engines.asr, vad: engines.vad, speakers: engines.speakers,
-            config: config ?? (mode == .record ? liveConfig() : importConfig()).with(wordList: recording.wordList ?? []),
+            config: config ?? Self.config(for: recording, mode: mode),
             source: audio, resume: resume,
             liveBacklogLimit: mode == .record ? liveBacklogLimit : nil,
             detectorState: resume?.checkpoint.flatMap { detectorState(in: text, at: $0) },
             keepsDetectorStates: true)
+        // The core compares the words as a set: the same list again changes nothing.
+        if let vocabulary { await host.setVocabulary(vocabulary.map(\.term)) }
         let journal = try FileHandle(forWritingTo: journalURL)
         try journal.seekToEnd()
         let live = LiveRecording(
             recording: recording, store: store, audio: audio, host: host, journal: journal,
-            fed: Int(resume?.checkpoint?.resumeSample ?? 0), space: space)
+            fed: Int(resume?.checkpoint?.resumeSample ?? 0), space: space,
+            journalVocabulary: resume?.checkpoint?.vocabulary)
         await live.start()
         return live
     }
 
+    /// The settings a recording is transcribed with: the mode's, with its applied words and its
+    /// language.
+    static func config(for recording: Recording, mode: Mode) -> CoreConfig {
+        (mode == .record ? liveConfig() : importConfig())
+            .with(wordList: recording.applied ?? [], language: recording.spokenLanguage)
+    }
+
     private init(
         recording: Recording, store: RecordingStore, audio: AppendableAudioFile, host: SessionHost,
-        journal: FileHandle, fed: Int, space: DiskSpace
+        journal: FileHandle, fed: Int, space: DiskSpace, journalVocabulary: [VocabularyTerm]?
     ) {
+        lastJournalVocabulary = journalVocabulary
         self.space = space
         nextSpaceCheck = audio.sampleCount
         self.recording = recording
@@ -115,6 +130,11 @@ public actor LiveRecording {
     }
 
     private var pendingWakeups: AsyncStream<Void>?
+    /// The word list the journal has last (ADR 0010 D39): a checkpoint line carries the list only
+    /// when it differs, so the list is in the journal once per change.
+    private var lastJournalVocabulary: [VocabularyTerm]?
+    /// The worker is handing audio to the core.
+    private var catchingUp = false
     private let space: DiskSpace
     /// Sample count at which free space is checked next (every minute of audio).
     private var nextSpaceCheck: Int
@@ -175,6 +195,23 @@ public actor LiveRecording {
     /// Work done so far, for measurements.
     public func stats() async -> SessionHost.Stats { await host.stats }
 
+    /// The settings the transcription runs with (for tests).
+    func hostConfig() -> CoreConfig { host.config }
+
+    /// Returns once all audio appended so far is transcribed (for tests).
+    func drained() async {
+        while !finished && (catchingUp || fed < audio.sampleCount) && failure == nil {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    /// Replaces the word list for what is transcribed from now on (ADR 0010): the utterances
+    /// whose final text is not done yet. The app calls it as changes to the words are saved; the
+    /// same words again change nothing. The next checkpoint keeps the change for a resume.
+    public func setVocabulary(_ terms: [WordListTerm]) async {
+        await host.setVocabulary(terms.map(\.term))
+    }
+
     /// Stops following the recording without finishing it, as a crash would (for tests).
     func abandon() async {
         finished = true
@@ -224,6 +261,10 @@ public actor LiveRecording {
         try await handle(host.finish())
         let transcript = await host.transcript()
         try await store.saveTranscript(transcript, for: recording.id)
+        // The journal goes: keep the first segment of each word added meanwhile (ADR 0010 D7).
+        // `applied` stays the start list until the words are looked for in what came before.
+        let midway = MidwayTerm.midway(await host.vocabulary(), in: transcript)
+        recording.midway = midway.isEmpty ? nil : midway
         try AudioEncoder.encodeAAC(audio, to: store.audioURL(for: recording))
         recording.duration = audio.duration
         recording.wordCount = Int(transcriptWordCount(transcript: transcript))
@@ -250,6 +291,8 @@ public actor LiveRecording {
 
     /// Hands the core all audio recorded so far, in steps.
     private func catchUp() async throws {
+        catchingUp = true
+        defer { catchingUp = false }
         while fed < audio.sampleCount {
             let events = try await host.feed(upTo: min(audio.sampleCount, fed + Self.step))
             fed = await host.fed
@@ -276,7 +319,15 @@ public actor LiveRecording {
             if let state = await host.detectorState(at: checkpoint) {
                 try journal.write(contentsOf: Data(Self.detectorLine(at: checkpoint.resumeSample, state: state).utf8))
             }
-            try journal.write(contentsOf: Data(journalCheckpointLine(checkpoint: checkpoint).utf8))
+            // The word list only when it changed since the last line that has it: reading the
+            // journal carries it forward (ADR 0010 D39).
+            var line = checkpoint
+            if line.vocabulary == lastJournalVocabulary {
+                line.vocabulary = nil
+            } else {
+                lastJournalVocabulary = line.vocabulary
+            }
+            try journal.write(contentsOf: Data(journalCheckpointLine(checkpoint: line).utf8))
             _ = fcntl(journal.fileDescriptor, F_FULLFSYNC)
         }
     }

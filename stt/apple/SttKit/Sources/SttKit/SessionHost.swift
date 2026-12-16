@@ -39,11 +39,18 @@ public actor SessionHost {
         /// Scoring word-list candidates against the audio.
         public var scoringJobs = 0
         public var scoringSeconds = 0.0
+        /// Scoring jobs that reached the most candidates an utterance gets
+        /// (`wordListMaxCandidates()`): a long word list may have lost candidates there.
+        public var scoringCapped = 0
     }
 
     public private(set) var stats = Stats()
+    /// The settings the host was made with (for tests).
+    let config: CoreConfig
     private let core: SttCore
     private let asr: any AsrEngine
+    /// The core has the recognizer's token pieces (needed once a word list has a term).
+    private var piecesSet = false
     private let vad: (any VoiceActivityDetector)?
     private let speakers: (any SpeakerEngine)?
     private var speakerProgress: (@Sendable (Double) -> Void)?
@@ -83,6 +90,7 @@ public actor SessionHost {
         detectorState: [Float]? = nil, keepsDetectorStates: Bool = false
     ) throws {
         if config.segmenter == .vad && vad == nil { throw SessionHostError.noVoiceActivityDetector }
+        self.config = config
         self.liveBacklogLimit = liveBacklogLimit
         restoredDetector = resume?.checkpoint == nil ? nil : detectorState
         self.keepsDetectorStates = keepsDetectorStates
@@ -97,8 +105,25 @@ public actor SessionHost {
         } else {
             core = SttCore(config: config)
         }
-        if !config.vocabulary.isEmpty { core.setTokenPieces(pieces: asr.tokenPieces) }
+        if !config.vocabulary.isEmpty || resume?.checkpoint?.vocabulary?.isEmpty == false {
+            core.setTokenPieces(pieces: asr.tokenPieces)
+            piecesSet = true
+        }
     }
+
+    /// Replaces the word list for the utterances not transcribed yet (ADR 0010): which list an
+    /// utterance gets depends only on where it is, not on how fast the engines answer, so this can
+    /// be called while transcription runs. The same words again change nothing.
+    public func setVocabulary(_ terms: [Term]) {
+        if !terms.isEmpty && !piecesSet {
+            core.setTokenPieces(pieces: asr.tokenPieces)
+            piecesSet = true
+        }
+        core.setVocabulary(terms: terms)
+    }
+
+    /// The word list in use now, with the first segment each word was used for.
+    public func vocabulary() -> [VocabularyTerm] { core.vocabulary() }
 
     /// Where a new host could pick up after a crash; store it with the final segments.
     public func checkpoint() -> Checkpoint { core.checkpoint() }
@@ -211,6 +236,7 @@ public actor SessionHost {
                 queue.append(contentsOf: core.submitDiarization(jobId: job.jobId, turns: turns))
             case .runScoring(let job):
                 stats.scoringJobs += 1
+                if job.candidates.count >= Int(wordListMaxCandidates()) { stats.scoringCapped += 1 }
                 let clock = ContinuousClock.now
                 let audio = try read(Int(job.audio.startSample)..<Int(job.audio.endSample))
                 let scores = try await asr.score(job, audio: audio)

@@ -6,28 +6,73 @@ public struct WordListTerm: Codable, Sendable, Hashable, Identifiable {
     public var id: UUID
     public var text: String
     public var alternatives: [String]
+    /// The document the word was found in (its file name), or nil for a word typed in.
+    public var source: String?
 
-    public init(id: UUID = UUID(), text: String, alternatives: [String] = []) {
+    public init(id: UUID = UUID(), text: String, alternatives: [String] = [], source: String? = nil) {
         self.id = id
         self.text = text
         self.alternatives = alternatives
+        self.source = source
     }
 
     /// For the core.
     public var term: Term { Term(text: text, alternatives: alternatives) }
 
-    enum CodingKeys: String, CodingKey { case id, text, alternatives }
+    enum CodingKeys: String, CodingKey { case id, text, alternatives, source }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         text = try c.decode(String.self, forKey: .text)
         alternatives = try c.decodeIfPresent([String].self, forKey: .alternatives) ?? []
+        source = try c.decodeIfPresent(String.self, forKey: .source)
+    }
+
+    /// The lists merged (ADR 0010), in order: each text once, with the first entry's id and
+    /// source and the alternatives of all of them; texts and alternatives trimmed, empty ones
+    /// dropped. A recording's own list comes first, then its context's.
+    public static func merged(_ lists: [[WordListTerm]]) -> [WordListTerm] {
+        var out: [WordListTerm] = []
+        var index: [String: Int] = [:]
+        for list in lists {
+            for term in list {
+                let text = term.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { continue }
+                let alternatives = term.alternatives
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                let i: Int
+                if let known = index[text] {
+                    i = known
+                } else {
+                    i = out.count
+                    index[text] = i
+                    out.append(WordListTerm(id: term.id, text: text, source: term.source))
+                }
+                for alternative in alternatives where !out[i].alternatives.contains(alternative) {
+                    out[i].alternatives.append(alternative)
+                }
+            }
+        }
+        return out
+    }
+
+    /// The words of `merged` that `applied` lacks, or whose alternatives it lacks: a word that
+    /// changed counts as added. Words only in `applied` (removed since) are not.
+    public static func added(from applied: [WordListTerm], to merged: [WordListTerm]) -> [WordListTerm] {
+        var known: [String: Set<String>] = [:]
+        for term in applied { known[term.text, default: []].formUnion(term.alternatives) }
+        return merged.filter { term in
+            guard let alternatives = known[term.text] else { return true }
+            return !term.alternatives.allSatisfy(alternatives.contains)
+        }
     }
 }
 
 /// A named list of words that occur in the user's recordings (names, jargon). Lists that are
-/// in use apply to new recordings and imports.
+/// in use apply to new recordings and imports. Before ADR 0010 these were stored in
+/// `word-lists.json`; they are read once, to migrate them to contexts.
 public struct WordList: Codable, Sendable, Hashable, Identifiable {
     public var id: UUID
     public var title: String
@@ -44,22 +89,7 @@ public struct WordList: Codable, Sendable, Hashable, Identifiable {
     /// The terms of the lists in use, each text once (the first list's alternatives win, others
     /// are added), without empty ones.
     public static func terms(inUse lists: [WordList]) -> [WordListTerm] {
-        var out: [WordListTerm] = []
-        for list in lists where list.inUse {
-            for term in list.terms {
-                let text = term.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else { continue }
-                let alternatives = term.alternatives
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-                if let i = out.firstIndex(where: { $0.text == text }) {
-                    out[i].alternatives += alternatives.filter { !out[i].alternatives.contains($0) }
-                } else {
-                    out.append(WordListTerm(id: term.id, text: text, alternatives: alternatives))
-                }
-            }
-        }
-        return out
+        WordListTerm.merged(lists.filter(\.inUse).map(\.terms))
     }
 
     /// A word list file for `apple-eval` and `eval/recordings/`: one term per line, its
@@ -81,6 +111,13 @@ extension CoreConfig {
     public func with(wordList terms: [WordListTerm]) -> CoreConfig {
         var config = self
         config.vocabulary = terms.map(\.term)
+        return config
+    }
+
+    /// This configuration with a recording's merged words and its language (ADR 0010).
+    public func with(wordList terms: [WordListTerm], language: SpokenLanguage) -> CoreConfig {
+        var config = with(wordList: terms)
+        config.language = language
         return config
     }
 }

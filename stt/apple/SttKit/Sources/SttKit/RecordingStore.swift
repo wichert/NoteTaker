@@ -36,15 +36,99 @@ public struct Recording: Codable, Identifiable, Sendable, Hashable {
     /// Why the import failed, for the user.
     public var failure: String?
     public var wordCount: Int
-    /// The word list it is transcribed with: the lists in use when it was made. Kept, so an
-    /// interrupted recording or import goes on with the same words.
-    public var wordList: [WordListTerm]?
     /// For a recording made in the app: where its sound comes from. Missing means the microphone
     /// (and for imports, nothing).
     public var source: Source? = nil
+    /// The context it belongs to (ADR 0010). Nil, or an id that is not a context (any more):
+    /// the first context (``RecordingStore/context(of:in:)``).
+    public var contextId: UUID? = nil
+    /// The language spoken, taken from its context when it started. Nil means Dutch: only
+    /// English is stored.
+    public var language: SpokenLanguage? = nil
+    /// Its own word list: words for this recording only, typed in or found in its documents.
+    public var words: [WordListTerm]? = nil
+    /// The merged words (its own and its context's) the transcript is up to date with. Kept, so
+    /// an interrupted recording or import goes on with the same words. Older files' `wordList`
+    /// reads as this.
+    public var applied: [WordListTerm]? = nil
+    /// Words added while it was recorded or imported, with the first segment they were used
+    /// for: the segments before it are searched for them afterwards.
+    public var midway: [MidwayTerm]? = nil
+    /// Words of its own list, or from fixes, that occur in its transcript (ADR 0010 section 5).
+    public var spoken: [WordListTerm]? = nil
     /// `recording.json` could not be read: this stands in for it, so the recording stays in the
     /// library (to delete it, or to look at its folder). Never saved.
     public var isDamaged: Bool? = nil
+
+    /// The language spoken: ``language``, Dutch when it is not set.
+    public var spokenLanguage: SpokenLanguage { language ?? .nl }
+}
+
+/// A word added during a recording or import, and the first segment it was used for.
+public struct MidwayTerm: Codable, Sendable, Hashable {
+    public var text: String
+    public var alternatives: [String]
+    public var fromSegment: UInt64
+
+    public init(text: String, alternatives: [String] = [], fromSegment: UInt64) {
+        self.text = text
+        self.alternatives = alternatives
+        self.fromSegment = fromSegment
+    }
+}
+
+extension Recording {
+    enum CodingKeys: String, CodingKey {
+        case id, title, createdAt, importedAt, duration, audioFileName, originalFileName, state, failure
+        case wordCount, source, isDamaged, contextId, language, words, applied, midway, spoken
+        /// Older files' word list (read only): now ``applied``.
+        case wordList
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        importedAt = try c.decode(Date.self, forKey: .importedAt)
+        duration = try c.decode(Double.self, forKey: .duration)
+        audioFileName = try c.decode(String.self, forKey: .audioFileName)
+        originalFileName = try c.decode(String.self, forKey: .originalFileName)
+        state = try c.decode(State.self, forKey: .state)
+        failure = try c.decodeIfPresent(String.self, forKey: .failure)
+        wordCount = try c.decode(Int.self, forKey: .wordCount)
+        source = try c.decodeIfPresent(Source.self, forKey: .source)
+        isDamaged = try c.decodeIfPresent(Bool.self, forKey: .isDamaged)
+        contextId = try c.decodeIfPresent(UUID.self, forKey: .contextId)
+        language = try c.decodeIfPresent(SpokenLanguage.self, forKey: .language)
+        words = try c.decodeIfPresent([WordListTerm].self, forKey: .words)
+        applied = try c.decodeIfPresent([WordListTerm].self, forKey: .applied)
+            ?? c.decodeIfPresent([WordListTerm].self, forKey: .wordList)
+        midway = try c.decodeIfPresent([MidwayTerm].self, forKey: .midway)
+        spoken = try c.decodeIfPresent([WordListTerm].self, forKey: .spoken)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(title, forKey: .title)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encode(importedAt, forKey: .importedAt)
+        try c.encode(duration, forKey: .duration)
+        try c.encode(audioFileName, forKey: .audioFileName)
+        try c.encode(originalFileName, forKey: .originalFileName)
+        try c.encode(state, forKey: .state)
+        try c.encodeIfPresent(failure, forKey: .failure)
+        try c.encode(wordCount, forKey: .wordCount)
+        try c.encodeIfPresent(source, forKey: .source)
+        try c.encodeIfPresent(isDamaged, forKey: .isDamaged)
+        try c.encodeIfPresent(contextId, forKey: .contextId)
+        try c.encodeIfPresent(language, forKey: .language)
+        try c.encodeIfPresent(words, forKey: .words)
+        try c.encodeIfPresent(applied, forKey: .applied)
+        try c.encodeIfPresent(midway, forKey: .midway)
+        try c.encodeIfPresent(spoken, forKey: .spoken)
+    }
 }
 
 /// One folder per recording under `<base>/Recordings/<id>/`:
@@ -53,13 +137,13 @@ public struct Recording: Codable, Identifiable, Sendable, Hashable {
 /// and, while recording, `journal.jsonl` (final segments and checkpoints, for crash recovery).
 public actor RecordingStore {
     public nonisolated let root: URL
-    private let encoder: JSONEncoder = {
+    let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
         e.dateEncodingStrategy = .iso8601
         return e
     }()
-    private let decoder: JSONDecoder = {
+    let decoder: JSONDecoder = {
         let d = JSONDecoder()
         d.dateDecodingStrategy = .iso8601
         return d
@@ -109,11 +193,19 @@ public actor RecordingStore {
             .first { $0.hasPrefix("audio.") && $0 != "audio-16k.f32" } ?? "audio.m4a"
         return Recording(
             id: id, title: "", createdAt: created, importedAt: created, duration: 0, audioFileName: audio,
-            originalFileName: "", state: .failed, failure: nil, wordCount: 0, wordList: nil, isDamaged: true)
+            originalFileName: "", state: .failed, failure: nil, wordCount: 0, isDamaged: true)
     }
 
     /// Copies `file` into a new recording folder. The caller holds any security-scoped access.
-    public func add(copying file: URL, wordList: [WordListTerm] = [], now: Date = .now) throws -> Recording {
+    /// - Parameters:
+    ///   - context: the context it goes into.
+    ///   - language: its context's language (stored only when it is English).
+    ///   - words: its own word list.
+    ///   - applied: the merged words it is transcribed with.
+    public func add(
+        copying file: URL, context: UUID? = nil, language: SpokenLanguage = .nl, words: [WordListTerm] = [],
+        applied: [WordListTerm] = [], now: Date = .now
+    ) throws -> Recording {
         let id = UUID()
         let folder = folder(for: id)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -129,58 +221,109 @@ public actor RecordingStore {
         let now = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))
         let created = (try? file.resourceValues(forKeys: [.creationDateKey]).creationDate)
             .map { Date(timeIntervalSince1970: $0.timeIntervalSince1970.rounded(.down)) } ?? now
-        let recording = Recording(
+        var recording = Recording(
             id: id, title: file.deletingPathExtension().lastPathComponent, createdAt: min(created, now),
             importedAt: now, duration: 0, audioFileName: audioName, originalFileName: file.lastPathComponent,
-            state: .importing, failure: nil, wordCount: 0, wordList: wordList.isEmpty ? nil : wordList)
+            state: .importing, failure: nil, wordCount: 0)
+        Self.give(&recording, context: context, language: language, words: words, applied: applied)
         try write(recording)
         return recording
     }
 
-    /// A new, empty recording to record into.
+    /// A new, empty recording to record into. The parameters are those of
+    /// ``add(copying:context:language:words:applied:now:)``.
     public func addRecording(
-        title: String, wordList: [WordListTerm] = [], source: Recording.Source = .microphone, now: Date = .now
+        title: String, context: UUID? = nil, language: SpokenLanguage = .nl, words: [WordListTerm] = [],
+        applied: [WordListTerm] = [], source: Recording.Source = .microphone, now: Date = .now
     ) throws -> Recording {
         let id = UUID()
         try FileManager.default.createDirectory(at: folder(for: id), withIntermediateDirectories: true)
         let now = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))
-        let recording = Recording(
+        var recording = Recording(
             id: id, title: title, createdAt: now, importedAt: now, duration: 0, audioFileName: "audio.m4a",
             originalFileName: "", state: .recording, failure: nil, wordCount: 0,
-            wordList: wordList.isEmpty ? nil : wordList, source: source == .microphone ? nil : source)
+            source: source == .microphone ? nil : source)
+        Self.give(&recording, context: context, language: language, words: words, applied: applied)
         try write(recording)
         return recording
+    }
+
+    /// The fields a new recording starts with; empty ones (and Dutch) are left out of the file.
+    private static func give(
+        _ recording: inout Recording, context: UUID?, language: SpokenLanguage, words: [WordListTerm],
+        applied: [WordListTerm]
+    ) {
+        recording.contextId = context
+        recording.language = language == .nl ? nil : language
+        recording.words = words.isEmpty ? nil : words
+        recording.applied = applied.isEmpty ? nil : applied
     }
 
     nonisolated var wordListsURL: URL {
         root.deletingLastPathComponent().appendingPathComponent("word-lists.json")
     }
 
-    /// The user's word lists, in their order. A file that cannot be read is kept aside as
+    /// The word lists of `word-lists.json` (before ADR 0010), in their order, for the migration to
+    /// contexts (``contexts(defaultName:)``). A file that cannot be decoded is kept aside as
     /// `word-lists.damaged.json` (the next save would replace it) and no lists are returned.
     public func wordLists() -> [WordList] {
-        guard let data = try? Data(contentsOf: wordListsURL) else { return [] }
+        readWordLists() ?? []
+    }
+
+    /// Like ``wordLists()``, but nil when `word-lists.json` exists and cannot be read (it is left
+    /// where it is); no file is no lists.
+    func readWordLists() -> [WordList]? {
+        guard FileManager.default.fileExists(atPath: wordListsURL.path) else { return [] }
+        guard let data = try? Data(contentsOf: wordListsURL) else { return nil }
         if let lists = try? decoder.decode([WordList].self, from: data) { return lists }
-        let aside = wordListsURL.deletingLastPathComponent().appendingPathComponent("word-lists.damaged.json")
-        try? FileManager.default.removeItem(at: aside)
-        try? FileManager.default.moveItem(at: wordListsURL, to: aside)
+        try? keepAside(wordListsURL, as: "word-lists.damaged")
         return []
     }
 
-    public func saveWordLists(_ lists: [WordList]) throws {
+    /// Moves a file that cannot be read to `<name>.json` beside it, or `<name>-2.json`, … when
+    /// that is taken: an earlier damaged copy may be the only one of a person's words.
+    nonisolated func keepAside(_ url: URL, as name: String) throws {
+        let fm = FileManager.default
+        let folder = url.deletingLastPathComponent()
+        var aside = folder.appendingPathComponent("\(name).json")
+        var n = 2
+        while fm.fileExists(atPath: aside.path) {
+            aside = folder.appendingPathComponent("\(name)-\(n).json")
+            n += 1
+        }
+        try fm.moveItem(at: url, to: aside)
+    }
+
+    /// Writes `word-lists.json` (only the migration's tests do: the app keeps contexts).
+    func saveWordLists(_ lists: [WordList]) throws {
         try FileManager.default.createDirectory(
             at: wordListsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try encoder.encode(lists).write(to: wordListsURL, options: .atomic)
     }
 
-    /// Writes `recording.json`. The title is the person's (``rename(_:to:)``): a save from an
-    /// import or a recording, which started with an older copy, keeps the title on disk.
-    /// Returns what was written.
+    /// Writes `recording.json`. The title, the context and the recording's own words are the
+    /// person's (``rename(_:to:)``, ``update(_:_:)``): a save from an import or a recording, which
+    /// started with an older copy, keeps what a person changed meanwhile. Returns what was written.
     @discardableResult
     public func save(_ recording: Recording) throws -> Recording {
         guard recording.isDamaged != true else { return recording }
         var recording = recording
-        if let stored = stored(recording.id) { recording.title = stored.title }
+        if let stored = stored(recording.id) {
+            recording.title = stored.title
+            recording.contextId = stored.contextId
+            recording.words = stored.words
+        }
+        try write(recording)
+        return recording
+    }
+
+    /// Changes a recording's `recording.json` as it is on disk (read, change, write). Returns
+    /// what was written, or nil for a recording whose `recording.json` is missing or cannot be
+    /// read (it is not overwritten).
+    @discardableResult
+    public func update(_ id: UUID, _ change: @Sendable (inout Recording) -> Void) throws -> Recording? {
+        guard var recording = stored(id) else { return nil }
+        change(&recording)
         try write(recording)
         return recording
     }
@@ -189,18 +332,15 @@ public actor RecordingStore {
     /// recording whose `recording.json` is missing or cannot be read (it is not overwritten).
     @discardableResult
     public func rename(_ id: UUID, to title: String) throws -> Recording? {
-        guard var recording = stored(id) else { return nil }
-        recording.title = title
-        try write(recording)
-        return recording
+        try update(id) { $0.title = title }
     }
 
-    private func stored(_ id: UUID) -> Recording? {
+    func stored(_ id: UUID) -> Recording? {
         guard let data = try? Data(contentsOf: metadataURL(for: id)) else { return nil }
         return try? decoder.decode(Recording.self, from: data)
     }
 
-    private func write(_ recording: Recording) throws {
+    func write(_ recording: Recording) throws {
         try encoder.encode(recording).write(to: metadataURL(for: recording.id), options: .atomic)
     }
 

@@ -48,6 +48,29 @@ struct SuggestionTests {
         #expect(list.map(\.kind) == [.spelling])
     }
 
+    @Test func theModelIsUsedOnlyForItsLanguages() async throws {
+        let sentences = ["then Kees said he would come.", "but Cees did not know.", "and Cees stayed home.", "so Cees left."]
+        let model = FakeLanguageModel(fixes: [("come", "comb")])
+        let dutchOnly = FakeLanguageModel(languages: [.nl])
+        #expect(dutchOnly.isAvailable)
+        #expect(!dutchOnly.isAvailable(for: .en))
+        let result = try await Suggestions.find(
+            transcript(sentences), terms: [], audio: InMemoryAudio(syntheticAudio(seconds: 16, seed: 1)),
+            asr: FakeAsrEngine(), model: dutchOnly, language: .en)
+        #expect(dutchOnly.jobs.isEmpty)
+        // The names are still checked.
+        let list = Suggestions.list(result.transcript)
+        #expect(list.map(\.oldText) == ["Kees"])
+        #expect(list.map(\.kind) == [.spelling])
+
+        // A model for English is asked, in English.
+        _ = try await Suggestions.find(
+            transcript(sentences), terms: [], audio: InMemoryAudio(syntheticAudio(seconds: 16, seed: 1)),
+            asr: FakeAsrEngine(), model: model, language: .en)
+        #expect(model.jobs.map(\.language) == [.en])
+        #expect(model.jobs.map(\.kind) == [.fixes])
+    }
+
     @Test func aBlockTooLongIsAskedAgainInHalves() async throws {
         let sentences = (0..<20).map { "dit is zin nummer \($0) van de opname." }
         let model = FakeLanguageModel(answers: [.tooLong])

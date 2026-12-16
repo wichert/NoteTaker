@@ -5,5 +5,8 @@
 	<!-- Hardened runtime: allow microphone capture (M2). Not sandboxed in v1 (Developer ID). -->
 	<key>com.apple.security.device.audio-input</key>
 	<true/>
+	<!-- Hardened runtime: allow reading the calendar (ADR 0010), asked only when turned on in Settings. -->
+	<key>com.apple.security.personal-information.calendars</key>
+	<true/>
 </dict>
 </plist>

@@ -28,7 +28,8 @@ struct FixActions {
 }
 
 /// "Verbeteren naar …": what the selected words should say, the other places with the same
-/// mistake (to fix too or not), and the word list to remember it in (mockup 3).
+/// mistake (to fix too or not), and where to remember it: this recording or its context (mockups 3
+/// and 14).
 struct FixView: View {
     let actions: FixActions
     let request: FixRequest
@@ -57,6 +58,10 @@ struct FixView: View {
     /// The search for what is typed now (an older one is not shown).
     private var current: CorrectionSearch? { search?.edit == edit ? search : nil }
     private var proposals: [Proposal] { current?.proposals ?? [] }
+    /// The context of the recording, whose word list is one of the places to remember the word.
+    private var contextName: String {
+        actions.model.recording(actions.recording).map { actions.model.context(of: $0).name } ?? ""
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -71,19 +76,13 @@ struct FixView: View {
             if changed, AppModel.worthRemembering(wrong: request.wrong, right: edit.right) {
                 Picker(selection: $remember) {
                     Text("Niet onthouden", bundle: .module).tag(AppModel.Remember.nowhere)
-                    if !actions.model.wordLists.isEmpty { Divider() }
-                    ForEach(actions.model.wordLists) { list in
-                        Text(verbatim: list.title).tag(AppModel.Remember.list(list.id))
-                    }
                     Divider()
-                    Text("Nieuwe woordenlijst", bundle: .module).tag(AppModel.Remember.newList)
+                    Text("Deze opname", bundle: .module).tag(AppModel.Remember.recording)
+                    Text(verbatim: contextName).tag(AppModel.Remember.context)
                 } label: {
                     Text("Onthouden in", bundle: .module)
                 }
                 .fixedSize()
-                Text("Voor volgende opnames.", bundle: .module)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
             HStack {
                 Spacer()

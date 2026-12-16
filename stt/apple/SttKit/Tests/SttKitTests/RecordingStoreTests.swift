@@ -53,6 +53,39 @@ struct RecordingStoreTests {
         #expect(await store.all().count == 1)
     }
 
+    @Test func aSaveKeepsWordsAndContextGivenMeanwhile() async throws {
+        let wav = try FileTranscriptionTests().writeWav(seconds: 4)
+        let store = RecordingStore(baseDirectory: base)
+        let first = UUID(), second = UUID()
+        let words = [WordListTerm(text: "Zuidrand", source: "agenda.pdf")]
+        let added = try await store.add(copying: wav, context: first)
+        // Moved, and given words of its own, while it is imported.
+        let changed = try #require(try await store.update(added.id) { r in
+            r.contextId = second
+            r.words = words
+        })
+        #expect(changed.contextId == second && changed.state == .importing)
+
+        var done: Recording?
+        for try await event in RecordingImport.run(added, store: store, engines: .fake) {
+            if case .finished(let r) = event { done = r }
+        }
+        #expect(done?.contextId == second && done?.words == words && done?.state == .ready)
+        let stored = try #require(await store.all().first)
+        #expect(stored.contextId == second && stored.words == words)
+    }
+
+    @Test func updateLeavesADamagedFileAlone() async throws {
+        let store = RecordingStore(baseDirectory: base)
+        let recording = try await store.addRecording(title: "Overleg")
+        let url = store.metadataURL(for: recording.id)
+        try Data("{ niet af".utf8).write(to: url)
+        #expect(try await store.update(recording.id) { $0.title = "Nieuw" } == nil)
+        #expect(try Data(contentsOf: url) == Data("{ niet af".utf8))
+        #expect(try await store.update(UUID()) { $0.title = "Niets" } == nil)
+        #expect(await store.all().map(\.isDamaged) == [true])
+    }
+
     @Test func aFailedImportSaysWhy() async throws {
         let text = base.appendingPathComponent("in").appendingPathExtension("txt")
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)

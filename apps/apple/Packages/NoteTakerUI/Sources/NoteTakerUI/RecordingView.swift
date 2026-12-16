@@ -1,20 +1,26 @@
 import SttKit
 import SwiftUI
 
-/// A recording in progress (mockup 2): time, level, Pause and Stop, and the text as it is spoken.
-/// Text that can still change is grey; it turns black once it is final.
+/// A recording in progress (mockups 2 and 8): time, level, Pause and Stop; the context and the
+/// words in use; and the text as it is spoken. Text that can still change is grey; it turns black
+/// once it is final. Documents dropped here give their words from now on.
 struct RecordingView: View {
     let model: AppModel
     let active: ActiveRecording
     @State private var levels: [Float] = Array(repeating: 0, count: 48)
+    @State private var dropTargeted = false
+    @Environment(\.undoManager) private var undo
 
     var body: some View {
         VStack(spacing: 0) {
             controls
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
+            Divider()
+            wordsRow
             if active.isMeeting { meetingNote }
             Divider()
+            if let note = active.documentNote { documentNote(note) }
             LiveTranscript(segments: active.orderedSegments)
             Divider()
             Label { Text("Alles blijft op deze Mac", bundle: .module) } icon: { Image(systemName: "lock.fill") }
@@ -26,6 +32,80 @@ struct RecordingView: View {
             levels.removeFirst()
             levels.append(active.isPaused ? 0 : status.level)
         }
+        .animation(.default, value: active.documentNote)
+        // Before the library's own: a document gives words to this recording; sound is imported.
+        .dropDestination(for: URL.self) { urls, _ in
+            LibraryView.drop(urls, on: model, documents: .recording(active.id))
+        } isTargeted: { dropTargeted = $0 }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(.tint, lineWidth: 3)
+                    .padding(6)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    /// The context (it can be changed: a change during the recording), the words in use, and
+    /// where more come from (mockup 8).
+    @ViewBuilder private var wordsRow: some View {
+        if let recording = model.recording(active.id) {
+            let context = model.context(of: recording)
+            HStack(spacing: 10) {
+                Menu {
+                    Picker(selection: Binding(
+                        get: { context.id },
+                        set: { model.moveRecording(active.id, to: $0, undo: undo) }
+                    )) {
+                        ForEach(model.sidebarContexts) { c in Text(verbatim: c.name).tag(c.id) }
+                    } label: {
+                        Text("Context", bundle: .module)
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } label: {
+                    Label { Text(verbatim: context.name) } icon: { Image(systemName: "folder") }
+                }
+                .fixedSize()
+                Text("\(recording.words?.count ?? 0) woorden van deze opname · \(context.terms.count) van \(context.name)", bundle: .module)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Button { model.addDocumentsRequest = .recording(active.id) } label: {
+                    Label { Text("Stukken toevoegen…", bundle: .module) } icon: { Image(systemName: "doc.badge.plus") }
+                }
+                Button { model.prepare = .words(active.id) } label: {
+                    Label { Text("Woorden…", bundle: .module) } icon: { Image(systemName: "book") }
+                }
+            }
+            .font(.callout)
+            .controlSize(.small)
+            .disabled(active.isStopping)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 6)
+        }
+    }
+
+    /// "12 woorden uit voortgang.pptx worden vanaf nu gebruikt…", or that it could not be read.
+    private func documentNote(_ note: ActiveRecording.DocumentNote) -> some View {
+        HStack(spacing: 8) {
+            if note.failed {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                Text("Kon \(note.name) niet lezen", bundle: .module)
+            } else {
+                Image(systemName: "checkmark")
+                Text("\(note.count) woorden uit \(note.name) worden vanaf nu gebruikt. Wat al gezegd is, wordt na afloop nagekeken.", bundle: .module)
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.callout)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
+        .padding(.horizontal, 20)
+        .padding(.top, 10)
+        .transition(.opacity)
     }
 
     /// For a meeting: a tip, or a hint when nothing is heard from the Mac.
@@ -100,7 +180,6 @@ struct RecordingView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
-                .keyboardShortcut(".", modifiers: .command)
             }
         }
         .controlSize(.large)

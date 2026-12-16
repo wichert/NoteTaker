@@ -15,10 +15,12 @@ The rule throughout: what was recorded or written by the user is never lost or o
 |---|---|---|---|
 | `recording.json` | whole, atomically (temporary file, then rename) | the old or the new version | the same |
 | `transcript.json` | atomically | the same | the same |
-| `word-lists.json` | atomically | the same | the same |
+| `contexts.json` | atomically; the migration's saves (ADR 0010) also write `"migratedFrom": "word-lists.json"` | the same | the same |
+| `word-lists.json` (before ADR 0010) | read once by the migration, then renamed `word-lists.migrated.json`, only after the migration's own save of `contexts.json` | still there, so the migration runs again: a `contexts.json` with the marker only finishes the rename; one without it (not from this migration) is merged with the lists first | the same |
+| `contexts.damaged.json`, `word-lists.damaged.json` | a file that can't be read, moved aside (renamed) before anything is saved | moved or not yet: then it is moved at the next launch | the same |
 | `audio.<ext>` (an import) | copied into a new folder, then `recording.json` | the folder without `recording.json` is removed at the next launch (**fixed**, see 4) | the same |
 | `audio-16k.f32` | appended as it is recorded or decoded | everything appended, a half sample cut off on reopen | everything up to the last checkpoint (**fixed**, see 1) |
-| `journal.jsonl` | a line per final segment, then a checkpoint | all lines; a torn last line is cut off on open (**fixed**, see 2) | everything up to the last checkpoint (see 1) |
+| `journal.jsonl` | a line per final segment, then a checkpoint. The word list (ADR 0010) is on the first checkpoint line after each change only; reading the journal carries it forward to the last checkpoint | all lines; a torn last line is cut off on open (**fixed**, see 2) | everything up to the last checkpoint (see 1) |
 | `audio.m4a` | encoded to a temporary file, then moved into place | the old file or none: the recording is still "recording" and is finished again | the same |
 | `library.lock` | held while the app runs | released by the system | the same |
 
@@ -41,9 +43,11 @@ The rule throughout: what was recorded or written by the user is never lost or o
 4. **An interrupted import left an invisible folder.** A quit while a large file was being copied left a folder with a partial copy and no `recording.json`. The library never showed it, and it took up space for good.
    - **Fix:** at launch, a folder without `recording.json` that holds nothing but a partial copy is removed. One with more in it is shown as damaged.
    - Test: `anUnfinishedImportFolderIsRemoved`.
-5. **A damaged `word-lists.json` was replaced by the next save.** It read as "no lists", so adding one list overwrote all the others for good.
-   - **Fix:** a file that can't be read is moved aside to `word-lists.damaged.json` first.
-   - Test: `damagedWordListsAreKeptAside`.
+5. **A damaged word-list file was replaced by the next save.** It read as "no lists", so adding one list overwrote all the others for good. Since ADR 0010 the words are in the contexts.
+   - **Fix:** a `contexts.json` that can't be read is moved aside to `contexts.damaged.json` first, and the library starts with "Algemeen". A `word-lists.json` that can't be read when it is migrated goes to `word-lists.damaged.json`.
+   - A recording keeps a context id that is not a known context: it is shown in the first context, but its `recording.json` is not changed. Only moving it writes a new id. So putting `contexts.damaged.json` back as `contexts.json` brings every recording back to its context.
+   - When the migration's `contexts.json` can't be saved, the migrated words are used in memory and nothing is renamed. No `contexts.json` is saved from a library whose contexts could not be read.
+   - Tests: `damagedContextsAreKeptAside`, `damagedWordListsAreKeptAside`, `aDamagedWordListFileIsKeptAsideWhenMigrating`, `anUnknownContextIdIsLeftOnDisk`, `aMigrationInterruptedAfterSavingFinishesTheRename`, `wordListsAreNotLostWhenContextsCameFromElsewhere`, `migratedWordsAreKeptWhenContextsCannotBeSaved`, `aContextsFileThatCannotBeReadIsNeverSavedOver`.
 6. **A damaged recording disappeared.** A `recording.json` that can't be read made the recording invisible, still on disk.
    - **Fix:** it shows as "Onleesbare opname" with an explanation, and can be deleted (to the Trash). Its stand-in is never saved over the file.
    - Test: `aDamagedRecordingStaysInTheLibrary`.
@@ -63,11 +67,14 @@ The rule throughout: what was recorded or written by the user is never lost or o
     - Test: `aResumedRecordingHearsSpeechAsAnUninterruptedOneDoes`, with a fake detector that has memory. Without the fix, the segment starts differ.
 12. **Quitting right after an edit.** Saves run in the background, and quitting didn't wait for them. Rare, since a save takes milliseconds, but it could lose the last edit.
    - **Fix:** the app waits for pending saves before it quits.
+13. **A word-list change lost in a crash** (ADR 0010). Words added during a recording are used from the next utterance not yet transcribed, and the next checkpoint keeps the list (`Checkpoint.vocabulary`), so a resume uses the same words for the same segments as an uninterrupted recording. A change made after the last checkpoint is lost with the crash. The app then gives the recording's current words when it reopens it (`setVocabulary` after resume), so the change is made again from the first utterance not transcribed.
+    - Tests: `resume_with_a_changed_word_list_matches_an_uninterrupted_run` (core), `aChangeLostInACrashIsMadeAgainOnOpen`, `theListIsInTheJournalOncePerChange`.
 
 ## Left as is
 
 - **A journal left next to a finished recording.** The app is killed after the recording is marked ready, but before the journal is removed. The journal is never read again; it takes a few hundred KB.
 - **Suggestions interrupted by a quit** are not looked for again by themselves. "Suggesties zoeken" in the toolbar starts them.
+- **The word-list search after a quit.** Words added during a recording are looked for in what came before once it is finished. If the app quits before that search, the recording keeps each such word's first segment (`midway` in `recording.json`, ADR 0010), so the search runs when the recording is next opened.
 - **An import interrupted by a quit** starts over from the copied file at the next launch, already in `AppModel`. Its decoding and transcription are not resumed halfway, as a recording is: an import takes about a minute per hour of audio.
 
 ## Runs

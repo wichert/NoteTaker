@@ -1,0 +1,152 @@
+# Names an English word list might hold that FLEURS en_us test should not contain: surnames,
+# and made-up people, places and companies, so none is said in the audio (the last few are
+# product names, as in distractors-nl.txt). With the FLEURS names list they show whether terms
+# get written where they were not said. One term per line (see eval/README.md, "Word lists
+# (M4)"). Once eval/fetch-fleurs.sh en_us has run, check that none occurs in the references
+# (vocab.py hits on a run without a list: "said 0").
+Ashwell
+Brantley
+Corrigan
+Dunmore
+Elsworth
+Fairbank
+Garroway
+Hadleigh
+Ingleborne
+Jessop
+Kettlewick
+Lockridge
+Marchbank
+Nethercombe
+Oakhurst
+Pendry
+Quarrington
+Radcliffe-Moss
+Stannard
+Thackery
+Underwood-Hale
+Vanstone
+Whitcombe
+Yardley-Pike
+Abernathy Croft
+Beatrix Holloway
+Callum Ferris
+Delphine Archer
+Edmund Kilbride
+Fenella Grant
+Gideon Marsh
+Harriet Quaile
+Imogen Pryce
+Jasper Wendell
+Kit Montague
+Leonie Barras
+Magnus Trelawney
+Nell Ashby
+Orrin Castellane
+Perpetua Lyle
+Quentin Havers
+Rosalind Tierney
+Silas Merriweather
+Tamsin Rook
+Ulric Penhallow
+Verity Coombe
+Wilfred Danvers
+Yolanda Strake
+Zachary Fennimore
+Ambergate
+Brackenfield
+Caldermoor
+Dunswick
+Elmbrock Vale
+Foxwhinney
+Glenwharton
+Harrowfold
+Ivywick Cross
+Junipine Falls
+Kestrel Bay
+Larkhaven
+Millbrook Point
+Northcote Heath
+Oxenhope Ridge
+Pellingford
+Quillan Springs
+Rookmere
+Saltmarsh End
+Thistlecombe
+Upper Brackenhay
+Wexcombe
+Yarrowdale
+Ashmoral County
+Bridgemoor Falls
+Cedarwyn Hollow
+Driftholm Bay
+Eagle Pass Junction
+Fernwhistle
+Granitehollow
+Hollowmere
+Ironwyke Creek
+Junipine Hills
+Kingsmallow
+Lakemont Terrace
+Maplethorn Crossing
+Northbray Park
+Oldharrow Quay
+Pinescar
+Quarrystone Lake
+Rivermoss Heights
+Silverlode
+Timberwyck Bluff
+Willowmarsh
+Alderbrook Analytics
+Brightwater Labs
+Corvane Systems
+Dovetail Freight
+Emberline Energy
+Fathom Robotics
+Glasswing Health
+Harrowgate Capital
+Ironbark Insurance
+Juniper Logistics
+Keystone Meridian
+Lanternfish Media
+Marrowby Foods
+Northgale Telecom
+Orchard Lane Partners
+Pellucid Software
+Quillfeather Press
+Redgrove Pharma
+Stonecastle Bank
+Tidewell Water
+Umberfield Rail
+Vantor Aerospace
+Wrenfield Mutual
+Xylent
+Yarrowby Group
+Zephyrine
+BrightPath
+CloudHarbor
+DataQuill
+FluxMeter
+GridLantern
+HelioForge
+InkSpindle
+KiloVane
+LumaTrack
+MeshKeel
+NovaTally
+OpsBeacon
+PixelMoor
+QuantaLoom
+RiftCove
+SignalWick
+TaskHarrow
+VaultReed
+WaveTiller
+Simplon
+Notulist
+FluidAudio
+Parakeet
+Kubernetes
+Grafana
+Jira
+Confluence

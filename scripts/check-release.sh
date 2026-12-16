@@ -24,9 +24,10 @@ if [ "$UNSIGNED" = 0 ]; then
   printf '%s' "$info" | grep -q '^Timestamp=' && ok "secure timestamp" || bad "no secure timestamp (notarization needs one)"
 fi
 
-# Entitlements: the microphone, nothing for debugging.
+# Entitlements: the microphone and the calendar, nothing for debugging.
 ents="$(codesign -d --entitlements :- "$APP" 2>/dev/null || true)"
 printf '%s' "$ents" | grep -q 'com.apple.security.device.audio-input' && ok "microphone entitlement" || bad "no microphone entitlement"
+printf '%s' "$ents" | grep -q 'com.apple.security.personal-information.calendars' && ok "calendar entitlement" || bad "no calendar entitlement"
 if printf '%s' "$ents" | grep -q 'get-task-allow'; then bad "get-task-allow is set (a debug build)"; else ok "no get-task-allow"; fi
 for e in com.apple.security.cs.disable-library-validation com.apple.security.cs.allow-unsigned-executable-memory com.apple.security.cs.allow-dyld-environment-variables; do
   printf '%s' "$ents" | grep -q "$e" && bad "unexpected entitlement $e"
@@ -56,11 +57,12 @@ done < "$APP.nested"
 rm -f "$APP.nested"
 if [ "$nested_failed" = 1 ]; then problems=$((problems + 1)); else ok "nested code signed alike ($count items)"; fi
 
-# Info.plist: versions, the microphone prompt, updates.
+# Info.plist: versions, the microphone, Mac sound and calendar prompts, updates.
 [ -n "$(plist CFBundleShortVersionString)" ] && ok "version $(plist CFBundleShortVersionString) ($(plist CFBundleVersion))" || bad "no version"
 [ "$(plist CFBundleIdentifier)" = biz.simplon.notetaker ] && ok "bundle id" || bad "bundle id is $(plist CFBundleIdentifier)"
 [ -n "$(plist NSMicrophoneUsageDescription)" ] && ok "microphone prompt" || bad "no NSMicrophoneUsageDescription"
 [ -n "$(plist NSAudioCaptureUsageDescription)" ] && ok "Mac sound prompt" || bad "no NSAudioCaptureUsageDescription"
+[ -n "$(plist NSCalendarsFullAccessUsageDescription)" ] && ok "calendar prompt" || bad "no NSCalendarsFullAccessUsageDescription"
 if [ -d "$APP/Contents/Frameworks/Sparkle.framework" ]; then
   feed="$(plist SUFeedURL)"; key="$(plist SUPublicEDKey)"
   case "$feed" in https://*) ok "update feed $feed" ;; *) bad "SUFeedURL is not https: '$feed'" ;; esac

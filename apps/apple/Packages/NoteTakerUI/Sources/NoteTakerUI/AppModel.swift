@@ -83,6 +83,16 @@ public struct ActiveRecording: Equatable, Sendable {
     public var isStopping = false
     /// After Stop: how far telling the speakers apart is, 0...1.
     public var speakerProgress: Double?
+    /// A document given during the recording: how many of its words are used from now on, or
+    /// that it could not be read (mockup 8). Gone after a few seconds.
+    public var documentNote: DocumentNote?
+
+    public struct DocumentNote: Equatable, Sendable {
+        public let id = UUID()
+        public let count: Int
+        public let name: String
+        public let failed: Bool
+    }
 
     /// In time order.
     public var orderedSegments: [Segment] { segments.values.sorted { $0.start < $1.start } }
@@ -101,27 +111,31 @@ public final class AppModel {
     }
 
     public private(set) var setup: Setup = .needed
-    public private(set) var recordings: [Recording] = []
+    public internal(set) var recordings: [Recording] = []
     /// Progress of the recording being imported, 0...1.
     public private(set) var importProgress: [UUID: Double] = [:]
     /// Segments finished so far, for the recording being imported.
     public private(set) var liveSegments: [UUID: [Segment]] = [:]
-    /// Recordings waiting for their turn (the first one is being imported).
-    /// Recordings waiting for suggestions (after any transcription), in order.
-    public private(set) var suggestionQueue: [UUID] = []
+    /// Recordings waiting for suggestions or for their word lists' new words, in order (the
+    /// first one is being searched while ``suggesting`` is set).
+    public internal(set) var suggestionQueue: [UUID] = []
     /// The recording whose suggestions are being looked for.
     public private(set) var suggesting: UUID?
+    /// Recordings waiting for their turn (the first one is being imported).
     public private(set) var queue: [UUID] = []
-    /// The recording shown in the window. New imports are selected.
+    /// The recording or context shown in the window. New imports are selected.
     public var selection: UUID?
     /// The recording being made, if any.
-    public private(set) var active: ActiveRecording?
+    public internal(set) var active: ActiveRecording?
     /// Recording was refused: the microphone is not allowed (the view explains where to allow it).
     public var microphoneDenied = false
     /// Something went wrong with a recording, for an alert.
     public var recordingError: String?
+    /// A document added outside a recording and the sheet could not be read ("Kon … niet
+    /// lezen"), for an alert of its own.
+    public var documentError: String?
     /// Recording was asked for with little room left on the Mac: ask first
-    /// (``startRecording(now:anyway:)`` with `anyway`).
+    /// (``startRecording(meeting:context:words:now:anyway:)`` with `anyway`).
     public var lowSpaceWarning = false
     /// What ``lowSpaceWarning`` was about: a meeting or a plain recording.
     public private(set) var lowSpaceForMeeting = false
@@ -133,43 +147,90 @@ public final class AppModel {
     public private(set) var unreadableTranscripts: Set<UUID> = []
 
     public let store: RecordingStore
-    private let models: ModelProvider
+    let defaults: UserDefaults
+    /// For the words of the meeting going on (ADR 0010 section 6).
+    let calendar: any CalendarSource
+    let models: ModelProvider
     private let input: AudioInput
     private let space: DiskSpace
     /// Whether the library is locked against other copies of the app (``libraryInUse``).
     private let exclusive: Bool
     private var libraryLock: LibraryLock?
-    private var session: LiveRecording?
+    var session: LiveRecording?
     private var capture: (any AudioCapture)?
     private var captureTask: Task<Void, Never>?
     private var eventTask: Task<Void, Never>?
     private var engines: Engines?
     private var engineLoad: Task<Engines, Error>?
     private var worker: Task<Void, Never>?
-    private var current: (id: UUID, task: Task<Void, Never>)?
+    var current: (id: UUID, task: Task<Void, Never>)?
     /// Transcripts read so far (see ``transcript(for:)``), updated by edits.
     public private(set) var transcripts: [UUID: Transcript] = [:]
-    private var saving: Task<Void, Never>?
-    /// The user's word lists, in sidebar order (see WordLists.swift).
-    public internal(set) var wordLists: [WordList] = []
-    var savingWordLists: Task<Void, Never>?
+    var saving: Task<Void, Never>?
+    /// The contexts, in stored order (see Contexts.swift; the sidebar's order is
+    /// ``sidebarContexts``). Never empty after ``start()``.
+    public internal(set) var contexts: [RecordingContext] = []
+    var savingContexts: Task<Void, Never>?
+    /// False when `contexts.json` could not be read at launch: then it is never saved over.
+    var contextsWritable = true
+    /// "Zoeken in alle opnames" going on, or done (WordChanges.swift).
+    public internal(set) var contextSearch: ContextSearch?
+    /// Queued recordings whose search also asks the language model (after a transcription).
+    var modelSearch: Set<UUID> = []
+    /// Recordings whose list changed while they were searched: searched again after (D41).
+    var rerun: Set<UUID> = []
+    /// The words the running search looks for (D41).
+    var searchSnapshot: (id: UUID, merged: [WordListTerm])?
+    /// The running search also asks the language model: "Stoppen" lets it finish.
+    var searchAsksModel = false
+    /// Interrupted recordings being finished, and imports going on: they take new words too.
+    var finishing: [UUID: LiveRecording] = [:]
+    var feeds: [UUID: VocabularyFeed] = [:]
+    /// Passing a changed list to the recording being made, in order.
+    var pushingVocabulary: Task<Void, Never>?
+    /// The sheet "Opname voorbereiden" or "Woorden en stukken" (Documents.swift), if it is shown.
+    public var prepare: PrepareRequest?
+    /// A prepared start the low-space alert interrupted: "Toch opnemen" starts it (D34).
+    var pendingStart: PrepareDraft?
+    /// Documents being read, or read in this session, and the words found in them.
+    public internal(set) var documents: [DocumentEntry] = []
+    var documentTasks: [UUID: Task<Void, Never>] = [:]
+    /// Whose words documents chosen in the file panel go to: the panel is shown while it is set.
+    public var addDocumentsRequest: WordTarget?
+    /// Changes of `recording.json` made so far (tests: one document is one save).
+    var storeUpdates = 0
+    /// Sound files to choose: imported at once, or put in a prepared import (the toolbar's
+    /// Importeren and the Archief menu, mockups 6 and 13). The library's file panel is shown while
+    /// it is set.
+    public var importRequest: ImportRequest?
+    /// The context to delete, once the person confirms (mockup 10): from the sidebar or the menu.
+    public var confirmDeleteContext: UUID?
+    /// Whether the calendar's current event gives words to meetings (Settings, mockup 12; off
+    /// until turned on). Kept in `defaults` under "UseCalendar".
+    public internal(set) var useCalendar: Bool
+    /// The calendar was turned on, but the Mac did not allow it: Settings says where to allow it.
+    public internal(set) var calendarDenied = false
 
     /// `exclusive`: lock the library, so a second copy of the app shows ``libraryInUse`` (the app
-    /// does; tests that open a library twice do not).
+    /// does; tests that open a library twice do not). `defaults` keeps the choices made last
+    /// (tests pass their own).
     public init(
         store: RecordingStore, models: ModelProvider, input: AudioInput = .microphone, space: DiskSpace = .system,
-        exclusive: Bool = false
+        exclusive: Bool = false, calendar: any CalendarSource = EventKitCalendar(), defaults: UserDefaults = .standard
     ) {
         self.store = store
         self.models = models
         self.input = input
         self.space = space
         self.exclusive = exclusive
+        self.calendar = calendar
+        self.defaults = defaults
+        useCalendar = defaults.bool(forKey: Self.useCalendarKey)
     }
 
     /// The app's own folders and the real models. Debug builds launched with
     /// `-FakeMicrophoneFile /path/to/audio` record that file instead of the microphone, and with
-    /// `-LibraryFolder /path` keep recordings and word lists there (the models stay where they are).
+    /// `-LibraryFolder /path` keep recordings and contexts there (the models stay where they are).
     public static func live() -> AppModel {
         #if DEBUG
         let defaults = UserDefaults.standard
@@ -197,7 +258,7 @@ public final class AppModel {
             libraryLock = lock
         }
         recordings = await store.all()
-        wordLists = await store.wordLists()
+        await loadContexts()
         if models.isDownloaded() {
             setup = .ready
             loadEngines(progress: { _ in })
@@ -207,6 +268,35 @@ public final class AppModel {
         for r in recordings where r.state == .importing { enqueue(r.id) }
         // An interrupted recording: show it, with the choice to continue or finish it.
         if let r = recordings.first(where: { $0.state == .recording }) { selection = r.id }
+    }
+
+    /// Reads the contexts (migrating the word lists of before, once), and gives recordings
+    /// without a context the first one (D18).
+    private func loadContexts() async {
+        let algemeen = String(localized: "Algemeen", bundle: .module)
+        do {
+            contexts = try await store.contexts(defaultName: algemeen)
+        } catch let error as ContextsNotSaved {
+            // The words are known but not on disk: keep them, and save them with the next change.
+            saveFailed(error)
+            contexts = error.contexts
+            return
+        } catch {
+            // contexts.json could not be read and stays as it is.
+            saveFailed(error)
+            contexts = [RecordingContext(name: algemeen)]
+            contextsWritable = false
+            return
+        }
+        // Only recordings without one: an id that is not a context (any more) is left on disk, so
+        // restoring a damaged contexts.json brings them back.
+        let first = contexts[0].id
+        for i in recordings.indices where recordings[i].contextId == nil && recordings[i].isDamaged != true {
+            let id = recordings[i].id
+            if (try? await store.update(id, { $0.contextId = first })) != nil {
+                recordings[i].contextId = first
+            }
+        }
     }
 
     public func downloadModels() {
@@ -243,6 +333,9 @@ public final class AppModel {
         }
     }
 
+    /// The speech model's token pieces, once its engines are loaded; none while they load.
+    var tokenPieces: [String] { engines?.asr.tokenPieces ?? [] }
+
     func readyEngines() async throws -> Engines {
         if let engines { return engines }
         if engineLoad == nil { loadEngines(progress: { _ in }) }
@@ -252,10 +345,23 @@ public final class AppModel {
 
     // MARK: Library
 
-    /// Adds the files to the library and transcribes them one after another.
+    /// Adds the files to the library and transcribes them one after another, in `context` (else
+    /// the current one) with its language and words, plus `words` of their own.
     /// Returns the new recordings' ids.
     @discardableResult
-    public func importFiles(_ urls: [URL]) async -> [UUID] {
+    public func importFiles(_ urls: [URL], context: UUID? = nil, words: [WordListTerm] = []) async -> [UUID] {
+        await addImports(urls, context: context, words: words, created: { _ in })
+    }
+
+    /// ``importFiles(_:context:words:)``; `created` is called for each recording as it is added,
+    /// before it is transcribed.
+    func addImports(
+        _ urls: [URL], context: UUID?, words: [WordListTerm], created: (UUID) -> Void
+    ) async -> [UUID] {
+        let context = context.flatMap(self.context) ?? currentContext
+        let words = WordListTerm.merged([words])
+        let applied = WordListTerm.merged([words, context.terms])
+        if !urls.isEmpty { defaults.set(context.id.uuidString, forKey: Self.lastContextKey) }
         var added: [UUID] = []
         for url in urls {
             let scoped = url.startAccessingSecurityScopedResource()
@@ -264,12 +370,15 @@ public final class AppModel {
                 recordingError = String(localized: "Er is niet genoeg ruimte op deze Mac om „\(url.lastPathComponent)” toe te voegen.", bundle: .module)
                 continue
             }
-            guard let recording = try? await store.add(copying: url, wordList: wordListInUse) else {
+            guard let recording = try? await store.add(
+                copying: url, context: context.id, language: context.language, words: words, applied: applied)
+            else {
                 recordingError = String(localized: "„\(url.lastPathComponent)” kan niet worden toegevoegd.", bundle: .module)
                 continue
             }
             recordings.insert(recording, at: 0)
             added.append(recording.id)
+            created(recording.id)
             enqueue(recording.id)
         }
         recordings.sort { $0.createdAt > $1.createdAt }
@@ -315,7 +424,13 @@ public final class AppModel {
     /// Moves the recording to the Trash (stopping its import first).
     public func delete(_ id: UUID) async {
         queue.removeAll { $0 == id }
-        suggestionQueue.removeAll { $0 == id }
+        if suggestionQueue.contains(id) {
+            suggestionQueue.removeAll { $0 == id }
+            suggestionLeft(id)
+        }
+        rerun.remove(id)
+        modelSearch.remove(id)
+        targetDeleted(.recording(id))
         if selection == id { selection = nil }
         if current?.id == id { current?.task.cancel() }
         recordings.removeAll { $0.id == id }
@@ -405,7 +520,7 @@ public final class AppModel {
     }
 
     /// Changes a stored transcript, saves it, and makes the change undoable.
-    private func edit(_ id: UUID, undo: UndoManager?, action: String, _ change: (Transcript) -> Transcript) async {
+    func edit(_ id: UUID, undo: UndoManager?, action: String, _ change: (Transcript) -> Transcript) async {
         guard let old = await transcript(for: id) else { return }
         let new = change(old)
         guard new != old else { return }
@@ -440,7 +555,91 @@ public final class AppModel {
     /// Waits until every edit is on disk.
     public func saved() async {
         await saving?.value
-        await savingWordLists?.value
+        await savingContexts?.value
+    }
+
+    // MARK: Menus and settings
+
+    /// What the library's file panel for sound files is for.
+    public enum ImportRequest: Equatable, Sendable {
+        /// "Importeren…": the files are imported at once, into the current context.
+        case now
+        /// "Import voorbereiden…": the files go into the sheet first (``prepareImport(_:)``).
+        case prepare
+    }
+
+    /// The recording "Woorden…" and the menu's "Stukken toevoegen…" are for: the one being
+    /// recorded, else the chosen one (the one on screen, as its own "Woorden…" button), else,
+    /// with no recording chosen, the one being imported or finished.
+    var wordsTarget: UUID? {
+        if let active { return active.id }
+        if let id = selection, let r = recording(id) { return r.isDamaged == true ? nil : id }
+        if let id = queue.first, recording(id) != nil { return id }
+        return nil
+    }
+
+    /// The library is on screen, with no sheet: not during the one-time setup or in a second
+    /// copy of the app, where the sheet and the file panel can't be shown.
+    private var libraryShown: Bool { prepare == nil && setup == .ready && !libraryInUse }
+
+    /// "Woorden…" (⌘E) can open the sheet: during a recording or an import, or with a recording
+    /// chosen, while the library is shown with no sheet.
+    public var canEditWords: Bool { libraryShown && wordsTarget != nil }
+
+    /// The menu's "Stukken toevoegen…" can open the file panel: as "Woorden…", or for the context
+    /// whose page is shown.
+    public var canChooseDocuments: Bool {
+        canEditWords || (libraryShown && selection.flatMap(context) != nil)
+    }
+
+    /// "Woorden…": the sheet "Woorden en stukken" for ``wordsTarget``.
+    public func editWords() {
+        guard canEditWords, let id = wordsTarget else { return }
+        prepare = .words(id)
+    }
+
+    /// The menu's "Stukken toevoegen…": the documents file panel, for the same recording as
+    /// "Woorden…", else for the context whose page is shown.
+    public func chooseDocuments() {
+        if canEditWords, let id = wordsTarget {
+            addDocumentsRequest = .recording(id)
+        } else if canChooseDocuments, let id = selection {
+            addDocumentsRequest = .context(id)
+        }
+    }
+
+    /// Settings' "Agenda gebruiken bij vergaderingen". Turning it on asks the Mac for access to
+    /// the calendar (the system asks the person once); without it the setting stays off and
+    /// ``calendarDenied`` says where to allow it.
+    public func setUseCalendar(_ on: Bool) async {
+        if on, calendar.access != .granted {
+            guard await calendar.requestAccess() else {
+                calendarDenied = true
+                storeUseCalendar(false)
+                return
+            }
+        }
+        calendarDenied = false
+        storeUseCalendar(on)
+    }
+
+    /// For Settings when it is shown (and when the app comes back to the front, from System
+    /// Settings say): access taken away since it was turned on turns it off, with the same note
+    /// as a refusal. Access reset to "not asked yet" turns it off without the note, so turning it
+    /// on asks again; a switch that is on always means the calendar is read.
+    public func checkCalendarAccess() {
+        let access = calendar.access
+        if useCalendar, access != .granted {
+            calendarDenied = access == .denied
+            storeUseCalendar(false)
+        } else if access == .granted {
+            calendarDenied = false
+        }
+    }
+
+    private func storeUseCalendar(_ on: Bool) {
+        useCalendar = on
+        defaults.set(on, forKey: Self.useCalendarKey)
     }
 
     // MARK: Recording
@@ -453,23 +652,52 @@ public final class AppModel {
     }
 
     /// Starts a new recording from the microphone, or with `meeting` an online meeting on this Mac
-    /// (the microphone and the Mac's sound). With little room left on the Mac it asks first
-    /// (``lowSpaceWarning``); `anyway` is the answer.
-    public func startRecording(meeting: Bool = false, now: Date = .now, anyway: Bool = false) async {
+    /// (the microphone and the Mac's sound), in `context` (else the current one) with its language
+    /// and words, plus `words` of its own. With little room left on the Mac it asks first
+    /// (``lowSpaceWarning``); `anyway` is the answer, which starts a prepared recording the
+    /// question interrupted (D34). A meeting gets the words of the calendar's current event, if
+    /// that is on (D29). Returns the new recording's id.
+    @discardableResult
+    public func startRecording(
+        meeting: Bool = false, context: UUID? = nil, words: [WordListTerm] = [], now: Date = .now,
+        anyway: Bool = false
+    ) async -> UUID? {
+        if anyway, context == nil, words.isEmpty, let draft = pendingStart {
+            return await start(draft, anyway: true, now: now).first
+        }
+        cancelPendingStart()
+        return await makeRecording(meeting: meeting, context: context, words: words, now: now, anyway: anyway) { id in
+            if meeting { addInvitation(to: .recording(id)) }
+        }
+    }
+
+    /// ``startRecording(meeting:context:words:now:anyway:)``; `created` is called once the
+    /// recording is added, before its audio comes in.
+    func makeRecording(
+        meeting: Bool, context: UUID?, words: [WordListTerm], now: Date, anyway: Bool, created: (UUID) -> Void
+    ) async -> UUID? {
         lowSpaceForMeeting = meeting
-        guard canRecord, roomToRecord(anyway: anyway), await microphoneAllowed() else { return }
+        let context = context.flatMap(self.context) ?? currentContext
+        guard canRecord, roomToRecord(anyway: anyway), await microphoneAllowed() else { return nil }
         do {
             let when = now.formatted(.dateTime.day().month().hour().minute())
             let title = meeting
                 ? String(localized: "Vergadering \(when)", bundle: .module)
                 : String(localized: "Opname \(when)", bundle: .module)
+            let words = WordListTerm.merged([words])
+            defaults.set(context.id.uuidString, forKey: Self.lastContextKey)
             let recording = try await store.addRecording(
-                title: title, wordList: wordListInUse, source: meeting ? .meeting : .microphone, now: now)
+                title: title, context: context.id, language: context.language, words: words,
+                applied: WordListTerm.merged([words, context.terms]), source: meeting ? .meeting : .microphone,
+                now: now)
             recordings.insert(recording, at: 0)
             selection = recording.id
+            created(recording.id)
             try await record(recording)
+            return recording.id
         } catch {
             fail(error)
+            return nil
         }
     }
 
@@ -557,9 +785,12 @@ public final class AppModel {
         let meeting = recording.source == .meeting
         active = ActiveRecording(id: id, isMeeting: meeting)
         let engines = try await readyEngines()
+        // The words as they are now: after an interruption they may have changed (ADR 0010).
+        let words = merged(for: self.recording(id) ?? recording)
         let session = try await LiveRecording.open(
-            recording, store: store, engines: engines, mode: .record, space: space)
+            recording, store: store, engines: engines, mode: .record, space: space, vocabulary: words)
         self.session = session
+        if let now = self.recording(id), merged(for: now) != words { pushVocabulary(id) }
         for segment in await session.transcript().segments { active?.segments[segment.id] = segment }
         let capture = meeting ? input.makeMeetingCapture() : input.makeCapture()
         let stream = try capture.start()
@@ -614,6 +845,11 @@ public final class AppModel {
     private func enqueue(_ id: UUID) {
         guard !queue.contains(id) else { return }
         queue.append(id)
+        wakeWorker()
+    }
+
+    /// Starts working through the queues, unless that is going on.
+    func wakeWorker() {
         if worker == nil {
             worker = Task { await drain() }
         }
@@ -633,13 +869,25 @@ public final class AppModel {
                 }
                 queue.removeAll { $0 == id }
             } else if let id = suggestionQueue.first {
-                let task = Task { await runSuggestions(id) }
+                searchSnapshot = nil
+                // Taken here, so a model search asked for while it runs makes another run.
+                let withModel = modelSearch.remove(id) != nil
+                searchAsksModel = withModel
+                let task = Task { await runSuggestions(id, withModel: withModel) }
                 current = (id, task)
                 suggesting = id
                 await task.value
                 suggesting = nil
                 current = nil
-                suggestionQueue.removeAll { $0 == id }
+                searchSnapshot = nil
+                searchAsksModel = false
+                if suggestionQueue.contains(id) {
+                    suggestionQueue.removeAll { $0 == id }
+                    suggestionLeft(id)
+                }
+                // Words added (or the model asked for) while it was searched: once more, next,
+                // since only the recording opened or just made asks for that (D40, D41).
+                if rerun.remove(id) != nil, recording(id) != nil { suggestionQueue.insert(id, at: 0) }
             } else {
                 break
             }
@@ -650,32 +898,61 @@ public final class AppModel {
     // MARK: Suggestions
 
     /// Looks for suggestions in a finished recording, in the background (after any
-    /// transcription). Done after every recording and import.
+    /// transcription), also with the language model. Done after every recording and import,
+    /// before other recordings waiting (D40).
     public func findSuggestions(_ id: UUID) {
-        guard !suggestionQueue.contains(id) else { return }
-        suggestionQueue.append(id)
-        if worker == nil {
-            worker = Task { await drain() }
+        // First, so a recording already waiting is also looked at with the model.
+        modelSearch.insert(id)
+        if suggesting == id {
+            rerun.insert(id)
+            return
         }
+        queueSuggestions(id, first: true)
     }
 
-    /// Whether suggestions are made with the language model, or only for names.
-    public var canSuggestWords: Bool { models.languageModel.isAvailable }
+    /// Whether suggestions for this recording are made with the language model, or only for
+    /// names: the model must speak its language.
+    public func canSuggestWords(for recording: Recording) -> Bool {
+        models.languageModel.isAvailable(for: recording.spokenLanguage)
+    }
 
-    private func runSuggestions(_ id: UUID) async {
+    /// Looks for the words of its lists that the transcript is not up to date with (ADR 0010
+    /// section 2) and, when asked for, for the language model's suggestions (ADR 0007). Then
+    /// the transcript is up to date with the words it looked for.
+    private func runSuggestions(_ id: UUID, withModel: Bool) async {
         // If the transcript changes meanwhile (a fix), look again.
         for _ in 0..<3 {
-            guard let recording = recording(id), recording.state == .ready, let old = await transcript(for: id) else {
-                return
-            }
+            guard recording(id)?.state == .ready, let old = await transcript(for: id),
+                  let r = recording(id), r.state == .ready, r.isDamaged != true
+            else { return }
+            // What it is looked for with; words added from here on are looked for after (D41).
+            let snapshot = merged(for: r)
+            searchSnapshot = (id, snapshot)
+            let terms = WordListSearches.terms(
+                merged: snapshot, applied: r.applied ?? [], midway: r.midway ?? [], source: suggestionSource(for: r))
             do {
-                let engines = try await readyEngines()
-                let audio = try MappedAudioFile(url: store.analysisURL(for: id))
-                let result = try await Suggestions.find(
-                    old, terms: (recording.wordList ?? []).map(\.term), audio: audio, asr: engines.asr,
-                    model: models.languageModel)
+                var new = old
+                var found = 0
+                // Nothing to look for (words added midway and taken away again): no engines.
+                if !terms.isEmpty || withModel {
+                    let engines = try await readyEngines()
+                    let audio = try MappedAudioFile(url: store.analysisURL(for: id))
+                    if !terms.isEmpty {
+                        let result = try await WordListSearches.find(
+                            old, terms: terms, language: r.spokenLanguage, audio: audio, asr: engines.asr)
+                        new = result.transcript
+                        found = result.found
+                    }
+                    if withModel {
+                        new = try await Suggestions.find(
+                            new, terms: snapshot.map(\.term), audio: audio, asr: engines.asr,
+                            model: models.languageModel, language: r.spokenLanguage
+                        ).transcript
+                    }
+                }
                 guard transcripts[id] == old else { continue }
-                if result.transcript != old { replaceTranscript(id, with: result.transcript, undo: nil, action: "") }
+                if new != old { replaceTranscript(id, with: new, undo: nil, action: "") }
+                searched(id, snapshot: snapshot, found: found)
                 return
             } catch {
                 return
@@ -688,6 +965,7 @@ public final class AppModel {
         await edit(id, undo: undo, action: String(localized: "Suggestie overnemen", bundle: .module)) {
             Suggestions.accept($0, id: suggestion)
         }
+        updateSpoken(id)
     }
 
     /// Ignores a suggestion: it is not made again. One undo step.
@@ -699,11 +977,15 @@ public final class AppModel {
 
     private func runImport(_ recording: Recording) async {
         let id = recording.id
+        // Words changed while it is imported are used from then on (ADR 0010).
+        let feed = VocabularyFeed(merged(for: self.recording(id) ?? recording))
+        feeds[id] = feed
+        defer { feeds[id] = nil }
         do {
             let engines = try await readyEngines()
             importProgress[id] = 0
             liveSegments[id] = []
-            for try await event in RecordingImport.run(recording, store: store, engines: engines) {
+            for try await event in RecordingImport.run(recording, store: store, engines: engines, vocabulary: feed) {
                 switch event {
                 case .progress(let p): importProgress[id] = p
                 case .transcript(.finalized(let segment)): liveSegments[id, default: []].append(segment)
@@ -727,7 +1009,12 @@ public final class AppModel {
         let id = recording.id
         do {
             let engines = try await readyEngines()
-            let session = try await LiveRecording.open(recording, store: store, engines: engines, mode: .finish)
+            let words = merged(for: self.recording(id) ?? recording)
+            let session = try await LiveRecording.open(
+                recording, store: store, engines: engines, mode: .finish, vocabulary: words)
+            finishing[id] = session
+            defer { finishing[id] = nil }
+            if let now = self.recording(id), merged(for: now) != words { pushVocabulary(id) }
             importProgress[id] = 0
             liveSegments[id] = await session.transcript().segments
             let events = Task {
@@ -749,12 +1036,14 @@ public final class AppModel {
         liveSegments[id] = nil
     }
 
-    /// Puts in what an import, a recording or the store returned. The title stays: a rename may
-    /// still be on its way to disk.
+    /// Puts in what an import, a recording or the store returned. The title, the context and the
+    /// recording's own words stay: a change may still be on its way to disk.
     private func replace(_ r: Recording) {
         guard let i = recordings.firstIndex(where: { $0.id == r.id }) else { return }
         var r = r
         r.title = recordings[i].title
+        r.contextId = recordings[i].contextId
+        r.words = recordings[i].words
         recordings[i] = r
     }
 

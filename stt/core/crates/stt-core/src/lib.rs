@@ -8,7 +8,8 @@
 //!    With speakers on, also [`Output::RunEmbedding`] (voice embeddings for live labels, answered
 //!    with [`Core::submit_embedding`]) and, once all audio is in, [`Output::RunDiarization`] (who
 //!    speaks when in the whole recording, answered with [`Core::submit_diarization`]),
-//!    With a word list ([`CoreConfig::vocabulary`]), also [`Output::RunScoring`] (how well the
+//!    With a word list ([`CoreConfig::vocabulary`], changed midway with
+//!    [`Core::set_vocabulary`]), also [`Output::RunScoring`] (how well the
 //!    ASR model fits given token sequences to stretches of audio, answered with
 //!    [`Core::submit_scores`]),
 //! 3. shows the [`Output::SegmentUpdated`] / [`Output::SegmentFinalized`] events, or reads the
@@ -27,19 +28,25 @@ pub mod corrections;
 pub mod export;
 #[cfg(feature = "uniffi")]
 mod ffi;
+pub mod glossary;
 mod journal;
+pub mod language;
 pub mod speakers;
 pub mod suggestions;
 pub mod synth;
 pub mod text;
 mod transcript;
 pub mod vocabulary;
+pub mod wordlist_search;
 
 pub use export::{export, ExportFormat};
 pub use journal::{journal_checkpoint_line, journal_segment_line, read_journal, JournalState};
+pub use language::SpokenLanguage;
 pub use speakers::{Speaker, SpeakerCentroid, SpeakerTurn};
-pub use transcript::{CoreError, Paragraph, Transcript, TRANSCRIPT_SCHEMA_VERSION};
-pub use vocabulary::{ScoreCandidate, SequenceScores, Term};
+pub use transcript::{
+    CoreError, Paragraph, Transcript, TRANSCRIPT_SCHEMA_VERSION, TRANSCRIPT_SCHEMA_WRITTEN,
+};
+pub use vocabulary::{ScoreCandidate, SequenceScores, Term, VocabularyTerm};
 
 /// Sample rate of all audio the core sees.
 pub const SAMPLE_RATE: u32 = 16_000;
@@ -120,6 +127,9 @@ pub struct CoreConfig {
     /// WeSpeaker embeddings (eval/README.md, "Speakers (M3)"): 0.3 and up split people into
     /// several labels, 0.2 merges different people.
     pub speaker_threshold: f32,
+    /// The language spoken (ADR 0010). Steers the sound key, the suggestions' instructions and
+    /// the rules for finding words in documents. It doesn't change the speech model.
+    pub language: SpokenLanguage,
 }
 
 impl Default for CoreConfig {
@@ -148,6 +158,7 @@ impl Default for CoreConfig {
             speaker_window_ms: 3_000,
             speaker_min_new_ms: 1_500,
             speaker_threshold: 0.25,
+            language: SpokenLanguage::Nl,
         }
     }
 }
@@ -193,6 +204,11 @@ pub struct Checkpoint {
     /// The voices heard before `resume_sample`, for live speaker labels.
     #[serde(default)]
     pub speakers: Vec<SpeakerCentroid>,
+    /// The word list and its changes (ADR 0010). None: the config's list, unchanged (older
+    /// journals).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "uniffi", uniffi(default = None))]
+    pub vocabulary: Option<Vec<VocabularyTerm>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -439,6 +455,8 @@ struct PendingJob {
 struct PendingScore {
     words: Vec<vocabulary::HypWord>,
     fixes: Vec<vocabulary::Fix>,
+    /// The terms `find` saw: a later change of the word list leaves this utterance alone.
+    terms: Vec<Term>,
 }
 
 /// A final utterance waiting for its live speaker label.
@@ -494,10 +512,28 @@ pub struct Core {
     pieces: vocabulary::Pieces,
     /// Final utterances waiting for scores, by scoring job id.
     scoring: HashMap<u64, PendingScore>,
+    /// The word list and its changes (ADR 0010): each term with the segments it applies to, in
+    /// the order the terms were added.
+    history: Vec<VocabularyTerm>,
+    /// [`Core::set_vocabulary`] changed the list (or a resumed checkpoint had a changed one).
+    changed: bool,
+    /// The highest segment id whose final result went through the word list. Not in the
+    /// checkpoint: every segment below a checkpoint's `next_segment_id` is final.
+    last_found: Option<u64>,
 }
 
 impl Core {
     pub fn new(cfg: CoreConfig) -> Self {
+        let mut history: Vec<VocabularyTerm> = Vec::new();
+        for term in cfg.vocabulary.iter().cloned().map(Term::normalized) {
+            if !history.iter().any(|e| e.term == term) {
+                history.push(VocabularyTerm {
+                    term,
+                    from_segment: 0,
+                    until_segment: None,
+                });
+            }
+        }
         Core {
             cfg,
             pos: 0,
@@ -521,6 +557,9 @@ impl Core {
             turns: None,
             pieces: vocabulary::Pieces::default(),
             scoring: HashMap::new(),
+            history,
+            changed: false,
+            last_found: None,
         }
     }
 
@@ -535,6 +574,11 @@ impl Core {
         core.next_segment = checkpoint.next_segment_id.max(1);
         core.last_closed_end = checkpoint.last_closed_end_sample;
         core.voices.centroids = checkpoint.speakers.clone();
+        if let Some(vocabulary) = &checkpoint.vocabulary {
+            core.history = vocabulary.clone();
+            core.changed = true;
+        }
+        core.last_found = checkpoint.next_segment_id.checked_sub(1);
         for segment in segments {
             if segment.id < core.next_segment && segment.status == SegmentStatus::Final {
                 core.finalized.insert(segment.id);
@@ -577,6 +621,10 @@ impl Core {
             next_segment_id,
             last_closed_end_sample,
             speakers: self.voices.centroids.clone(),
+            // The whole history, closed entries too: it changes only with `set_vocabulary`, so
+            // the host writes it once per change (ADR 0010 D39), and a resumed core has the same
+            // history (`set_vocabulary` may reopen a closed entry).
+            vocabulary: self.changed.then(|| self.history.clone()),
         }
     }
 
@@ -596,6 +644,97 @@ impl Core {
     /// of a term are fixed.
     pub fn set_token_pieces(&mut self, pieces: Vec<String>) {
         self.pieces = vocabulary::Pieces::new(&pieces);
+    }
+
+    /// Replaces the word list for final results handled from now on (ADR 0010 section 2): the
+    /// first utterance whose final pass is not answered yet. Scoring already asked for keeps the
+    /// old list. The same terms again (in any order, alternatives compared as a set) change
+    /// nothing.
+    pub fn set_vocabulary(&mut self, terms: Vec<Term>) {
+        let mut wanted: Vec<Term> = Vec::new();
+        for term in terms.into_iter().map(Term::normalized) {
+            if !wanted.contains(&term) {
+                wanted.push(term);
+            }
+        }
+        let active: HashSet<&Term> = self
+            .history
+            .iter()
+            .filter(|e| e.until_segment.is_none())
+            .map(|e| &e.term)
+            .collect();
+        if active == wanted.iter().collect::<HashSet<&Term>>() {
+            return;
+        }
+        let from = self.first_unhandled();
+        for entry in &mut self.history {
+            if entry.until_segment.is_none() && !wanted.contains(&entry.term) {
+                entry.until_segment = Some(from);
+            }
+        }
+        for term in wanted {
+            if self
+                .history
+                .iter()
+                .any(|e| e.until_segment.is_none() && e.term == term)
+            {
+                continue;
+            }
+            // Taken away and given back before any utterance used the change: as if it stayed.
+            if let Some(entry) = self
+                .history
+                .iter_mut()
+                .find(|e| e.term == term && e.until_segment == Some(from))
+            {
+                entry.until_segment = None;
+                continue;
+            }
+            self.history.push(VocabularyTerm {
+                term,
+                from_segment: from,
+                until_segment: None,
+            });
+        }
+        // An entry closed where it starts never applied.
+        self.history
+            .retain(|e| e.until_segment != Some(e.from_segment));
+        self.changed = true;
+    }
+
+    /// The word-list terms in use now, with the first segment each applied to.
+    pub fn vocabulary(&self) -> Vec<VocabularyTerm> {
+        self.history
+            .iter()
+            .filter(|e| e.until_segment.is_none())
+            .cloned()
+            .collect()
+    }
+
+    /// The first segment a word-list change applies to (ADR 0010 D5): every segment below it has
+    /// been through the word list or is waiting for its scores, whatever order the host answered
+    /// final passes in; every segment from it on has not.
+    fn first_unhandled(&self) -> u64 {
+        let lowest = self
+            .jobs
+            .iter()
+            .filter(|(id, j)| j.pass == Pass::Final && !self.scoring.contains_key(id))
+            .map(|(_, j)| j.segment_id)
+            .chain(self.utt.as_ref().map(|u| u.id))
+            .chain(std::iter::once(self.next_segment))
+            .min()
+            .unwrap_or(self.next_segment);
+        lowest.max(self.last_found.map_or(0, |s| s + 1))
+    }
+
+    /// The word-list terms for segment `segment_id`, in the order they were added.
+    fn terms_for(&self, segment_id: u64) -> Vec<Term> {
+        self.history
+            .iter()
+            .filter(|e| {
+                e.from_segment <= segment_id && e.until_segment.is_none_or(|u| segment_id < u)
+            })
+            .map(|e| e.term.clone())
+            .collect()
     }
 
     /// Feed audio (16 kHz mono f32). Returns work items and events.
@@ -700,13 +839,21 @@ impl Core {
         }
         // Words in the left context belong to the previous segment.
         words.retain(|w| (w.word.start + w.word.end) / 2.0 >= keep_from);
-        if job.pass == Pass::Final && !self.cfg.vocabulary.is_empty() {
+        let terms = match job.pass {
+            Pass::Final => {
+                self.last_found = self.last_found.max(Some(job.segment_id));
+                self.terms_for(job.segment_id)
+            }
+            Pass::Live => Vec::new(),
+        };
+        if !terms.is_empty() {
             let fixes = vocabulary::find(
-                &self.cfg.vocabulary,
+                &terms,
                 &self.pieces,
                 &words,
                 &result.tokens,
                 job.end_sample,
+                self.cfg.language,
             );
             let candidates: Vec<ScoreCandidate> = fixes
                 .iter()
@@ -719,23 +866,17 @@ impl Core {
                 let job_id = self.next_job;
                 self.next_job += 1;
                 let segment_id = job.segment_id;
-                let audio = SampleRange {
-                    start_sample: candidates
-                        .iter()
-                        .map(|c| c.start_sample)
-                        .min()
-                        .unwrap_or(0)
-                        .saturating_sub(vocabulary::AUDIO_MARGIN),
-                    end_sample: candidates
-                        .iter()
-                        .map(|c| c.end_sample + vocabulary::AUDIO_MARGIN)
-                        .max()
-                        .unwrap_or(0)
-                        .min(job.end_sample),
-                };
+                let audio = vocabulary::job_audio(&candidates, job.end_sample);
                 self.finalized.insert(segment_id);
                 self.jobs.insert(job_id, job);
-                self.scoring.insert(job_id, PendingScore { words, fixes });
+                self.scoring.insert(
+                    job_id,
+                    PendingScore {
+                        words,
+                        fixes,
+                        terms,
+                    },
+                );
                 return vec![Output::RunScoring {
                     job: ScoreJob {
                         job_id,
@@ -745,7 +886,7 @@ impl Core {
                     },
                 }];
             }
-            let words = self.apply_fixes(words, &fixes, &[]);
+            let words = self.apply_fixes(words, &fixes, &[], &terms);
             return self.complete(job, words);
         }
         let mut words: Vec<Word> = words.into_iter().map(|w| w.word).collect();
@@ -837,7 +978,7 @@ impl Core {
         else {
             return Vec::new();
         };
-        let words = self.apply_fixes(pending.words, &pending.fixes, &scores);
+        let words = self.apply_fixes(pending.words, &pending.fixes, &scores, &pending.terms);
         self.complete(job, words)
     }
 
@@ -849,6 +990,7 @@ impl Core {
         mut words: Vec<vocabulary::HypWord>,
         fixes: &[vocabulary::Fix],
         scores: &[Vec<SequenceScores>],
+        terms: &[Term],
     ) -> Vec<Word> {
         let mut chosen: Vec<(std::ops::Range<usize>, usize, f32)> = Vec::new();
         let mut answers = scores.iter();
@@ -893,7 +1035,7 @@ impl Core {
         // From the end, so earlier ranges stay valid.
         taken.sort_by_key(|a| std::cmp::Reverse(a.0.start));
         for (range, term) in taken {
-            vocabulary::replace(&mut words, range, &self.cfg.vocabulary[term].text);
+            vocabulary::replace(&mut words, range, &terms[term].text);
         }
         words.into_iter().map(|w| w.word).collect()
     }
@@ -1085,7 +1227,7 @@ impl Core {
         let mut segments: Vec<Segment> = self.segments.values().cloned().collect();
         segments.sort_by(|a, b| a.start.total_cmp(&b.start));
         let mut transcript = Transcript {
-            schema_version: TRANSCRIPT_SCHEMA_VERSION,
+            schema_version: TRANSCRIPT_SCHEMA_WRITTEN,
             duration: samples_to_secs(self.pushed),
             segments,
             speakers: Vec::new(),
@@ -1381,6 +1523,16 @@ mod tests {
             .map(|s| s.words.len())
             .sum();
         assert_eq!((finals.len(), words), (88, 907));
+    }
+
+    #[test]
+    fn a_config_without_a_language_is_dutch() {
+        let cfg: CoreConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(cfg.language, SpokenLanguage::Nl);
+        let json = serde_json::to_string(&CoreConfig::default()).unwrap();
+        assert!(json.contains(r#""language":"nl""#), "{json}");
+        let cfg: CoreConfig = serde_json::from_str(r#"{"language":"en"}"#).unwrap();
+        assert_eq!(cfg.language, SpokenLanguage::En);
     }
 
     fn vad_jobs(outs: &[Output]) -> Vec<VadJob> {
@@ -1761,9 +1913,27 @@ mod tests {
         from: usize,
         crash_at: Option<usize>,
     ) -> (Vec<Segment>, Option<Checkpoint>) {
+        run_answering_with(core, audio, from, crash_at, None)
+    }
+
+    /// [`run_answering`], changing the word list to `change.1` before the chunk at sample
+    /// `change.0` (or the first chunk, when `from` is past it: a resumed run makes the change
+    /// again, as a host does).
+    fn run_answering_with(
+        core: &mut Core,
+        audio: &[f32],
+        from: usize,
+        crash_at: Option<usize>,
+        change: Option<(usize, &[Term])>,
+    ) -> (Vec<Segment>, Option<Checkpoint>) {
         let mut finals = Vec::new();
+        let mut changed = false;
         let mut i = from;
         while i < audio.len() {
+            if let Some((_, terms)) = change.filter(|(at, _)| !changed && i >= *at) {
+                core.set_vocabulary(terms.to_vec());
+                changed = true;
+            }
             let end = (i + 320).min(audio.len());
             let outs = core.push_audio(&audio[i..end]);
             i = end;
@@ -1786,12 +1956,25 @@ mod tests {
     }
 
     fn assert_resume_matches(cfg: CoreConfig, audio: &[f32], crashes: &[usize]) {
+        assert_resume_matches_with(cfg, audio, crashes, None);
+    }
+
+    /// Resuming after each crash gives the uninterrupted run's segments, transcript and word
+    /// list, with the word list changed by `change` (see [`run_answering_with`]). Returns the
+    /// uninterrupted core.
+    fn assert_resume_matches_with(
+        cfg: CoreConfig,
+        audio: &[f32],
+        crashes: &[usize],
+        change: Option<(usize, &[Term])>,
+    ) -> Core {
         let mut core = core_with_pieces(cfg.clone());
-        let (whole, _) = run_answering(&mut core, audio, 0, None);
+        let (whole, _) = run_answering_with(&mut core, audio, 0, None, change);
         let whole_transcript = core.transcript();
         for &crash in crashes {
-            let mut core = core_with_pieces(cfg.clone());
-            let (before, checkpoint) = run_answering(&mut core, audio, 0, Some(crash));
+            let mut crashed = core_with_pieces(cfg.clone());
+            let (before, checkpoint) =
+                run_answering_with(&mut crashed, audio, 0, Some(crash), change);
             let checkpoint = checkpoint.expect("crashed");
             // What the host stored survives the round trip through JSON.
             let checkpoint: Checkpoint =
@@ -1799,7 +1982,7 @@ mod tests {
             let mut resumed = Core::resume(cfg.clone(), &checkpoint, before.clone());
             resumed.set_token_pieces(crate::synth::fake_pieces());
             let at = checkpoint.resume_sample as usize;
-            let (after, _) = run_answering(&mut resumed, audio, at, None);
+            let (after, _) = run_answering_with(&mut resumed, audio, at, None, change);
             let mut combined: Vec<Segment> = before
                 .into_iter()
                 .filter(|s| s.id < checkpoint.next_segment_id)
@@ -1817,7 +2000,20 @@ mod tests {
                 resumed.transcript().duration,
                 samples_to_secs(audio.len() as u64)
             );
+            assert_eq!(
+                resumed.vocabulary(),
+                core.vocabulary(),
+                "crash at {} s",
+                crash / 16_000
+            );
+            assert_eq!(
+                resumed.history,
+                core.history,
+                "crash at {} s",
+                crash / 16_000
+            );
         }
+        core
     }
 
     #[test]
@@ -2000,6 +2196,466 @@ mod tests {
             &audio,
             &crashes,
         );
+    }
+
+    fn segment_words(s: &Segment) -> Vec<String> {
+        s.sentences
+            .iter()
+            .flat_map(|s| s.words.iter().map(|w| w.text.clone()))
+            .collect()
+    }
+
+    fn has(s: &Segment, words: &[&str]) -> bool {
+        segment_words(s).iter().any(|w| words.contains(&w.as_str()))
+    }
+
+    const WORDEN: &[&str] = &["worden.", "Worden."];
+
+    /// Pushes `audio[range]` in 20 ms chunks, answering everything at once.
+    fn push_answering(core: &mut Core, audio: &[f32], range: std::ops::Range<usize>) {
+        let mut finals = Vec::new();
+        let mut i = range.start;
+        while i < range.end {
+            let end = (i + 320).min(range.end);
+            let outs = core.push_audio(&audio[i..end]);
+            i = end;
+            drain(core, outs, audio, &mut finals);
+        }
+    }
+
+    /// Answers `queue` with the fakes (no speakers), counting the scoring jobs asked for.
+    fn answer_counting(core: &mut Core, outs: Vec<Output>, finals: &mut Vec<Segment>) -> usize {
+        let mut scoring_jobs = 0;
+        let mut queue: VecDeque<Output> = outs.into();
+        while let Some(o) = queue.pop_front() {
+            match o {
+                Output::RunAsr { job } => queue.extend(core.submit_asr(
+                    job.job_id,
+                    crate::synth::fake_asr(job.end_sample - job.context_start_sample),
+                )),
+                Output::RunScoring { job } => {
+                    scoring_jobs += 1;
+                    let scores = job
+                        .candidates
+                        .iter()
+                        .map(|c| crate::synth::fake_scores(c, false))
+                        .collect();
+                    queue.extend(core.submit_scores(job.job_id, scores))
+                }
+                Output::SegmentFinalized { segment } => finals.push(segment),
+                _ => {}
+            }
+        }
+        scoring_jobs
+    }
+
+    #[test]
+    fn resume_with_a_changed_word_list_matches_an_uninterrupted_run() {
+        let audio = crate::synth::synthetic_audio(180, 7);
+        let crashes = [40 * 16_000, 95 * 16_000, 150 * 16_000];
+        let at = 90 * 16_000;
+        let worden = word_list(&["worden"]);
+
+        // (a) No list at the start, then "worden".
+        let core = assert_resume_matches_with(
+            CoreConfig::default(),
+            &audio,
+            &crashes,
+            Some((at, &worden)),
+        );
+        let vocabulary = core.vocabulary();
+        assert_eq!(vocabulary.len(), 1);
+        let from = vocabulary[0].from_segment;
+        assert!(from > 1, "{vocabulary:?}");
+        let t = core.transcript();
+        let (before, after): (Vec<&Segment>, Vec<&Segment>) =
+            t.segments.iter().partition(|s| s.id < from);
+        assert!(before.iter().all(|s| !has(s, WORDEN)));
+        assert!(before.iter().any(|s| has(s, &["woorden."])));
+        assert!(after.iter().all(|s| !has(s, &["woorden."])));
+        assert!(after.iter().any(|s| has(s, WORDEN)));
+
+        // (b) "worden", then a term that replaces it.
+        let notulist = vec![Term {
+            text: "Notulist".into(),
+            alternatives: vec!["woorden".into()],
+        }];
+        assert_resume_matches_with(
+            CoreConfig {
+                vocabulary: worden.clone(),
+                ..CoreConfig::default()
+            },
+            &audio,
+            &crashes,
+            Some((at, &notulist)),
+        );
+
+        // (c) With speakers: no list, then "worden".
+        let (audio, _) = crate::synth::synthetic_conversation(180, 11, 3);
+        assert_resume_matches_with(speaker_config(), &audio, &crashes, Some((at, &worden)));
+    }
+
+    #[test]
+    fn a_change_lost_in_a_crash_is_made_again_after_resume() {
+        let audio = crate::synth::synthetic_audio(180, 7);
+        let mut core = core_with_pieces(CoreConfig::default());
+        let (before, checkpoint) = run_answering(&mut core, &audio, 0, Some(40 * 16_000));
+        let checkpoint = checkpoint.expect("crashed");
+        assert_eq!(checkpoint.vocabulary, None);
+        let mut resumed = Core::resume(CoreConfig::default(), &checkpoint, before.clone());
+        resumed.set_token_pieces(crate::synth::fake_pieces());
+        // The host gives the list it has now, right after resume.
+        resumed.set_vocabulary(word_list(&["worden"]));
+        let next = checkpoint.next_segment_id;
+        assert_eq!(resumed.vocabulary()[0].from_segment, next);
+        run_answering(
+            &mut resumed,
+            &audio,
+            checkpoint.resume_sample as usize,
+            None,
+        );
+        let t = resumed.transcript();
+        assert!(t.segments.iter().any(|s| s.id < next));
+        for s in &t.segments {
+            if s.id < next {
+                assert!(!has(s, WORDEN), "segment {}", s.id);
+            } else {
+                assert!(!has(s, &["woorden."]), "segment {}", s.id);
+            }
+        }
+        assert!(t
+            .segments
+            .iter()
+            .any(|s| s.id < next && has(s, &["woorden."])));
+        assert!(t.segments.iter().any(|s| s.id >= next && has(s, WORDEN)));
+    }
+
+    #[test]
+    fn scoring_asked_for_keeps_the_old_word_list() {
+        let audio = crate::synth::synthetic_audio(60, 3);
+        let mut core = core_with_pieces(CoreConfig {
+            vocabulary: word_list(&["worden"]),
+            ..CoreConfig::default()
+        });
+        let mut finals = Vec::new();
+        let mut held = None;
+        let mut rest = Vec::new();
+        let mut i = 0;
+        while held.is_none() {
+            assert!(i < audio.len(), "no scoring job");
+            let end = (i + 320).min(audio.len());
+            let mut queue: VecDeque<Output> = core.push_audio(&audio[i..end]).into();
+            i = end;
+            while let Some(o) = queue.pop_front() {
+                match o {
+                    Output::RunScoring { job } => {
+                        held = Some(job);
+                        rest = queue.drain(..).collect();
+                    }
+                    Output::RunAsr { job } => queue.extend(core.submit_asr(
+                        job.job_id,
+                        crate::synth::fake_asr(job.end_sample - job.context_start_sample),
+                    )),
+                    Output::SegmentFinalized { segment } => finals.push(segment),
+                    _ => {}
+                }
+            }
+        }
+        let held = held.expect("held");
+        core.set_vocabulary(Vec::new());
+        assert!(core.vocabulary().is_empty());
+
+        let scores = held
+            .candidates
+            .iter()
+            .map(|c| crate::synth::fake_scores(c, false))
+            .collect();
+        let outs = core.submit_scores(held.job_id, scores);
+        let segment = outs
+            .iter()
+            .find_map(|o| match o {
+                Output::SegmentFinalized { segment } if segment.id == held.segment_id => {
+                    Some(segment.clone())
+                }
+                _ => None,
+            })
+            .expect("the held segment is final");
+        assert!(has(&segment, WORDEN), "{:?}", segment_words(&segment));
+        assert!(!has(&segment, &["woorden."]));
+
+        // Everything after it goes without the list.
+        let mut later = Vec::new();
+        let mut scoring_jobs = answer_counting(&mut core, rest, &mut later);
+        while i < audio.len() {
+            let end = (i + 320).min(audio.len());
+            let outs = core.push_audio(&audio[i..end]);
+            i = end;
+            scoring_jobs += answer_counting(&mut core, outs, &mut later);
+        }
+        let outs = core.finish();
+        scoring_jobs += answer_counting(&mut core, outs, &mut later);
+        assert_eq!(scoring_jobs, 0);
+        assert_eq!(core.pending_jobs(), 0);
+        assert!(!later.is_empty());
+        assert!(later.iter().all(|s| s.id > held.segment_id));
+        assert!(later.iter().any(|s| has(s, &["woorden."])));
+        assert!(later.iter().all(|s| !has(s, WORDEN)));
+    }
+
+    #[test]
+    fn the_same_word_list_again_changes_nothing() {
+        let audio = crate::synth::synthetic_audio(60, 3);
+        let mut core = core_with_pieces(CoreConfig::default());
+        push_answering(&mut core, &audio, 0..30 * 16_000);
+        let term = |alternatives: &[&str]| Term {
+            text: "Notulist".into(),
+            alternatives: alternatives.iter().map(|a| a.to_string()).collect(),
+        };
+        core.set_vocabulary(vec![
+            term(&["b", "a", "a"]),
+            word_list(&["worden"])[0].clone(),
+        ]);
+        let checkpoint = core.checkpoint();
+        let vocabulary = core.vocabulary();
+        assert_eq!(vocabulary.len(), 2);
+        assert_eq!(vocabulary[0].term.alternatives, vec!["a", "b"]);
+        for again in [
+            vec![term(&["b", "a", "a"]), word_list(&["worden"])[0].clone()],
+            vec![word_list(&["worden"])[0].clone(), term(&["a", "b"])],
+            vec![
+                term(&[" a", "b ", ""]),
+                word_list(&["worden"])[0].clone(),
+                term(&["a", "b"]),
+            ],
+        ] {
+            core.set_vocabulary(again);
+            assert_eq!(core.checkpoint(), checkpoint);
+            assert_eq!(core.vocabulary(), vocabulary);
+        }
+        // Taken away and given back before any utterance used it: as if it stayed.
+        core.set_vocabulary(vec![term(&["a", "b"])]);
+        core.set_vocabulary(vec![term(&["a", "b"]), word_list(&["worden"])[0].clone()]);
+        assert_eq!(core.checkpoint(), checkpoint);
+    }
+
+    #[test]
+    fn final_jobs_answered_out_of_order_keep_one_boundary() {
+        // Final passes only, so that two of them can be out at once.
+        let cfg = CoreConfig {
+            vocabulary: word_list(&["worden"]),
+            live_interval_ms: 0,
+            ..CoreConfig::default()
+        };
+        let notulist = vec![Term {
+            text: "Notulist".into(),
+            alternatives: vec!["woorden".into()],
+        }];
+        let audio = crate::synth::synthetic_audio(120, 7);
+        let mut core = core_with_pieces(cfg.clone());
+        let mut finals = Vec::new();
+        push_answering(&mut core, &audio, 0..20 * 16_000);
+        let mut out = Vec::new();
+        let mut i = 20 * 16_000;
+        while final_jobs(&out).len() < 2 {
+            assert!(i < audio.len(), "two final jobs");
+            let end = (i + 320).min(audio.len());
+            out.extend(core.push_audio(&audio[i..end]));
+            i = end;
+        }
+        let jobs = final_jobs(&out);
+        let (n, n1) = (&jobs[0], &jobs[1]);
+        assert_eq!(n1.segment_id, n.segment_id + 1);
+        let answer =
+            |job: &AsrJob| crate::synth::fake_asr(job.end_sample - job.context_start_sample);
+
+        // N + 1 first, with its scores.
+        let outs = core.submit_asr(n1.job_id, answer(n1));
+        assert!(outs.iter().any(|o| matches!(o, Output::RunScoring { .. })));
+        answer_counting(&mut core, outs, &mut finals);
+        assert!(finals
+            .iter()
+            .any(|s| s.id == n1.segment_id && has(s, WORDEN)));
+
+        core.set_vocabulary(notulist.clone());
+        let vocabulary = core.vocabulary();
+        assert_eq!(vocabulary.len(), 1);
+        assert_eq!(vocabulary[0].from_segment, n.segment_id + 2);
+        let checkpoint = core.checkpoint();
+        assert_eq!(checkpoint.next_segment_id, n.segment_id);
+        assert!(checkpoint.vocabulary.is_some());
+
+        let outs = core.submit_asr(n.job_id, answer(n));
+        answer_counting(&mut core, outs, &mut finals);
+        run_answering(&mut core, &audio, i, None);
+        let whole = core.transcript();
+        for s in &whole.segments {
+            if s.id < n.segment_id + 2 {
+                assert!(!has(s, &["Notulist."]), "segment {}", s.id);
+            } else {
+                assert!(
+                    !has(s, &["woorden."]) && !has(s, WORDEN),
+                    "segment {}",
+                    s.id
+                );
+            }
+        }
+        assert!(whole
+            .segments
+            .iter()
+            .any(|s| s.id == n.segment_id && has(s, WORDEN)));
+        assert!(whole.segments.iter().any(|s| has(s, &["Notulist."])));
+
+        let checkpoint: Checkpoint =
+            serde_json::from_str(&serde_json::to_string(&checkpoint).unwrap()).unwrap();
+        let before: Vec<Segment> = whole
+            .segments
+            .iter()
+            .filter(|s| s.id < checkpoint.next_segment_id)
+            .cloned()
+            .collect();
+        let mut resumed = Core::resume(cfg, &checkpoint, before);
+        resumed.set_token_pieces(crate::synth::fake_pieces());
+        run_answering(
+            &mut resumed,
+            &audio,
+            checkpoint.resume_sample as usize,
+            None,
+        );
+        assert_eq!(resumed.transcript(), whole);
+        assert_eq!(resumed.vocabulary(), core.vocabulary());
+    }
+
+    #[test]
+    fn a_checkpoint_without_a_change_has_no_word_list() {
+        let audio = crate::synth::synthetic_audio(60, 3);
+        for cfg in [
+            CoreConfig::default(),
+            CoreConfig {
+                vocabulary: word_list(&["worden"]),
+                ..CoreConfig::default()
+            },
+        ] {
+            let mut core = core_with_pieces(cfg.clone());
+            push_answering(&mut core, &audio, 0..30 * 16_000);
+            // The list it has already is no change.
+            core.set_vocabulary(cfg.vocabulary.clone());
+            let checkpoint = core.checkpoint();
+            assert!(checkpoint.next_segment_id > 1);
+            assert_eq!(checkpoint.vocabulary, None);
+            assert!(!serde_json::to_string(&checkpoint)
+                .unwrap()
+                .contains("\"vocabulary\""));
+        }
+    }
+
+    #[test]
+    fn the_first_segment_of_each_word_survives_resume() {
+        let audio = crate::synth::synthetic_audio(180, 7);
+        let worden = word_list(&["worden"]);
+        let change = Some((60 * 16_000, worden.as_slice()));
+        let mut core = core_with_pieces(CoreConfig::default());
+        run_answering_with(&mut core, &audio, 0, None, change);
+        let mut crashed = core_with_pieces(CoreConfig::default());
+        let (before, checkpoint) =
+            run_answering_with(&mut crashed, &audio, 0, Some(150 * 16_000), change);
+        let checkpoint = checkpoint.expect("crashed");
+        assert_eq!(
+            checkpoint.vocabulary.as_deref(),
+            Some(core.vocabulary().as_slice())
+        );
+        let resumed = Core::resume(CoreConfig::default(), &checkpoint, before);
+        assert_eq!(resumed.vocabulary(), core.vocabulary());
+        assert!(resumed.vocabulary()[0].from_segment > 1);
+    }
+
+    #[test]
+    fn a_term_given_back_after_a_checkpoint_keeps_its_place_after_resume() {
+        // A term taken away, a checkpoint, then the term given back before any utterance used
+        // the change: the resumed core must reopen it just as the uninterrupted one does.
+        let audio = crate::synth::synthetic_audio(60, 3);
+        let both = word_list(&["worden", "Notulist"]);
+        let cfg = CoreConfig {
+            vocabulary: both.clone(),
+            ..CoreConfig::default()
+        };
+        let mut core = core_with_pieces(cfg.clone());
+        push_answering(&mut core, &audio, 0..30 * 16_000);
+        core.set_vocabulary(word_list(&["Notulist"]));
+        let checkpoint = core.checkpoint();
+        assert!(checkpoint.vocabulary.is_some());
+        let checkpoint: Checkpoint =
+            serde_json::from_str(&serde_json::to_string(&checkpoint).unwrap()).unwrap();
+        let before: Vec<Segment> = core
+            .transcript()
+            .segments
+            .into_iter()
+            .filter(|s| s.id < checkpoint.next_segment_id)
+            .collect();
+        let mut resumed = Core::resume(cfg, &checkpoint, before);
+        resumed.set_token_pieces(crate::synth::fake_pieces());
+
+        core.set_vocabulary(both.clone());
+        resumed.set_vocabulary(both);
+        assert_eq!(core.vocabulary()[0].term.text, "worden");
+        assert_eq!(resumed.vocabulary(), core.vocabulary());
+
+        run_answering(&mut core, &audio, 30 * 16_000, None);
+        run_answering(
+            &mut resumed,
+            &audio,
+            checkpoint.resume_sample as usize,
+            None,
+        );
+        assert_eq!(resumed.transcript(), core.transcript());
+    }
+
+    #[test]
+    fn a_checkpoints_word_list_changes_only_with_the_list() {
+        // The host writes the list on the first checkpoint line after a change only, so it must
+        // not change as the recording moves past a removed term.
+        let audio = crate::synth::synthetic_audio(120, 7);
+        let mut core = core_with_pieces(CoreConfig {
+            vocabulary: word_list(&["worden", "Notulist"]),
+            ..CoreConfig::default()
+        });
+        push_answering(&mut core, &audio, 0..30 * 16_000);
+        core.set_vocabulary(word_list(&["Notulist"]));
+        let first = core.checkpoint();
+        let list = first.vocabulary.clone().expect("changed");
+        assert!(list.iter().any(|e| e.until_segment.is_some()));
+        let mut i = 30 * 16_000;
+        let mut finals = Vec::new();
+        while i < audio.len() {
+            let end = (i + 16_000).min(audio.len());
+            let outs = core.push_audio(&audio[i..end]);
+            i = end;
+            drain(&mut core, outs, &audio, &mut finals);
+            assert_eq!(core.checkpoint().vocabulary.as_ref(), Some(&list));
+        }
+        assert!(core.checkpoint().next_segment_id > first.next_segment_id + 1);
+    }
+
+    #[test]
+    fn an_emptied_word_list_survives_resume() {
+        let audio = crate::synth::synthetic_audio(180, 7);
+        let worden = word_list(&["worden"]);
+        let cfg = CoreConfig {
+            vocabulary: worden.clone(),
+            ..CoreConfig::default()
+        };
+        let empty: &[Term] = &[];
+        let core = assert_resume_matches_with(
+            cfg,
+            &audio,
+            &[40 * 16_000, 95 * 16_000, 150 * 16_000],
+            Some((90 * 16_000, empty)),
+        );
+        assert!(core.vocabulary().is_empty());
+        let checkpoint = core.checkpoint();
+        assert!(checkpoint.vocabulary.is_some());
+        let t = core.transcript();
+        assert!(t.segments.iter().any(|s| has(s, WORDEN)));
+        assert!(t.segments.iter().any(|s| has(s, &["woorden."])));
     }
 
     fn speaker_config() -> CoreConfig {

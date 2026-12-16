@@ -9,6 +9,12 @@ struct SlowAsrEngine: AsrEngine {
         try await Task.sleep(for: .milliseconds(20))
         return fakeAsr(numSamples: UInt64(samples.count))
     }
+
+    var tokenPieces: [String] { fakePieces() }
+
+    func score(_ job: ScoreJob, audio: [Float]) async throws -> [[SequenceScores]] {
+        job.candidates.map { fakeScores(candidate: $0, preferWritten: false) }
+    }
 }
 
 struct LiveRecordingTests {

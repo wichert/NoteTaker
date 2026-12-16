@@ -80,6 +80,32 @@ struct SuggestionTests {
         #expect(try await model.store.transcript(for: id) == model.transcripts[id])
     }
 
+    @Test(arguments: [false, true])
+    func englishRecordingsUseTheModelOnlyIfItSpeaksEnglish(speaksEnglish: Bool) async throws {
+        let llm = FakeLanguageModel(languages: speaksEnglish ? [.nl, .en] : [.nl])
+        let url = try fix.wav()
+        let defaults = UserDefaults(suiteName: "NoteTakerUISuggest-\(UUID().uuidString)")!
+        let model = AppModel(
+            store: RecordingStore(baseDirectory: fix.base), models: .fake.with(languageModel: llm), defaults: defaults)
+        await model.start()
+        let english = model.newContext()
+        model.setLanguage(.en, of: english)
+        let id = try #require(await model.importFiles([url], context: english).first)
+        try await fix.waitUntil { model.recording(id)?.state == .ready }
+        try await idle(model)
+        let recording = try #require(model.recording(id))
+        #expect(recording.spokenLanguage == .en)
+        #expect(model.canSuggestWords(for: recording) == speaksEnglish)
+        #expect(llm.jobs.isEmpty == !speaksEnglish)
+        #expect(llm.jobs.allSatisfy { $0.language == .en })
+        // A Dutch recording is looked at either way.
+        let dutch = try #require(await model.importFiles([url], context: model.contexts[0].id).first)
+        try await fix.waitUntil { model.recording(dutch)?.state == .ready }
+        try await idle(model)
+        #expect(model.canSuggestWords(for: try #require(model.recording(dutch))))
+        #expect(llm.jobs.contains { $0.language == .nl })
+    }
+
     @Test func aPersonsFixResolvesTheSuggestion() async throws {
         let llm = FakeLanguageModel(fixes: [("woordem", "woorden")])
         let (model, id) = try await imported(llm)
