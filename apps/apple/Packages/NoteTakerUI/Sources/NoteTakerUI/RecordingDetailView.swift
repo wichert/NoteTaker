@@ -67,6 +67,10 @@ struct RecordingDetailView: View {
             }
             if recording.state == .ready { _ = await model.transcript(for: recording.id) }
         }
+        .task(id: recording.id) {
+            // Opened: look for its context's words that it hasn't been searched for (ADR 0010).
+            if recording.state == .ready && !model.isUpToDate(recording) { model.bringUpToDate(recording.id) }
+        }
         .onChange(of: recording.duration) { _, new in if new > 0 { player?.duration = new } }
         .onDisappear { player?.pause() }
         .alert(
@@ -94,7 +98,7 @@ struct RecordingDetailView: View {
 
     /// "3 suggesties" opens the cards; with none, "Suggesties zoeken" looks (again).
     @ViewBuilder private var suggestionsButton: some View {
-        let count = suggestions.count
+        let count = suggestions.count + model.wordSuggestions(after: recording.id).count
         if model.suggesting == recording.id {
             Button { showSuggestions.toggle() } label: {
                 Label { Text("Suggesties zoeken…", bundle: .module) } icon: { ProgressView().controlSize(.small) }
@@ -171,7 +175,18 @@ struct RecordingDetailView: View {
                 ) { model.rename(recording.id, to: $0, undo: undoManager) }
                 .help(Text("Klik om de naam te wijzigen", bundle: .module))
             }
+            // While it is recorded, the recording screen's row has the context and "Woorden…"
+            // (mockup 8); the chip and the button are for afterwards (mockup 11).
+            let words = recording.isDamaged != true && model.active?.id != recording.id
             HStack(spacing: 6) {
+                if words {
+                    // The context chip opens "Woorden en stukken" (mockup 11).
+                    Button { model.prepare = .words(recording.id) } label: {
+                        Chip(model.context(of: recording).name, systemImage: "folder")
+                    }
+                    .buttonStyle(.plain)
+                    .help(Text("Woorden en stukken", bundle: .module))
+                }
                 Chip(Formatting.dayAndTime(recording.createdAt))
                 if recording.duration > 0 { Chip(Formatting.length(recording.duration)) }
                 if let transcript, recording.state == .ready {
@@ -179,6 +194,14 @@ struct RecordingDetailView: View {
                     if transcript.speakers.count > 1 {
                         Chip(String(localized: "\(transcript.speakers.count) sprekers", bundle: .module))
                     }
+                }
+                if words {
+                    Button { model.prepare = .words(recording.id) } label: {
+                        Label { Text("Woorden…", bundle: .module) } icon: { Image(systemName: "book") }
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.bordered)
+                    .padding(.leading, 4)
                 }
                 Spacer()
             }
@@ -277,15 +300,22 @@ struct RecordingDetailView: View {
 
 private struct Chip: View {
     let text: String
-    init(_ text: String) { self.text = text }
+    let systemImage: String?
+    init(_ text: String, systemImage: String? = nil) {
+        self.text = text
+        self.systemImage = systemImage
+    }
 
     var body: some View {
-        Text(verbatim: text)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+        HStack(spacing: 3) {
+            if let systemImage { Image(systemName: systemImage) }
+            Text(verbatim: text)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 2)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
     }
 }
 

@@ -37,26 +37,80 @@ struct WordListTests {
         #expect(terms[0].alternatives == ["fluid audio", "floid audio"])
     }
 
+    @Test func mergedListsGiveEachWordOnce() {
+        let own = [
+            WordListTerm(text: "Van der Steen", alternatives: ["van der steen"], source: "agenda.pdf"),
+            WordListTerm(text: " Zuidrand ", alternatives: [" ", "zuid rand"]),
+            WordListTerm(text: ""),
+        ]
+        let context = [
+            WordListTerm(text: "Zuidrand", alternatives: ["zuid rand", "zuidrant"], source: "notulen.docx"),
+            WordListTerm(text: "Van der Steen", alternatives: ["fan der steen"]),
+            WordListTerm(text: "RIVM", source: "brief.pdf"),
+        ]
+        let merged = WordListTerm.merged([own, context])
+        // The recording's own list first; each text once.
+        #expect(merged.map(\.text) == ["Van der Steen", "Zuidrand", "RIVM"])
+        // The first entry's id and source win; alternatives are combined, without empty ones.
+        #expect(merged[0].id == own[0].id && merged[0].source == "agenda.pdf")
+        #expect(merged[0].alternatives == ["van der steen", "fan der steen"])
+        #expect(merged[1].id == own[1].id && merged[1].source == nil)
+        #expect(merged[1].alternatives == ["zuid rand", "zuidrant"])
+        #expect(merged[2].source == "brief.pdf")
+        #expect(WordListTerm.merged([]).isEmpty)
+    }
+
+    @Test func addedWordsAreNewOrChanged() {
+        let applied = [
+            WordListTerm(text: "Zuidrand", alternatives: ["zuid rand"]),
+            WordListTerm(text: "Notulist"),
+            WordListTerm(text: "Kees"),
+        ]
+        // Nothing changed (another id, the alternatives in another order: the same words).
+        let same = [
+            WordListTerm(text: "Kees"), WordListTerm(text: "Notulist"),
+            WordListTerm(text: "Zuidrand", alternatives: ["zuid rand"]),
+        ]
+        #expect(WordListTerm.added(from: applied, to: same).isEmpty)
+        let merged = [
+            // A new alternative counts.
+            WordListTerm(text: "Zuidrand", alternatives: ["zuidrant", "zuid rand"]),
+            WordListTerm(text: "Notulist"),
+            // A new word, and a changed spelling ("Kees" became "Cees"; "Kees" was removed).
+            WordListTerm(text: "RIVM"),
+            WordListTerm(text: "Cees"),
+        ]
+        #expect(WordListTerm.added(from: applied, to: merged).map(\.text) == ["Zuidrand", "RIVM", "Cees"])
+        #expect(WordListTerm.added(from: [], to: merged) == merged)
+        #expect(WordListTerm.added(from: merged, to: []).isEmpty)
+    }
+
+    @Test func aWordFromADocumentKeepsItsSource() throws {
+        let term = WordListTerm(text: "Zuidrand", source: "agenda.pdf")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let back = try JSONDecoder().decode(WordListTerm.self, from: encoder.encode(term))
+        #expect(back == term)
+        // A word typed in has no source key; older files read without one.
+        let typed = String(decoding: try encoder.encode(WordListTerm(text: "Kees")), as: UTF8.self)
+        #expect(!typed.contains("source"))
+        let old = try JSONDecoder().decode(WordListTerm.self, from: Data(#"{"text":"Kees"}"#.utf8))
+        #expect(old.source == nil && old.alternatives.isEmpty)
+    }
+
     @Test func aWordListFileHasOneTermPerLine() {
         let terms = WordList.parse(text: "# namen\nFluidAudio | fluid audio | floid audio\n\nSimplon\n")
         #expect(terms.map(\.text) == ["FluidAudio", "Simplon"])
         #expect(terms[0].alternatives == ["fluid audio", "floid audio"])
     }
 
-    @Test func wordListsAreStored() async throws {
-        #expect(await store.wordLists().isEmpty)
-        let lists = [WordList(title: "Project Alfa", terms: [WordListTerm(text: "Simplon")])]
-        try await store.saveWordLists(lists)
-        #expect(await store.wordLists() == lists)
-    }
-
     @Test func anImportWritesTheTermsOfItsWordList() async throws {
         let audio = syntheticAudio(seconds: 30, seed: 3)
         let wav = base.appendingPathComponent("overleg.wav")
         try writeWav(audio, to: wav)
-        let plain = try await importing(wav, wordList: [])
+        let plain = try await importing(wav, applied: [])
         #expect(words(plain).contains("woorden."))
-        let withList = try await importing(wav, wordList: [WordListTerm(text: "worden")])
+        let withList = try await importing(wav, applied: [WordListTerm(text: "worden")])
         // Every "woorden." the fake engine wrote sounds like the term, and the fake scores let
         // the term win.
         #expect(!words(withList).contains("woorden."))
@@ -64,16 +118,16 @@ struct WordListTests {
                 == words(plain).filter { $0 == "woorden." }.count)
     }
 
-    func importing(_ wav: URL, wordList: [WordListTerm]) async throws -> Transcript {
-        let added = try await store.add(copying: wav, wordList: wordList)
-        #expect(added.wordList == (wordList.isEmpty ? nil : wordList))
+    func importing(_ wav: URL, applied: [WordListTerm]) async throws -> Transcript {
+        let added = try await store.add(copying: wav, applied: applied)
+        #expect(added.applied == (applied.isEmpty ? nil : applied))
         for try await _ in RecordingImport.run(added, store: store, engines: .fake) {}
         return try #require(try await store.transcript(for: added.id))
     }
 
     @Test func aRecordingContinuesWithItsWordListAfterACrash() async throws {
         let wordList = [WordListTerm(text: "worden")]
-        let recording = try await store.addRecording(title: "Overleg", wordList: wordList)
+        let recording = try await store.addRecording(title: "Overleg", applied: wordList)
         let first = try await LiveRecording.open(recording, store: store, engines: .fake, mode: .record)
         try await record(audio[..<(60 * 16_000)], into: first)
         for await event in first.events {
@@ -82,7 +136,7 @@ struct WordListTests {
         await first.abandon()
         // The recording read back from the store still has its word list.
         let stored = try #require(await store.all().first { $0.id == recording.id })
-        #expect(stored.wordList == wordList)
+        #expect(stored.applied == wordList)
         let second = try await LiveRecording.open(stored, store: store, engines: .fake, mode: .record)
         try await record(audio[(60 * 16_000)...], into: second)
         _ = try await second.finish()

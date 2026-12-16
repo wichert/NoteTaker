@@ -19,6 +19,8 @@ models/
 eval/data/
 eval/recordings/**
 !eval/recordings/README.md
+# Documents per recording (apple-eval terms): private, never committed
+eval/recordings/documents/
 eval/results/
 
 .DS_Store

@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Note Taker (Notulist): contexten en woorden (voorstel, ADR 0010)</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css">
+<style>
+:root{--radius:8px;--border:rgba(0,0,0,.08);--border-strong:rgba(0,0,0,.18);--surface-1:#fafaf8;--surface-2:#fff;--surface-popover:#fff;--bg-neutral:#f1efe8;--fill-ghost-selected:rgba(0,0,0,.08);--text-primary:rgba(0,0,0,.9);--text-secondary:rgba(0,0,0,.6);--text-muted:rgba(0,0,0,.45);--text-accent:#185fa5;--fill-accent:#378add;--bg-accent:#e6f1fb;--text-danger:#a32d2d;--fill-danger:#e24b4a;--fill-primary:#191919;--on-primary:#fff;--solid-muted:#b4b2a9;--bg-highlight:#fac77566;--scrim:rgba(0,0,0,.18)}
+@media (prefers-color-scheme:dark){:root{--border:rgba(255,255,255,.08);--border-strong:rgba(255,255,255,.2);--surface-1:#191919;--surface-2:#1f1f1f;--surface-popover:#303030;--bg-neutral:#2c2c2a;--fill-ghost-selected:rgba(255,255,255,.12);--text-primary:rgba(255,255,255,.93);--text-secondary:rgba(255,255,255,.6);--text-muted:rgba(255,255,255,.45);--text-accent:#85b7eb;--bg-accent:#0c447c;--text-danger:#f09595;--fill-primary:#efefef;--on-primary:#191919;--scrim:rgba(0,0,0,.4)}}
+body{font:14px/1.5 -apple-system,system-ui,sans-serif;color:var(--text-primary);background:var(--surface-1);max-width:760px;margin:2rem auto;padding:0 1rem}
+h1{font-size:22px;font-weight:500} h2{font-size:16px;font-weight:500;margin:2rem 0 .5rem} p.lead{color:var(--text-secondary)}
+.note{font-size:13px;color:var(--text-secondary);margin:-1rem 0 1.75rem}
+.note li{margin:2px 0}
+.win{border:0.5px solid var(--border-strong);border-radius:12px;background:var(--surface-2);overflow:hidden;margin:0 0 1.75rem;position:relative}
+.bar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:0.5px solid var(--border);font-size:13px}
+.dot{width:11px;height:11px;border-radius:50%;background:var(--bg-neutral);border:0.5px solid var(--border-strong)}
+.cap{font-size:12px;color:var(--text-secondary);margin:0 0 6px}
+.side{width:210px;border-right:0.5px solid var(--border);background:var(--surface-1);padding:10px 8px;font-size:13px}
+.item{padding:6px 8px;border-radius:var(--radius);margin-bottom:2px}
+.sel{background:var(--fill-ghost-selected)}
+.ctx{display:flex;align-items:center;gap:6px;padding:8px 8px 4px;font-size:12px;font-weight:500;color:var(--text-secondary)}
+.ctx .ti{font-size:14px}
+.ind{padding-left:22px}
+.meta{font-size:11px;color:var(--text-secondary)}
+.t{font-size:14px;line-height:1.6;margin:0}
+.spk{font-size:12px;font-weight:500;margin:12px 0 2px}
+.ts{font-size:11px;color:var(--text-muted);margin-left:6px;font-weight:400}
+.chip{display:inline-block;font-size:11px;padding:2px 8px;border-radius:var(--radius);background:var(--bg-neutral);color:var(--text-secondary);margin-right:4px}
+.btn{font-size:12px;padding:4px 10px;border:0.5px solid var(--border-strong);border-radius:var(--radius);display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.pri{background:var(--fill-primary);color:var(--on-primary);border-color:transparent}
+.danger{background:var(--fill-danger);color:#fff;border-color:transparent}
+.split{display:inline-flex}
+.split .btn:first-child{border-top-right-radius:0;border-bottom-right-radius:0}
+.split .btn:last-child{border-top-left-radius:0;border-bottom-left-radius:0;border-left:0.5px solid rgba(255,255,255,.3);padding:4px 6px}
+.menu{position:absolute;background:var(--surface-popover);border:0.5px solid var(--border-strong);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:5px;font-size:13px;min-width:290px;z-index:2}
+.mi{display:flex;align-items:center;gap:8px;padding:4px 10px;border-radius:5px}
+.mi.hl{background:var(--fill-accent);color:#fff}
+.mi.hl kbd{color:rgba(255,255,255,.85)}
+.mi.off{color:var(--text-muted)}
+.sep{height:0.5px;background:var(--border-strong);margin:5px 8px}
+kbd{font:12px -apple-system,system-ui,sans-serif;color:var(--text-muted);margin-left:auto;letter-spacing:1px}
+.sheet{margin:0 auto;max-width:520px;border:0.5px solid var(--border-strong);border-radius:12px;background:var(--surface-popover);box-shadow:0 10px 30px rgba(0,0,0,.2);padding:16px 18px;font-size:13px}
+.field{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:0.5px solid var(--border-strong);border-radius:6px;padding:4px 8px;background:var(--surface-2)}
+.pop{display:inline-flex;align-items:center;gap:4px;border:0.5px solid var(--border-strong);border-radius:6px;padding:3px 8px;background:var(--surface-2);font-size:13px}
+.lbl{font-size:12px;color:var(--text-secondary);margin:12px 0 4px}
+.row{display:flex;align-items:center;gap:8px}
+.tbl{border:0.5px solid var(--border);border-radius:6px;overflow:hidden}
+.tbl div{display:flex;padding:4px 8px;border-bottom:0.5px solid var(--border)}
+.tbl div:last-child{border-bottom:0}
+.tbl div:nth-child(even){background:var(--surface-1)}
+.tbl span:first-child{flex:0 0 45%}
+.doc{border:0.5px solid var(--border);border-radius:var(--radius);padding:8px 10px;margin-bottom:6px}
+.drop{border:1px dashed var(--border-strong);border-radius:var(--radius);padding:10px;text-align:center;color:var(--text-secondary);font-size:12px}
+.card{border:0.5px solid var(--border);border-radius:var(--radius);padding:10px 12px;margin-bottom:8px}
+.toggle{width:30px;height:18px;border-radius:9px;background:var(--bg-neutral);border:0.5px solid var(--border-strong);position:relative;flex:none}
+.toggle::after{content:"";position:absolute;top:1px;left:1px;width:15px;height:15px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.toggle.on{background:var(--fill-accent);border-color:transparent}
+.toggle.on::after{left:14px}
+.scrim{background:var(--scrim);padding:28px 18px}
+table.keys{border-collapse:collapse;width:100%;font-size:13px;margin-bottom:1.75rem}
+table.keys th,table.keys td{text-align:left;padding:5px 8px;border-bottom:0.5px solid var(--border);vertical-align:top}
+table.keys th{font-weight:500;color:var(--text-secondary);font-size:12px}
+table.keys td:first-child{white-space:nowrap;letter-spacing:1px}
+.new{font-size:10px;color:var(--text-accent);border:0.5px solid var(--text-accent);border-radius:4px;padding:0 4px;margin-left:4px;letter-spacing:0}
+</style>
+</head>
+<body>
+<h1>Contexten en woorden</h1>
+<p class="lead">Voorstel bij ADR 0010, nog niet in <code>mockups.html</code>. Het lost de laatste open vraag op: waar het menu van de opnameknop en "Woorden…" zitten, en welke toetsen erbij horen. Zelfde principes: gewone woorden, één duidelijke handeling per scherm, de snelle weg blijft één klik.</p>
+
+<h2>Waar het zit</h2>
+<ul class="note" style="margin-top:0">
+  <li><b>Opnemen blijft één klik.</b> "Opnemen", "Vergadering opnemen" en een bestand neerzetten beginnen meteen, in de context die links gekozen is. De knoppen in de knoppenbalk krijgen een pijltje met de tweede manier: de opname eerst voorbereiden (6). Dat is nakijken in welke context ze komt, en er eigen woorden en stukken bij doen. Een context heeft een opname altijd.</li>
+  <li><b>Overal hetzelfde blad.</b> Vóór de opname heet het "Opname voorbereiden" (7); tijdens (8) en na afloop (11) "Woorden en stukken", met ⌘E. Alleen de naam, de knop onderaan en wat er met nieuwe woorden gebeurt verschillen.</li>
+  <li><b>Alles staat ook in de menubalk</b> (13), zodat elke toets te vinden is. Bestaande toetsen blijven: ⌘R, ⇧⌘R, ⌘I, ⌘.</li>
+</ul>
+
+<p class="cap">6 · Bibliotheek met contexten; het pijltje naast Opnemen</p>
+<div class="win">
+  <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span style="flex:1"></span>
+    <span class="split"><span class="btn"><i class="ti ti-download" aria-hidden="true"></i>Importeren</span><span class="btn" aria-label="Meer">▾</span></span>
+    <span class="split"><span class="btn"><i class="ti ti-users" aria-hidden="true"></i>Vergadering opnemen</span><span class="btn" aria-label="Meer">▾</span></span>
+    <span class="split"><span class="btn pri"><i class="ti ti-microphone" aria-hidden="true"></i>Opnemen</span><span class="btn pri" aria-label="Meer">▾</span></span>
+  </div>
+  <div class="menu" style="right:12px;top:40px">
+    <div class="mi">Opnemen in Zuidrand<kbd>⌘R</kbd></div>
+    <div class="mi hl">Opname voorbereiden…<kbd>⌥⌘R</kbd></div>
+  </div>
+  <div style="display:flex;min-height:330px">
+    <div class="side">
+      <div style="display:flex;align-items:center;gap:6px;padding:4px 8px 6px;color:var(--text-secondary)"><i class="ti ti-search" aria-hidden="true"></i><span style="font-size:12px">Zoeken</span></div>
+      <div class="ctx"><i class="ti ti-chevron-down" aria-hidden="true"></i>Zuidrand</div>
+      <div class="item ind sel">Stuurgroep 12 jan<div class="meta">Vandaag · 1 u 28 min</div></div>
+      <div class="item ind">Stuurgroep 8 dec<div class="meta">8 dec · 1 u 31 min</div></div>
+      <div class="item ind">Bewonersavond<div class="meta">2 dec · 2 u 4 min</div></div>
+      <div class="ctx"><i class="ti ti-chevron-right" aria-hidden="true"></i>Klant Brinkhorst <span class="meta" style="font-weight:400;margin-left:auto">5</span></div>
+      <div class="ctx"><i class="ti ti-chevron-right" aria-hidden="true"></i>Algemeen <span class="meta" style="font-weight:400;margin-left:auto">14</span></div>
+      <div class="item" style="color:var(--text-secondary);margin-top:6px"><i class="ti ti-plus" aria-hidden="true"></i> Nieuwe context</div>
+    </div>
+    <div style="flex:1;padding:14px 18px;min-width:0">
+      <div style="font-size:18px;font-weight:500">Stuurgroep 12 jan</div>
+      <div style="margin:4px 0 10px"><span class="chip"><i class="ti ti-folder" aria-hidden="true"></i> Zuidrand</span><span class="chip">Vandaag 10:02</span><span class="chip">1 u 28 min</span><span class="chip">5 sprekers</span></div>
+      <p class="spk">Marieke van der Steen<span class="ts">00:12</span></p>
+      <p class="t">Goedemorgen. Fijn dat Rijkswaterstaat er ook bij is vandaag.</p>
+      <p class="spk">Joost Brinkhorst<span class="ts">00:20</span></p>
+      <p class="t">Dank je. Ik heb de uitkomsten van de AERIUS-berekening meegenomen.</p>
+    </div>
+  </div>
+</div>
+<ul class="note">
+  <li>Een klik op de knop neemt meteen op, in de context van wat links gekozen is (hier Zuidrand). Zonder keuze: de context van de vorige opname. De hulptekst zegt het ook: "Een gesprek opnemen in Zuidrand".</li>
+  <li>Het pijltje is een gewoon macOS-menu op de knop (<code>Menu</code> met <code>primaryAction</code>). Bij "Vergadering opnemen": ⇧⌘R en ⌥⇧⌘R. Bij "Importeren": ⌘I kiest bestanden en begint, ⌥⌘I kiest bestanden en opent daarna het blad.</li>
+  <li>Een bestand neerzetten op de bibliotheek begint meteen. Op een context in de zijbalk neerzetten begint in die context.</li>
+  <li>De contexten zijn de groepen in de zijbalk; "Woordenlijsten" verdwijnt. De chip "Zuidrand" bij een opname opent het blad (11).</li>
+</ul>
+
+<p class="cap">7 · Vóór de opname: Opname voorbereiden (⌥⌘R)</p>
+<div class="win"><div class="scrim">
+  <div class="sheet">
+    <div style="font-size:15px;font-weight:500;margin-bottom:10px">Opname voorbereiden</div>
+    <div class="row"><span style="width:70px;color:var(--text-secondary)">Context</span><span class="pop">Zuidrand <i class="ti ti-selector" aria-hidden="true"></i></span><span class="meta">Nederlands</span></div>
+    <div class="lbl">Woorden van deze opname</div>
+    <div class="row" style="margin-bottom:6px"><span class="field" style="flex:1;color:var(--text-muted)">Woord of naam</span><span class="field" style="flex:1;color:var(--text-muted)">Ook gezegd als (mag leeg)</span><span class="btn">Toevoegen</span></div>
+    <div class="tbl" style="margin-bottom:8px">
+      <div><span>Schonauwen</span><span class="meta">uit agenda.pdf</span></div>
+      <div><span>Sjoerd Wijnholds</span><span class="meta">uit agenda.pdf</span></div>
+      <div><span>Fatima el Amrani</span><span class="meta">uit agenda.pdf</span></div>
+      <div><span>Houten-Noord</span><span class="meta">zelf toegevoegd</span></div>
+    </div>
+    <div class="lbl">Stukken</div>
+    <div class="doc"><div class="row"><i class="ti ti-file-text" aria-hidden="true"></i><span>agenda.pdf</span><span class="meta">34 woorden gevonden</span><span style="flex:1"></span><span style="font-size:12px;color:var(--text-accent)">Bekijken</span><i class="ti ti-x" style="color:var(--text-muted)" aria-hidden="true"></i></div></div>
+    <div class="doc"><div class="row"><i class="ti ti-presentation" aria-hidden="true"></i><span>voortgang-zuidrand.pptx</span><span class="meta">18 woorden gevonden · nog meer woorden zoeken…</span><span style="flex:1"></span><i class="ti ti-x" style="color:var(--text-muted)" aria-hidden="true"></i></div></div>
+    <div class="drop"><i class="ti ti-file-plus" aria-hidden="true"></i> Sleep stukken hierheen, of <span style="color:var(--text-accent)">Stukken toevoegen…</span></div>
+    <div class="meta" style="margin:10px 0 0"><i class="ti ti-book" aria-hidden="true"></i> Ook gebruikt: 80 woorden van de woordenlijst van Zuidrand. <span style="color:var(--text-accent)">Bekijken</span></div>
+    <div class="meta"><i class="ti ti-lock" aria-hidden="true"></i> Alleen de woorden worden bewaard. De stukken blijven waar ze staan.</div>
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><span class="btn">Annuleren</span><span class="btn pri"><i class="ti ti-microphone" aria-hidden="true"></i>Opnemen</span></div>
+  </div>
+</div></div>
+<ul class="note">
+  <li>Bij "Vergadering voorbereiden…" heet het blad zo en de knop "Vergadering opnemen"; bij "Import voorbereiden…" heet de knop "Importeren".</li>
+  <li>"Bekijken" bij een stuk klapt de gevonden woorden uit, elk met een vinkje; alles staat aan. Woorden die nog gevonden worden ("nog meer woorden zoeken…") komen er tijdens de opname bij.</li>
+  <li>Met de agenda aan (12) staat de afspraak die nu bezig is hier als eerste stuk: "Uitnodiging: Stuurgroep Zuidrand".</li>
+</ul>
+
+<p class="cap">8 · Tijdens de opname: de context en "Woorden…" (⌘E)</p>
+<div class="win">
+  <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span style="flex:1"></span>
+    <span style="display:inline-flex;align-items:center;gap:6px;color:var(--text-danger)"><span style="width:9px;height:9px;border-radius:50%;background:var(--fill-danger)"></span>Opname 38:15</span>
+    <span class="btn"><i class="ti ti-player-pause" aria-hidden="true"></i>Pauze</span><span class="btn pri"><i class="ti ti-player-stop" aria-hidden="true"></i>Stoppen</span></div>
+  <div class="row" style="padding:7px 18px;border-bottom:0.5px solid var(--border);font-size:12px">
+    <span class="pop" style="font-size:12px"><i class="ti ti-folder" aria-hidden="true"></i>Zuidrand <i class="ti ti-selector" aria-hidden="true"></i></span>
+    <span class="meta">52 woorden van deze opname · 80 van Zuidrand</span>
+    <span style="flex:1"></span>
+    <span class="btn"><i class="ti ti-file-plus" aria-hidden="true"></i>Stukken toevoegen…</span>
+    <span class="btn"><i class="ti ti-book" aria-hidden="true"></i>Woorden…</span>
+  </div>
+  <div style="padding:10px 18px 14px">
+    <div class="row" style="background:var(--bg-accent);border-radius:var(--radius);padding:6px 10px;font-size:12px;margin-bottom:6px"><i class="ti ti-check" aria-hidden="true"></i><span>12 woorden uit voortgang-zuidrand.pptx worden vanaf nu gebruikt. Wat al gezegd is, wordt na afloop nagekeken.</span></div>
+    <p class="spk">Joost Brinkhorst<span class="ts">37:50</span></p>
+    <p class="t">Op de volgende dia zie je de aansluiting Houten-Noord en de effecten op de A27.</p>
+    <p class="spk">Fatima el Amrani<span class="ts">38:04</span></p>
+    <p class="t">En de SPUK-aanvraag, <span style="color:var(--text-muted)">loopt die nog via de provincie …</span></p>
+    <p class="meta" style="margin-top:12px"><i class="ti ti-lock" aria-hidden="true"></i> Alles blijft op deze Mac</p>
+  </div>
+</div>
+<ul class="note">
+  <li>Een eigen regel onder de knoppen, net als de tip bij een vergadering. Pauze en Stoppen blijven alleen en groot.</li>
+  <li>"Woorden…" opent hetzelfde blad als 7, nu "Woorden en stukken" genoemd, met "Klaar" in plaats van "Opnemen". De context kiezen kan hier ook; dat is een wijziging tijdens de opname (ADR 0010, deel 2).</li>
+  <li>Een stuk neerzetten op het opnamescherm doet hetzelfde als "Stukken toevoegen…": de presentatie die net gedeeld wordt, tijdens de vergadering.</li>
+  <li>De melding verdwijnt na een paar seconden.</li>
+</ul>
+
+<p class="cap">9 · Een context: woordenlijst, taal, zoeken in alle opnames</p>
+<div class="win">
+  <div style="display:flex;min-height:300px">
+    <div class="side">
+      <div class="ctx sel" style="border-radius:var(--radius);padding:6px 8px"><i class="ti ti-chevron-down" aria-hidden="true"></i>Zuidrand</div>
+      <div class="item ind">Stuurgroep 12 jan</div>
+      <div class="item ind">Stuurgroep 8 dec</div>
+      <div class="item ind">Bewonersavond</div>
+      <div class="ctx"><i class="ti ti-chevron-right" aria-hidden="true"></i>Klant Brinkhorst</div>
+      <div class="ctx"><i class="ti ti-chevron-right" aria-hidden="true"></i>Algemeen</div>
+    </div>
+    <div style="flex:1;padding:14px 18px;min-width:0;font-size:13px">
+      <div class="row"><span style="font-size:18px;font-weight:500">Zuidrand</span><span style="flex:1"></span><span class="meta">12 opnames</span></div>
+      <div class="row" style="margin:8px 0 12px"><span style="color:var(--text-secondary)">Taal</span><span class="pop">Nederlands <i class="ti ti-selector" aria-hidden="true"></i></span><span class="meta">voor nieuwe opnames</span></div>
+      <div class="card" style="background:var(--surface-1)">
+        <div><i class="ti ti-sparkles" aria-hidden="true"></i> „Wijnholds” komt voor in 3 opnames van Zuidrand. Toevoegen aan de woordenlijst van Zuidrand?</div>
+        <div class="row" style="justify-content:flex-end;margin-top:8px"><span class="btn">Negeren</span><span class="btn pri">Toevoegen</span></div>
+      </div>
+      <div class="row" style="margin:12px 0 6px"><span style="font-weight:500">Woordenlijst</span><span class="meta" style="white-space:nowrap">80 woorden</span></div>
+      <div class="row" style="margin-bottom:8px"><span class="btn"><i class="ti ti-file-plus" aria-hidden="true"></i>Stukken toevoegen…</span><span class="btn"><i class="ti ti-search" aria-hidden="true"></i>Zoeken in alle opnames</span></div>
+      <div class="row" style="margin-bottom:6px"><span class="field" style="flex:1;color:var(--text-muted)">Woord of naam</span><span class="field" style="flex:1;color:var(--text-muted)">Ook gezegd als (mag leeg)</span><span class="btn">Toevoegen</span></div>
+      <div class="tbl">
+        <div><span>Rijkswaterstaat</span><span class="meta"></span></div>
+        <div><span>Marieke van der Steen</span><span class="meta">van der steen</span></div>
+        <div><span>AERIUS</span><span class="meta">aerius, a-rius</span></div>
+        <div><span>Omgevingsplan Zuidrand</span><span class="meta">uit projectplan.pdf</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+<ul class="note">
+  <li>Na een wijziging in de lijst wordt de knop "Zoeken in alle opnames" duidelijker, met erbij: "3 nieuwe woorden. Opnames worden nagekeken als je ze opent."</li>
+</ul>
+
+<p class="cap">9b · Zoeken in alle opnames, bezig</p>
+<div class="win">
+  <div class="row" style="padding:12px 18px;font-size:13px">
+    <i class="ti ti-search" aria-hidden="true"></i><span>Zoeken in alle opnames van Zuidrand</span>
+    <div style="flex:1;height:4px;border-radius:2px;background:var(--bg-neutral);margin:0 8px"><div style="width:30%;height:4px;border-radius:2px;background:var(--fill-accent)"></div></div>
+    <span class="meta">4 van 12 opnames doorzocht · 7 suggesties</span><span class="btn">Stoppen</span>
+  </div>
+</div>
+
+<p class="cap">10 · Een context verwijderen</p>
+<div class="win"><div class="scrim">
+  <div class="sheet" style="max-width:340px;text-align:center">
+    <i class="ti ti-folder-x" style="font-size:28px" aria-hidden="true"></i>
+    <div style="font-weight:500;margin:6px 0">„Zuidrand” verwijderen?</div>
+    <div style="color:var(--text-secondary);margin-bottom:14px">De 12 opnames in deze context gaan naar de prullenmand. De woordenlijst van Zuidrand wordt verwijderd.</div>
+    <div class="row" style="justify-content:center"><span class="btn">Annuleren</span><span class="btn danger">12 opnames verwijderen</span></div>
+  </div>
+</div></div>
+<ul class="note">
+  <li>"Context verwijderen…" staat in het snelmenu van de context in de zijbalk en onder ⌫ als de context gekozen is. Het is uit zolang er in deze context wordt opgenomen.</li>
+  <li>De knop noemt het aantal, zodat niemand per ongeluk opnames weggooit. Zonder opnames: "Verwijderen".</li>
+  <li>Was dit de laatste context, dan staat er daarna een lege "Algemeen".</li>
+</ul>
+
+<p class="cap">11 · Na afloop: woorden toevoegen, en wat er gevonden wordt</p>
+<div class="win">
+  <div style="padding:14px 18px;font-size:13px">
+    <div style="font-size:18px;font-weight:500">Stuurgroep 12 jan</div>
+    <div style="margin:4px 0 12px"><span class="chip"><i class="ti ti-folder" aria-hidden="true"></i> Zuidrand</span><span class="chip">Vandaag 10:02</span><span class="chip">1 u 28 min</span><span class="btn" style="margin-left:4px"><i class="ti ti-book" aria-hidden="true"></i>Woorden…</span></div>
+    <div style="font-weight:500;margin-bottom:8px"><i class="ti ti-sparkles" aria-hidden="true"></i> 5 suggesties <span style="float:right;font-weight:400;font-size:12px;color:var(--text-accent)">Alles overnemen uit woordenlijsten</span></div>
+    <div class="card">
+      <div><s style="color:var(--text-secondary)">schone auwen</s> → <b style="font-weight:500">Schonauwen</b> <span class="meta">· staat in agenda.pdf</span></div>
+      <div class="row" style="margin-top:8px"><span class="btn"><i class="ti ti-player-play" aria-hidden="true"></i>Beluisteren</span><span style="flex:1"></span><span class="btn">Negeren</span><span class="btn pri">Overnemen</span></div>
+    </div>
+    <div class="card">
+      <div><s style="color:var(--text-secondary)">wijn holds</s> → <b style="font-weight:500">Wijnholds</b> <span class="meta">· staat in de woordenlijst van Zuidrand</span></div>
+      <div class="row" style="margin-top:8px"><span class="btn"><i class="ti ti-player-play" aria-hidden="true"></i>Beluisteren</span><span style="flex:1"></span><span class="btn">Negeren</span><span class="btn pri">Overnemen</span></div>
+    </div>
+  </div>
+</div>
+<ul class="note">
+  <li>"Woorden…" (⌘E) opent het blad van 7 met "Klaar". Wat je daar toevoegt wordt in het verslag gezocht; het blad zegt: "Nieuwe woorden worden in het verslag gezocht. Wat gevonden wordt, zie je bij de suggesties."</li>
+  <li>"Alles overnemen uit woordenlijsten" neemt alleen de suggesties van woordenlijsten en stukken over, niet die van de taalhulp (mockup 4).</li>
+</ul>
+
+<p class="cap">12 · Instellingen (⌘,): de agenda, standaard uit</p>
+<div class="win">
+  <div class="bar" style="justify-content:center;position:relative"><span style="position:absolute;left:12px;display:flex;gap:8px"><span class="dot"></span><span class="dot"></span><span class="dot"></span></span><span style="font-weight:500">Instellingen</span></div>
+  <div style="padding:18px 24px;font-size:13px;max-width:520px;margin:0 auto">
+    <div class="row" style="align-items:flex-start;gap:12px">
+      <span class="toggle" style="margin-top:2px"></span>
+      <div><div style="font-weight:500">Agenda gebruiken bij vergaderingen</div>
+      <div style="color:var(--text-secondary)">Notulist leest de titel, de beschrijving en de namen van de deelnemers van de afspraak die nu bezig is. Die woorden worden alleen voor deze opname gebruikt.</div>
+      <div class="meta" style="margin-top:4px">Bij het aanzetten vraagt je Mac om toestemming.</div></div>
+    </div>
+  </div>
+</div>
+<ul class="note">
+  <li>Eén venster zonder tabbladen zolang er één instelling is; tabbladen komen er als er meer zijn.</li>
+  <li>Geen toestemming gekregen: de schakelaar gaat terug uit, met "Zet Notulist aan bij Privacy en beveiliging › Agenda's." en "Systeeminstellingen openen".</li>
+</ul>
+
+<p class="cap">13 · De menubalk: Archief</p>
+<div class="win">
+  <div class="bar" style="gap:18px"><i class="ti ti-brand-apple" aria-hidden="true"></i><span style="font-weight:500">Notulist</span><span style="background:var(--fill-accent);color:#fff;border-radius:4px;padding:0 6px">Archief</span><span>Wijzig</span><span>Weergave</span><span>Venster</span><span>Help</span></div>
+  <div style="height:370px;position:relative">
+    <div class="menu" style="left:96px;top:0;min-width:320px">
+      <div class="mi">Opnemen in Zuidrand<kbd>⌘R</kbd></div>
+      <div class="mi">Opname voorbereiden…<kbd>⌥⌘R</kbd></div>
+      <div class="mi">Vergadering opnemen in Zuidrand<kbd>⇧⌘R</kbd></div>
+      <div class="mi">Vergadering voorbereiden…<kbd>⌥⇧⌘R</kbd></div>
+      <div class="sep"></div>
+      <div class="mi">Importeren…<kbd>⌘I</kbd></div>
+      <div class="mi">Import voorbereiden…<kbd>⌥⌘I</kbd></div>
+      <div class="sep"></div>
+      <div class="mi">Woorden…<kbd>⌘E</kbd></div>
+      <div class="mi">Stukken toevoegen…</div>
+      <div class="mi off">Stoppen<kbd>⌘.</kbd></div>
+      <div class="sep"></div>
+      <div class="mi">Nieuwe context<kbd>⇧⌘N</kbd></div>
+      <div class="mi">Context verwijderen…</div>
+    </div>
+  </div>
+</div>
+
+<p class="cap">14 · Een fout verbeteren: onthouden in deze opname of in de context (wijzigt 3)</p>
+<div class="win">
+  <div style="padding:14px 18px">
+    <div style="max-width:400px;margin-left:40px;border:0.5px solid var(--border-strong);border-radius:12px;background:var(--surface-popover);padding:12px 14px;font-size:13px">
+      <div style="margin-bottom:6px;color:var(--text-secondary)">Verbeteren naar</div>
+      <div class="field" style="margin-bottom:10px">Wijnholds</div>
+      <div class="row" style="margin-bottom:10px"><span style="color:var(--text-secondary)">Onthouden in</span><span class="pop">Zuidrand <i class="ti ti-selector" aria-hidden="true"></i></span></div>
+      <div class="menu" style="position:relative;min-width:0;width:200px;margin:-6px 0 10px 92px;box-shadow:0 4px 12px rgba(0,0,0,.15)">
+        <div class="mi">Niet onthouden</div><div class="sep"></div>
+        <div class="mi">Deze opname</div>
+        <div class="mi hl">Zuidrand</div>
+      </div>
+      <div class="row" style="justify-content:flex-end"><span class="btn">Alleen hier</span><span class="btn pri">3 plekken verbeteren</span></div>
+    </div>
+  </div>
+</div>
+
+<h2>Toetsen</h2>
+<table class="keys">
+  <tr><th>Toets</th><th>Wat</th><th>Waar</th></tr>
+  <tr><td>⌘R</td><td>Opnemen, meteen, in de gekozen context</td><td>overal (bestaat al)</td></tr>
+  <tr><td>⌥⌘R</td><td>Opname voorbereiden… <span class="new">nieuw</span></td><td>overal</td></tr>
+  <tr><td>⇧⌘R</td><td>Vergadering opnemen, meteen</td><td>overal (bestaat al)</td></tr>
+  <tr><td>⌥⇧⌘R</td><td>Vergadering voorbereiden… <span class="new">nieuw</span></td><td>overal</td></tr>
+  <tr><td>⌘I</td><td>Importeren: bestanden kiezen, meteen beginnen</td><td>overal (bestaat al)</td></tr>
+  <tr><td>⌥⌘I</td><td>Import voorbereiden…: bestanden kiezen, dan het blad <span class="new">nieuw</span></td><td>overal</td></tr>
+  <tr><td>⌘E</td><td>Woorden…: het blad Woorden en stukken <span class="new">nieuw</span></td><td>tijdens een opname of import, en bij een gekozen opname</td></tr>
+  <tr><td>⌘.</td><td>Stoppen</td><td>tijdens een opname (bestaat al)</td></tr>
+  <tr><td>⇧⌘N</td><td>Nieuwe context <span class="new">nieuw</span></td><td>overal</td></tr>
+  <tr><td>⌫</td><td>Opname of context verwijderen… (vraagt altijd eerst)</td><td>in de zijbalk</td></tr>
+  <tr><td>⌘,</td><td>Instellingen <span class="new">nieuw</span></td><td>overal</td></tr>
+</table>
+<ul class="note" style="margin-top:-1rem">
+  <li><b>⌥ voor "eerst voorbereiden":</b> op een Mac verandert ⌥ een handeling vaker in de uitgebreide versie ervan. Daardoor horen ⌘R en ⌥⌘R bij elkaar, en zijn de bestaande toetsen niet veranderd.</li>
+  <li><b>⌘E</b> is in andere apps "selectie gebruiken om te zoeken". De tekst van een verslag heeft in Notulist geen zoekbalk, dus er gaat niets verloren; het menu krijgt de toets eerst.</li>
+  <li><b>⇧⌘N</b> is in de Finder "Nieuwe map"; een context lijkt daarop. ⌘N blijft vrij voor als er ooit een "nieuw" komt dat meer voor de hand ligt.</li>
+  <li><b>Stukken toevoegen…</b> krijgt geen toets: het staat in het blad en op het opnamescherm, en neerzetten werkt overal.</li>
+</ul>
+</body>
+</html>

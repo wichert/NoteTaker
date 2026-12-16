@@ -6,6 +6,7 @@ Meeting and interview recordings with reference transcripts, used to tune and ch
 eval/recordings/
   audio/        meeting-01.m4a, interview-03.wav, ...
   test.tsv      one line per recording, tab-separated: id <TAB> file <TAB> reference text <TAB> (anything)
+  documents/    per recording, its documents: documents/meeting-01/agenda.pdf, ...
 ```
 
 - Leave the reference text empty if there is none. You still get speed, segments and transcripts, but no WER.
@@ -35,6 +36,16 @@ $E fleurs $R --out eval/results/recordings-none.jsonl
 $E fleurs $R --out eval/results/recordings-words.jsonl --vocabulary eval/recordings/words.txt
 python3 -I eval/vocab.py hits --list eval/recordings/words.txt eval/results/recordings-{none,words}.jsonl
 python3 -I eval/wer.py eval/results/recordings-words.jsonl
+```
+
+## Documents (for words from documents)
+
+A meeting's agenda, papers and invitation go in `eval/recordings/documents/<id>/`, one folder per recording id. They are private like the audio: git-ignored and never committed. Any format the app reads works (PDF, Word, OpenDocument, RTF, e-mail, HTML, text, pictures).
+
+`apple-eval terms` makes word lists from them, and `eval/vocab.py coverage` counts the names that a run without a list missed and that the documents contain. See "Words from documents" in `eval/README.md`:
+
+```bash
+$E terms eval/recordings/documents/meeting-01/* --out eval/results/docs/meeting-01-rules.txt --text eval/results/docs/text
 ```
 
 ## Who speaks when (speaker reference, for DER)

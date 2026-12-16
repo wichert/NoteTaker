@@ -3,9 +3,16 @@
 use crate::{Segment, Sentence, Speaker};
 use serde::{Deserialize, Serialize};
 
-/// Version of the stored JSON. Bump it, and keep reading older versions, when the shape changes.
+/// The highest version of the stored JSON this app reads. Bump it, and keep reading older
+/// versions, when the shape changes.
 /// 2: speakers.
-pub const TRANSCRIPT_SCHEMA_VERSION: u32 = 2;
+/// 3: word-list suggestions with a source (ADR 0010). Written only by a transcript that has one
+/// (see [`Transcript::to_json`]), so every other transcript stays readable by an older app.
+pub const TRANSCRIPT_SCHEMA_VERSION: u32 = 3;
+
+/// The version a transcript without word-list suggestions is written with (and the one
+/// [`Transcript::empty`] and [`crate::Core::transcript`] start with).
+pub const TRANSCRIPT_SCHEMA_WRITTEN: u32 = 2;
 
 /// A new paragraph starts after a pause this long...
 const PARAGRAPH_GAP_S: f64 = 2.0;
@@ -71,7 +78,7 @@ impl std::error::Error for CoreError {}
 impl Transcript {
     pub fn empty(duration: f64) -> Self {
         Transcript {
-            schema_version: TRANSCRIPT_SCHEMA_VERSION,
+            schema_version: TRANSCRIPT_SCHEMA_WRITTEN,
             duration,
             segments: Vec::new(),
             speakers: Vec::new(),
@@ -80,8 +87,33 @@ impl Transcript {
         }
     }
 
+    /// The stored JSON. Its version is 3 when a suggestion has kind
+    /// [`SuggestionKind::WordList`](crate::suggestions::SuggestionKind::WordList) or a source
+    /// (an older app then says "newer version" instead of failing on them), and otherwise the
+    /// transcript's own, at most [`TRANSCRIPT_SCHEMA_WRITTEN`].
     pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).expect("transcripts always serialize")
+        let version = self.written_version();
+        let json = if version == self.schema_version {
+            serde_json::to_string_pretty(self)
+        } else {
+            serde_json::to_string_pretty(&Transcript {
+                schema_version: version,
+                ..self.clone()
+            })
+        };
+        json.expect("transcripts always serialize")
+    }
+
+    fn written_version(&self) -> u32 {
+        let word_list = self
+            .suggestions
+            .iter()
+            .any(|s| s.kind == crate::suggestions::SuggestionKind::WordList || s.source.is_some());
+        if word_list {
+            3
+        } else {
+            self.schema_version.min(TRANSCRIPT_SCHEMA_WRITTEN)
+        }
     }
 
     pub fn from_json(json: &str) -> Result<Self, CoreError> {
@@ -319,7 +351,7 @@ pub(crate) mod tests {
             sentences,
         };
         Transcript {
-            schema_version: TRANSCRIPT_SCHEMA_VERSION,
+            schema_version: TRANSCRIPT_SCHEMA_WRITTEN,
             duration: 70.0,
             segments: vec![
                 seg(
@@ -371,6 +403,106 @@ pub(crate) mod tests {
             Transcript::from_json("{}"),
             Err(CoreError::InvalidTranscript { .. })
         ));
+    }
+
+    #[test]
+    fn rejects_newer_and_reads_version_3() {
+        let v3 = sample()
+            .to_json()
+            .replace("\"schema_version\": 2", "\"schema_version\": 3");
+        assert_eq!(Transcript::from_json(&v3).unwrap().schema_version, 3);
+        let newer = sample()
+            .to_json()
+            .replace("\"schema_version\": 2", "\"schema_version\": 4");
+        assert_eq!(
+            Transcript::from_json(&newer),
+            Err(CoreError::UnsupportedVersion { version: 4 })
+        );
+    }
+
+    #[test]
+    fn reads_version_2_transcripts() {
+        let v2 = r#"{"schema_version": 2, "duration": 3.0, "segments": [{"id": 1, "start": 0.0,
+            "end": 2.0, "status": "final", "sentences": [{"start": 0.0, "end": 2.0, "text": "Hallo daar.",
+            "speaker": 1, "words": [{"text": "Hallo", "start": 0.0, "end": 1.0, "confidence": 0.9},
+            {"text": "daar.", "start": 1.0, "end": 2.0, "confidence": 0.9}]}]}],
+            "speakers": [{"id": 1, "name": "Anna"}],
+            "suggestions": [{"id": 1, "start": 1.0, "old_text": "daar.", "new_text": "maar.",
+            "kind": "model"}]}"#;
+        let t = Transcript::from_json(v2).unwrap();
+        assert_eq!(t.schema_version, 2);
+        assert_eq!(t.speaker_label(1, "Spreker {}"), "Anna");
+        assert_eq!(t.suggestions[0].source, None);
+        assert_eq!(t.suggestions()[0].new_text, "maar.");
+        // Written back as version 2, with nothing new.
+        let json = t.to_json();
+        assert!(json.contains("\"schema_version\": 2") && !json.contains("source"));
+        assert_eq!(Transcript::from_json(&json).unwrap(), t);
+    }
+
+    #[test]
+    fn a_transcript_with_a_word_list_suggestion_is_written_as_version_3() {
+        use crate::suggestions::{StoredSuggestion, SuggestionKind};
+        let mut t = sample();
+        // "planning." (word 6).
+        let w = t.words()[6].clone();
+        t.suggestions.push(StoredSuggestion {
+            id: 1,
+            start: w.start,
+            old_text: w.text,
+            new_text: "Planning.".into(),
+            kind: SuggestionKind::WordList,
+            source: Some("recording".into()),
+        });
+        let json = t.to_json();
+        assert!(json.contains("\"schema_version\": 3"), "{json}");
+        // The value itself is left as it is.
+        assert_eq!(t.schema_version, TRANSCRIPT_SCHEMA_WRITTEN);
+        let back = Transcript::from_json(&json).unwrap();
+        assert_eq!(back.schema_version, 3);
+        assert_eq!(back.suggestions, t.suggestions);
+        // Taken over, nothing needs version 3 any more.
+        let mut back = back;
+        assert_eq!(back.accept_suggestions(SuggestionKind::WordList), 1);
+        assert!(back.to_json().contains("\"schema_version\": 2"));
+        // Version 1 stays version 1.
+        let mut v1 = sample();
+        v1.schema_version = 1;
+        assert!(v1.to_json().contains("\"schema_version\": 1"));
+    }
+
+    #[test]
+    fn terms_found_in_a_transcript() {
+        let mut t = sample();
+        t.segments[2].sentences.push(sentence(
+            "Bruidsschat bij de mensen die leiden.",
+            14.5,
+            16.0,
+        ));
+        let cases = [
+            ("Leiden", false), // only the verb, mid-sentence
+            ("leiden", true),
+            ("bruidsschat", true), // at a sentence start
+            ("Bruidsschat", true),
+            ("planning", true),
+            ("met de planning", true),
+            ("Met de planning", false), // a capital mid-sentence
+            ("goedemorgen allemaal", true),
+            ("pauze verder", true),
+            ("budget Na", true), // across a sentence end, punctuation left out
+            ("budget na", false),
+            ("Daarna het budget. Na", true),
+            ("", false),
+        ];
+        let texts: Vec<String> = cases.iter().map(|c| c.0.to_string()).collect();
+        let want: Vec<bool> = cases.iter().map(|c| c.1).collect();
+        assert_eq!(t.contains_terms(&texts), want);
+        // Words given to another speaker are a sentence of their own, but start none: "met"
+        // has no capital there.
+        assert!(t.give_words(4, 2, Some(2)));
+        assert_eq!(t.segments[0].sentences[2].words[0].text, "met");
+        let texts = ["Met de planning".to_string(), "met de planning".to_string()];
+        assert_eq!(t.contains_terms(&texts), [false, true]);
     }
 
     #[test]

@@ -1,11 +1,16 @@
 import SttKit
 import SwiftUI
 
-/// One word list: its name, whether new recordings use it, and its words with the other ways
-/// they are said ("ook gezegd als").
-struct WordListView: View {
+/// A word list to edit: a row to add a word with the other ways it is said ("ook gezegd als"),
+/// and the words in a table. Used for a context's list and a recording's own.
+struct WordTable: View {
     @Bindable var model: AppModel
-    let list: WordList
+    let target: AppModel.WordTarget
+    /// Words without alternatives say where they come from: "uit agenda.pdf" or "zelf
+    /// toegevoegd" (the sheet, mockup 7).
+    var showsOrigin = false
+    /// Space left and right of the add row.
+    var inset: CGFloat = 16
     @Environment(\.undoManager) private var undo
     @State private var selection: Set<UUID> = []
     @State private var newWord = ""
@@ -14,33 +19,18 @@ struct WordListView: View {
 
     private enum Field: Hashable { case word, alternatives }
 
+    private var terms: [WordListTerm] { model.words(of: target) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) {
-                CommitField(
-                    value: list.title, prompt: Text("Naam van de lijst", bundle: .module), font: .title2.weight(.semibold)
-                ) { model.renameWordList(list.id, to: $0, undo: undo) }
-                Toggle(
-                    isOn: Binding(get: { list.inUse }, set: { model.setWordList(list.id, inUse: $0, undo: undo) })
-                ) { Text("Gebruiken bij nieuwe opnames", bundle: .module) }
-                    .toggleStyle(.switch)
-                // No fixedSize here: a text that sizes its own height makes the split view's layout
-                // loop, and the sidebar goes blank.
-                Text(
-                    "Notulist schrijft deze woorden zoals ze hier staan, als ze in een nieuwe opname of import worden gezegd. Bij „ook gezegd als” zet je hoe het verkeerd op papier kwam, of hoe het klinkt.",
-                    bundle: .module
-                )
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                addRow
-            }
-            .padding(16)
+            addRow
+                .padding(.horizontal, inset)
+                .padding(.bottom, 12)
             Divider()
             // The table scrolls and may shrink; the empty message lies over it, so it never makes
             // the window's content taller than the window.
             table.frame(minHeight: 120, maxHeight: .infinity).overlay {
-                if list.terms.isEmpty {
+                if terms.isEmpty {
                     ContentUnavailableView {
                         Label { Text("Nog geen woorden", bundle: .module) } icon: {
                             Image(systemName: "character.book.closed")
@@ -48,11 +38,11 @@ struct WordListView: View {
                     } description: {
                         Text("Voeg namen en vaktermen toe die vaak verkeerd worden geschreven.", bundle: .module)
                     }
+                    // Below the column titles: in a low table (the sheet) it would cover them.
+                    .padding(.top, 28)
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .navigationTitle(list.title)
     }
 
     private var addRow: some View {
@@ -74,22 +64,35 @@ struct WordListView: View {
     }
 
     private var table: some View {
-        Table(list.terms, selection: $selection) {
+        Table(terms, selection: $selection) {
             TableColumn(Text("Woord", bundle: .module)) { term in
                 CommitField(value: term.text, prompt: Text("Woord", bundle: .module)) { text in
-                    model.updateWord(term.id, in: list.id, text: text, alternatives: term.alternatives, undo: undo)
+                    model.updateWord(term.id, in: target, text: text, alternatives: term.alternatives, undo: undo)
                 }
             }
             TableColumn(Text("Ook gezegd als", bundle: .module)) { term in
+                // A word from a document says where it came from until it gets an alternative.
                 CommitField(
-                    value: term.alternatives.joined(separator: ", "), prompt: Text("—", bundle: .module)
+                    value: term.alternatives.joined(separator: ", "),
+                    prompt: term.source.map { Text("uit \($0)", bundle: .module).foregroundStyle(.secondary) }
+                        ?? (showsOrigin
+                            ? Text("zelf toegevoegd", bundle: .module).foregroundStyle(.secondary)
+                            : Text("—", bundle: .module))
                 ) { text in
                     model.updateWord(
-                        term.id, in: list.id, text: term.text, alternatives: AppModel.alternatives(from: text), undo: undo)
+                        term.id, in: target, text: term.text, alternatives: AppModel.alternatives(from: text), undo: undo)
                 }
             }
         }
         .contextMenu(forSelectionType: UUID.self) { ids in
+            // A context's words from a document can be taken off together (ADR 0010 section 3).
+            if case .context = target {
+                ForEach(sources(of: ids), id: \.self) { source in
+                    Button { model.removeDocument(named: source, from: target, undo: undo) } label: {
+                        Text("Woorden uit \(source) verwijderen", bundle: .module)
+                    }
+                }
+            }
             Button(role: .destructive) { remove(ids) } label: { Text("Verwijderen", bundle: .module) }
                 .disabled(ids.isEmpty)
         }
@@ -97,7 +100,7 @@ struct WordListView: View {
     }
 
     private func add() {
-        guard model.addWord(newWord, alternatives: AppModel.alternatives(from: newAlternatives), to: list.id, undo: undo)
+        guard model.addWord(newWord, alternatives: AppModel.alternatives(from: newAlternatives), to: target, undo: undo)
             != nil
         else { return }
         newWord = ""
@@ -105,9 +108,18 @@ struct WordListView: View {
         focus = .word
     }
 
+    /// The documents the words come from, each once, in list order.
+    private func sources(of ids: Set<UUID>) -> [String] {
+        var out: [String] = []
+        for term in terms where ids.contains(term.id) {
+            if let source = term.source, !out.contains(source) { out.append(source) }
+        }
+        return out
+    }
+
     private func remove(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
-        model.removeWords(ids, from: list.id, undo: undo)
+        model.removeWords(ids, from: target, undo: undo)
         selection.subtract(ids)
     }
 }

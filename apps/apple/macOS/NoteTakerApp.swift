@@ -8,19 +8,27 @@ struct NoteTakerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = AppModel.live()
     @StateObject private var updates = Updates()
+    /// The library's window: the Archief menu brings it up, also after it was closed.
+    private static let library = "library"
 
     var body: some Scene {
-        Window(Text("Notulist"), id: "library") {
+        Window(Text("Notulist"), id: Self.library) {
             RootView(model: model)
                 .frame(minWidth: 760, minHeight: 480)
                 .onAppear {
                     delegate.model = model
+                    // Into the current context (ADR 0010), as an import from the menu.
                     delegate.open = { urls in Task { await model.importFiles(urls) } }
                 }
         }
         .commands {
+            LibraryCommands(model: model, window: Self.library)
             UpdateCommands(updates: updates)
             HelpCommands()
+        }
+
+        Settings {
+            SettingsView(model: model)
         }
 
         Window(Text("Zelftest"), id: "self-test") {

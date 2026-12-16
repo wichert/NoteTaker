@@ -1,8 +1,11 @@
 //! UniFFI surface (Swift, Kotlin). Same calls as the Rust API.
 
 use crate::corrections::{Edit, Proposal};
-use crate::suggestions::{LlmAnswer, LlmJob, Suggestion, SuggestionVerdict};
-use crate::vocabulary::Term;
+use crate::glossary::{FoundTerm, GlossarySearch, TermVerdict};
+use crate::language::SpokenLanguage;
+use crate::suggestions::{LlmAnswer, LlmJob, Suggestion, SuggestionKind, SuggestionVerdict};
+use crate::vocabulary::{Term, VocabularyTerm};
+use crate::wordlist_search::{WordListSearch, WordListSearchTerm};
 use crate::{
     AsrResult, Checkpoint, Core, CoreConfig, CoreError, ExportFormat, JournalState, Output,
     Paragraph, ScoreJob, Segment, SequenceScores, SpeakerTurn, Transcript,
@@ -66,6 +69,17 @@ impl SttCore {
         self.0.lock().unwrap().set_token_pieces(pieces)
     }
 
+    /// Replaces the word list for final results handled from now on (see
+    /// `Core::set_vocabulary`).
+    pub fn set_vocabulary(&self, terms: Vec<Term>) {
+        self.0.lock().unwrap().set_vocabulary(terms)
+    }
+
+    /// The word-list terms in use now, with the first segment each applied to.
+    pub fn vocabulary(&self) -> Vec<VocabularyTerm> {
+        self.0.lock().unwrap().vocabulary()
+    }
+
     pub fn finish(&self) -> Vec<Output> {
         self.0.lock().unwrap().finish()
     }
@@ -73,6 +87,13 @@ impl SttCore {
     pub fn transcript(&self) -> Transcript {
         self.0.lock().unwrap().transcript()
     }
+}
+
+/// At most this many word-list candidates are scored per utterance; a scoring job with this many
+/// was capped.
+#[uniffi::export]
+pub fn word_list_max_candidates() -> u32 {
+    crate::vocabulary::MAX_CANDIDATES as u32
 }
 
 #[uniffi::export]
@@ -256,12 +277,19 @@ pub struct SttCorrection(Mutex<crate::corrections::Correction>);
 #[uniffi::export]
 impl SttCorrection {
     /// `pieces` are the ASR model's token pieces (as for `SttCore::set_token_pieces`);
-    /// `boost` is the word-list boost (`CoreConfig::vocabulary_boost`).
+    /// `boost` is the word-list boost (`CoreConfig::vocabulary_boost`); `language` the language
+    /// spoken (its sound key).
     #[uniffi::constructor]
-    pub fn new(transcript: Transcript, edit: Edit, pieces: Vec<String>, boost: f32) -> Arc<Self> {
+    pub fn new(
+        transcript: Transcript,
+        edit: Edit,
+        pieces: Vec<String>,
+        boost: f32,
+        language: SpokenLanguage,
+    ) -> Arc<Self> {
         let pieces = crate::vocabulary::Pieces::new(&pieces);
         Arc::new(SttCorrection(Mutex::new(
-            crate::corrections::Correction::new(transcript, &edit, &pieces, boost),
+            crate::corrections::Correction::new(transcript, &edit, &pieces, boost, language),
         )))
     }
 
@@ -289,12 +317,18 @@ pub struct SttSuggestionSearch(Mutex<crate::suggestions::SuggestionSearch>);
 
 #[uniffi::export]
 impl SttSuggestionSearch {
-    /// `terms` are the recording's word lists; `pieces` the ASR model's token pieces.
+    /// `terms` are the recording's word lists; `pieces` the ASR model's token pieces;
+    /// `language` the language spoken.
     #[uniffi::constructor]
-    pub fn new(transcript: Transcript, terms: Vec<Term>, pieces: Vec<String>) -> Arc<Self> {
+    pub fn new(
+        transcript: Transcript,
+        terms: Vec<Term>,
+        pieces: Vec<String>,
+        language: SpokenLanguage,
+    ) -> Arc<Self> {
         let pieces = crate::vocabulary::Pieces::new(&pieces);
         Arc::new(SttSuggestionSearch(Mutex::new(
-            crate::suggestions::SuggestionSearch::new(transcript, terms, pieces),
+            crate::suggestions::SuggestionSearch::new(transcript, terms, pieces, language),
         )))
     }
 
@@ -323,6 +357,132 @@ impl SttSuggestionSearch {
     }
 }
 
+/// A search for a transcript's word-list words (see `wordlist_search.rs`): answer `jobs`, then
+/// take `result`.
+#[derive(uniffi::Object)]
+pub struct SttWordListSearch(Mutex<WordListSearch>);
+
+#[uniffi::export]
+impl SttWordListSearch {
+    /// `pieces` are the ASR model's token pieces; `boost` the word-list boost
+    /// (`CoreConfig::vocabulary_boost`); `language` the language spoken (its sound key).
+    #[uniffi::constructor]
+    pub fn new(
+        transcript: Transcript,
+        terms: Vec<WordListSearchTerm>,
+        pieces: Vec<String>,
+        boost: f32,
+        language: SpokenLanguage,
+    ) -> Arc<Self> {
+        let pieces = crate::vocabulary::Pieces::new(&pieces);
+        Arc::new(SttWordListSearch(Mutex::new(WordListSearch::new(
+            transcript, terms, &pieces, boost, language,
+        ))))
+    }
+
+    pub fn jobs(&self) -> Vec<ScoreJob> {
+        self.0.lock().unwrap().jobs()
+    }
+
+    pub fn submit_scores(&self, job_id: u64, scores: Vec<Vec<SequenceScores>>) {
+        self.0.lock().unwrap().submit_scores(job_id, &scores)
+    }
+
+    pub fn verdicts(&self) -> Vec<SuggestionVerdict> {
+        self.0.lock().unwrap().verdicts()
+    }
+
+    pub fn result(&self) -> Transcript {
+        self.0.lock().unwrap().result()
+    }
+}
+
+/// The names and terms in a document's text by the rules (`glossary.rs`), ranked and cut at
+/// `glossary_max_terms()`. `pieces` are the ASR model's token pieces (empty: the pieces rule is
+/// off).
+#[uniffi::export]
+pub fn glossary_terms_from_text(
+    text: String,
+    pieces: Vec<String>,
+    language: SpokenLanguage,
+) -> Vec<FoundTerm> {
+    let pieces = crate::vocabulary::Pieces::new(&pieces);
+    crate::glossary::terms_from_text(&text, &pieces, language)
+}
+
+/// Several documents' terms as one list, ranked and cut at `limit`.
+#[uniffi::export]
+pub fn glossary_merge(lists: Vec<Vec<FoundTerm>>, limit: u32) -> Vec<FoundTerm> {
+    crate::glossary::merge_terms(&lists, limit as usize)
+}
+
+/// At most this many words from documents per recording.
+#[uniffi::export]
+pub fn glossary_max_terms() -> u32 {
+    crate::glossary::MAX_DOCUMENT_TERMS as u32
+}
+
+/// The JSON schema of the language model's answer to a `LlmTask::Terms` job.
+#[uniffi::export]
+pub fn glossary_llm_schema() -> String {
+    crate::glossary::GLOSSARY_SCHEMA.to_string()
+}
+
+/// A search for the names and terms in a document with the rules and the language model (see
+/// `glossary.rs`): answer `llm_jobs` until there are none, then take `result`. Without a model,
+/// `rules` is the answer.
+#[derive(uniffi::Object)]
+pub struct SttGlossarySearch(Mutex<GlossarySearch>);
+
+#[uniffi::export]
+impl SttGlossarySearch {
+    /// `pieces` are the ASR model's token pieces; `language` the document's language.
+    #[uniffi::constructor]
+    pub fn new(text: String, pieces: Vec<String>, language: SpokenLanguage) -> Arc<Self> {
+        let pieces = crate::vocabulary::Pieces::new(&pieces);
+        Arc::new(SttGlossarySearch(Mutex::new(GlossarySearch::new(
+            &text, pieces, language,
+        ))))
+    }
+
+    pub fn rules(&self) -> Vec<FoundTerm> {
+        self.0.lock().unwrap().rules()
+    }
+
+    pub fn llm_jobs(&self) -> Vec<LlmJob> {
+        self.0.lock().unwrap().llm_jobs()
+    }
+
+    pub fn submit_llm(&self, job_id: u64, answer: LlmAnswer) {
+        self.0.lock().unwrap().submit_llm(job_id, answer)
+    }
+
+    pub fn result(&self) -> Vec<FoundTerm> {
+        self.0.lock().unwrap().result()
+    }
+
+    pub fn verdicts(&self) -> Vec<TermVerdict> {
+        self.0.lock().unwrap().verdicts()
+    }
+}
+
+/// Takes over every suggestion of `kind` that still applies
+/// (`Transcript::accept_suggestions`).
+#[uniffi::export]
+pub fn transcript_accept_suggestions(
+    mut transcript: Transcript,
+    kind: SuggestionKind,
+) -> Transcript {
+    transcript.accept_suggestions(kind);
+    transcript
+}
+
+/// For each text, whether it is written in the transcript (`Transcript::contains_terms`).
+#[uniffi::export]
+pub fn transcript_contains_terms(transcript: Transcript, texts: Vec<String>) -> Vec<bool> {
+    transcript.contains_terms(&texts)
+}
+
 /// The suggestions that still apply (`Transcript::suggestions`).
 #[uniffi::export]
 pub fn transcript_suggestions(transcript: Transcript) -> Vec<Suggestion> {
@@ -348,6 +508,12 @@ pub fn transcript_dismiss_suggestion(mut transcript: Transcript, id: u32) -> Tra
 #[uniffi::export]
 pub fn suggestion_min_gain() -> f32 {
     crate::suggestions::MIN_GAIN
+}
+
+/// [`suggestion_min_gain`] for `language` (`suggestions::min_gain`).
+#[uniffi::export]
+pub fn suggestion_min_gain_for(language: SpokenLanguage) -> f32 {
+    crate::suggestions::min_gain(language)
 }
 
 /// The JSON shape the language model answers in (`suggestions::LLM_SCHEMA`).

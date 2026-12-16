@@ -37,8 +37,10 @@ struct AppModelTests {
         let ids = await model.importFiles([try wav("Overleg.wav", seconds: 8)])
         let id = try #require(ids.first)
         #expect(model.recording(id)?.title == "Overleg")
-        try await waitUntil { model.recording(id)?.state == .ready }
-        #expect(model.importProgress[id] == nil && model.queue.isEmpty)
+        // Ready comes with the import's last event; its progress is cleared just after.
+        try await waitUntil {
+            model.recording(id)?.state == .ready && model.importProgress[id] == nil && model.queue.isEmpty
+        }
         let transcript = try #require(await model.transcript(for: id))
         #expect(!transcript.segments.isEmpty)
 
@@ -148,8 +150,15 @@ struct RecordingTests {
         try await waitUntil { (model.active?.status.duration ?? 0) >= 5 }
         model.pauseRecording()
         #expect(model.active?.isPaused == true)
-        try await Task.sleep(for: .milliseconds(200))
-        let paused = model.active?.status.duration ?? 0
+        // Sound captured before the pause is still being processed; under load
+        // (the whole suite at once) that can take longer than a fixed wait.
+        var paused = model.active?.status.duration ?? 0
+        for _ in 0..<50 {
+            try await Task.sleep(for: .milliseconds(100))
+            let now = model.active?.status.duration ?? 0
+            if now == paused { break }
+            paused = now
+        }
         try await Task.sleep(for: .milliseconds(500))
         #expect(abs((model.active?.status.duration ?? 0) - paused) < 0.2)
         model.resumeRecording()

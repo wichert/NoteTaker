@@ -47,8 +47,12 @@ pub fn journal_checkpoint_line(checkpoint: &Checkpoint) -> String {
 
 /// Reads a journal back. Lines that do not parse (the last one, cut off by a crash) are skipped;
 /// a segment written twice keeps its latest version. Without a checkpoint nothing is kept.
+///
+/// The host writes a changed word list on the first checkpoint line after the change only (ADR
+/// 0010), so the last list seen is carried forward to the last checkpoint.
 pub fn read_journal(text: &str) -> JournalState {
-    let mut checkpoint = None;
+    let mut checkpoint: Option<Checkpoint> = None;
+    let mut last_vocabulary = None;
     let mut segments = BTreeMap::new();
     for entry in text
         .lines()
@@ -58,15 +62,23 @@ pub fn read_journal(text: &str) -> JournalState {
             Entry::Segment { segment } => {
                 segments.insert(segment.id, segment);
             }
-            Entry::Checkpoint { checkpoint: c } => checkpoint = Some(c),
+            Entry::Checkpoint { checkpoint: c } => {
+                if c.vocabulary.is_some() {
+                    last_vocabulary = c.vocabulary.clone();
+                }
+                checkpoint = Some(c);
+            }
         }
     }
-    let Some(checkpoint) = checkpoint else {
+    let Some(mut checkpoint) = checkpoint else {
         return JournalState {
             checkpoint: None,
             segments: Vec::new(),
         };
     };
+    if checkpoint.vocabulary.is_none() {
+        checkpoint.vocabulary = last_vocabulary;
+    }
     let mut segments: Vec<Segment> = segments
         .into_values()
         .filter(|s| s.id < checkpoint.next_segment_id && s.status == SegmentStatus::Final)
@@ -104,7 +116,75 @@ mod tests {
             next_segment_id: next,
             last_closed_end_sample: Some(next * 16_000 - 100),
             speakers: Vec::new(),
+            vocabulary: None,
         }
+    }
+
+    fn word_list() -> Vec<crate::VocabularyTerm> {
+        vec![
+            crate::VocabularyTerm {
+                term: crate::Term {
+                    text: "woorden".into(),
+                    alternatives: Vec::new(),
+                },
+                from_segment: 0,
+                until_segment: Some(3),
+            },
+            crate::VocabularyTerm {
+                term: crate::Term {
+                    text: "Notulist".into(),
+                    alternatives: vec!["notulist".into()],
+                },
+                from_segment: 3,
+                until_segment: None,
+            },
+        ]
+    }
+
+    #[test]
+    fn older_checkpoints_read_with_the_configs_word_list() {
+        let line = r#"{"type":"checkpoint","checkpoint":{"resume_sample":32000,"next_segment_id":2,"last_closed_end_sample":31900,"speakers":[]}}"#;
+        let j = journal_segment_line(&segment(1, "een")) + line + "\n";
+        let state = read_journal(&j);
+        assert_eq!(state.checkpoint, Some(checkpoint(2)));
+        assert_eq!(state.checkpoint.unwrap().vocabulary, None);
+        // And a checkpoint without a list is written as it always was.
+        assert_eq!(
+            journal_checkpoint_line(&checkpoint(2)),
+            line.to_string() + "\n"
+        );
+    }
+
+    #[test]
+    fn a_checkpoint_with_a_word_list_reads_back() {
+        let with_list = Checkpoint {
+            vocabulary: Some(word_list()),
+            ..checkpoint(4)
+        };
+        let line = journal_checkpoint_line(&with_list);
+        assert!(line.contains("\"vocabulary\""));
+        assert!(line.contains("\"until_segment\":3"));
+        let state = read_journal(&line);
+        assert_eq!(state.checkpoint, Some(with_list));
+    }
+
+    #[test]
+    fn a_checkpoint_without_the_list_after_one_with_it_keeps_the_list() {
+        let mut j = journal_checkpoint_line(&Checkpoint {
+            vocabulary: Some(word_list()),
+            ..checkpoint(2)
+        });
+        j += &journal_segment_line(&segment(2, "twee"));
+        j += &journal_checkpoint_line(&checkpoint(3));
+        let state = read_journal(&j);
+        assert_eq!(
+            state.checkpoint,
+            Some(Checkpoint {
+                vocabulary: Some(word_list()),
+                ..checkpoint(3)
+            })
+        );
+        assert_eq!(state.segments, vec![segment(2, "twee")]);
     }
 
     #[test]

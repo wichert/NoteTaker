@@ -4,6 +4,7 @@
 |---|---|
 | Word error rate | `python3 eval/wer.py results.jsonl [--field hyp\|hyp_direct]` (no dependencies; NFC, lowercase, no punctuation) |
 | Dutch FLEURS test set | `eval/fetch-fleurs.sh` → `eval/data/fleurs-nl/` |
+| English FLEURS test set | `eval/fetch-fleurs.sh en_us` → `eval/data/fleurs-en/` (see "English (FLEURS en_us)") |
 | Our recordings | `eval/recordings/` (see its README) |
 
 Baselines from the spike (`docs/spike-report.md`), Parakeet v3, M1 Max:
@@ -176,6 +177,63 @@ M4 results, M1 Max, December 2026, FLEURS-nl test joined into one 64.2-minute fi
 
 **Your recordings** set the real target: a `words.txt` next to them, see `recordings/README.md`.
 
+### Words from documents (ADR 0010)
+
+`apple-eval terms FILE…` reads documents as the app does (`DocumentText`: PDF, Word, e-mail, HTML, pictures…) and finds their words with the core's rules (`Glossary.rules`). `--model` adds the on-device model's words, which the core checks (`Glossary.find`); `--model-only` keeps only the words the model found beyond the rules. The files' words are merged and ranked as the app does (at most 300). Options:
+- `--out LIST.txt`: a word list in the `--vocabulary` format;
+- `--json SUMMARY.json`: per file, the words per reason, how many the model added, its verdicts, and the seconds for reading, rules and model;
+- `--text DIR`: each document's text as `DIR/<file name>.txt`, for `vocab.py coverage`. This is for evaluation only: the app never keeps a document's text.
+
+`eval/vocab.py coverage` says how much a list from the documents can gain. Of the names in the references, it counts those a run without a list missed, those of them that occur in a document's text (the most such a list can gain), and how many of those each list holds:
+
+```bash
+D=eval/recordings/documents/meeting-01        # git-ignored, see recordings/README.md
+mkdir -p eval/results/docs
+awk -F'\t' '$1 == "meeting-01"' eval/recordings/test.tsv > eval/results/docs/meeting-01.tsv   # this meeting only
+R=(--tsv eval/results/docs/meeting-01.tsv --audio-dir eval/recordings/audio)
+python3 -I eval/vocab.py names --tsv eval/results/docs/meeting-01.tsv > eval/results/docs/names.txt
+$E terms $D/* --out eval/results/docs/rules.txt --text eval/results/docs/text --json eval/results/docs/rules.json
+$E terms $D/* --model --out eval/results/docs/both.txt --json eval/results/docs/both.json
+$E terms $D/* --model-only --out eval/results/docs/model.txt
+$E fleurs $R --out eval/results/docs/none.jsonl
+$E fleurs $R --out eval/results/docs/rules.jsonl --vocabulary eval/results/docs/rules.txt
+python3 -I eval/vocab.py coverage --names eval/results/docs/names.txt --baseline eval/results/docs/none.jsonl \
+  --documents eval/results/docs/text/*.txt --list eval/results/docs/rules.txt --list eval/results/docs/model.txt \
+  --list eval/results/docs/both.txt
+python3 -I eval/vocab.py hits --list eval/results/docs/names.txt eval/results/docs/{none,rules}.jsonl
+```
+
+The runs per meeting (ADR 0010, Evaluation):
+
+| List | What it shows |
+|---|---|
+| none | today |
+| from the documents, rules (`terms`) | the gain everywhere |
+| from the documents, model (`terms --model-only`) | what the model finds alone |
+| from the documents, both (`terms --model`) | the gain with Apple Intelligence |
+| names from the reference text (`vocab.py names`) | the most a list can do (like M4's 273) |
+| from another meeting's documents | what wrong documents cost |
+
+The goals before ADR 0010 is accepted: most names in the documents found, names written right clearly up from "none" towards the reference list, no more words written where they were not said than M4's distractor run (per hour), and the final pass above 30× real time.
+
+### Words given during a recording
+
+`apple-eval live --vocabulary FILE --vocabulary-at S` starts the recording with no list and gives it once S seconds are recorded, as a person adding words during a meeting. After Stop it looks for the words in what came before, as the app does (`WordListSearches`). The summary adds:
+- `vocabulary_at_s`, and `midway_terms`: each word's first segment with the list;
+- `word_list_suggestions` (old, new, start, source): what the search after Stop proposes;
+- `ref_before`, `hyp_before`, `ref_after` and `hyp_after`: the reference and the text split at the first segment that had the list (an utterance goes by its middle);
+- `candidates_capped`, as every `--vocabulary` summary: scoring jobs that reached the most candidates an utterance gets (64). A long list may have lost some there.
+
+The text after the change should match an import with the list, and the suggestions before it should be the words a list from the start would have written:
+
+```bash
+$E live $T --speed 10 --vocabulary eval/results/m4/fleurs-names.txt --vocabulary-at 1800 --out eval/results/m4/live-at.json
+python3 -I eval/vocab.py hits --list eval/results/m4/fleurs-names.txt --part after eval/results/m4/live-at.json
+python3 -I eval/vocab.py hits --list eval/results/m4/fleurs-names.txt --part before eval/results/m4/live-at.json
+```
+
+With `--kill-after`, `apple-eval resume --vocabulary FILE` gives the list to the reopened recording (`LiveRecording.open(vocabulary:)`), as the app does when a change was lost in a crash, and then looks for it the same way.
+
 ## Fixes (M5)
 
 Does fixing a name once find its other wrong places? `apple-eval concat --keep DIR` keeps the transcript, the 16 kHz audio and each utterance's time span. `eval/correct.py tasks` then makes one fix per name that the references contain at least twice and the transcript gets wrong at least once: its first wrong place, as a person would select and fix it. `apple-eval correct` runs each fix's search the way the app does (ADR 0006), and `eval/correct.py score` counts:
@@ -222,7 +280,7 @@ $E suggest --dir $K --out eval/results/m6/found.json [--vocabulary FILE]
 python3 -I eval/suggest.py $K eval/results/m6/found.json [--show] [--min-gain G]
 ```
 
-The run needs Apple Intelligence with Dutch. The model answers greedily, so a rerun gives the same proposals. `--show` lists every proposal with its label, gain and verdict.
+The run needs Apple Intelligence with the recording's language (`--language`, Dutch by default); without it, `suggest` stops with "does not support Dutch" (or English). The model answers greedily, so a rerun gives the same proposals. `--show` lists every proposal with its label, gain and verdict.
 
 M6 results, M1 Max, December 2026, the same 64.2-minute FLEURS-nl recording (8,307 words, 659 word errors, 7.86% WER). The core's rules were tuned on this run, so these numbers are optimistic until other recordings are added:
 
@@ -239,6 +297,33 @@ M6 results, M1 Max, December 2026, the same 64.2-minute FLEURS-nl recording (8,3
 - **The 16 "other" kept ones** change a misrecognition into another, sometimes closer ("Pohukawa" → "Pohukawai" for pohutukawa) and sometimes not ("Mety" → "Media" for METI). They replace no right word, but cost the person a look.
 - **Effect:** taking over all 48 kept suggestions leaves 634 word errors (7.56% WER, from 7.86%). The right ones fix 28 errors, 4.2% of all: the language model finds misspelled words and names, not the bulk of the errors.
 - **Time:** 124 s for the hour (121 s language model, 2.8 s scoring), 1.9 minutes per hour of audio, in the background after a recording.
+
+## English (FLEURS en_us)
+
+A context can be English (ADR 0010): the core then uses an English sound key, English instructions for the language model, and English thresholds, which start at the Dutch values. The speech model is the same. `--language en` sets it for `concat`, `fleurs`, `live`, `resume`, `correct`, `suggest` and `terms`: the core's settings, the searches' language, and the language of a recording `live` makes.
+
+```bash
+eval/fetch-fleurs.sh en_us     # → eval/data/fleurs-en (note its utterances and size here when first run)
+T=(--tsv eval/data/fleurs-en/test.tsv --audio-dir eval/data/fleurs-en/test)
+$E concat $T --language en --out eval/results/en/concat-none.json --keep /tmp/fleurs-en-kept
+python3 -I eval/wer.py eval/results/en/concat-none.json
+python3 -I eval/vocab.py names --tsv eval/data/fleurs-en/test.tsv > eval/results/en/fleurs-names.txt
+cat eval/results/en/fleurs-names.txt eval/vocabulary/distractors-en.txt > eval/results/en/names-and-distractors.txt
+$E concat $T --language en --out eval/results/en/concat-names.json --vocabulary eval/results/en/fleurs-names.txt
+python3 -I eval/vocab.py hits --list eval/results/en/fleurs-names.txt eval/results/en/concat-{none,names}.json
+python3 -I eval/correct.py tasks --dir /tmp/fleurs-en-kept > eval/results/en/tasks.json
+$E correct --language en --dir /tmp/fleurs-en-kept --tasks eval/results/en/tasks.json --out eval/results/en/fixes.json
+python3 -I eval/correct.py score --tasks eval/results/en/tasks.json eval/results/en/fixes.json
+$E suggest --language en --dir /tmp/fleurs-en-kept --out eval/results/en/found.json
+python3 -I eval/suggest.py /tmp/fleurs-en-kept eval/results/en/found.json --show
+```
+
+What each run is for:
+- **WER:** a check that nothing else changed, since the speech model is the same.
+- **Word lists:** `--vocabulary` with the English sound key, and `vocabulary/distractors-en.txt` (146 made-up people, places and companies, and the product names of the Dutch list) for words written where they were not said. Check first that none of the distractors is in the references.
+- **Fixes and suggestions:** `correct` and `suggest` with `--language en` are the runs to tune English's thresholds, which start at the Dutch values: the audio check's gain (`suggestion_min_gain_for`, −45 like Dutch), the sound-alike minimum (0.6) and the boosts. `suggest` needs Apple Intelligence with English.
+
+No English results yet.
 
 ## Release checks (M7)
 

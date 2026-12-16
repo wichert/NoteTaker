@@ -14,7 +14,8 @@ Words are compared without case and punctuation, as wer.py does.
 
 Reported: precision (right / labelled) of the model's raw proposals, of those that pass the
 core's validation, and of the suggestions kept after the audio check, at the core's threshold
-and at others (each proposal's gain is in found.json); the same for name spellings; recall
+and at others (each proposal's gain is in found.json); the same for name spellings, and for
+word-list proposals (ADR 0010, kind word_list) when found.json has any; recall
 (word errors the kept suggestions fix / all word errors); WER before and after taking over every
 suggestion; and the time per hour of audio.
 """
@@ -122,8 +123,10 @@ def main():
     for v in found["verdicts"]:
         reasons[v["verdict"]] = reasons.get(v["verdict"], 0) + 1
     print("  verdicts: " + ", ".join(f"{k} {n}" for k, n in sorted(reasons.items(), key=lambda kv: -kv[1])))
-    for kind in ("model", "spelling"):
+    for kind in ("model", "spelling", "word_list"):
         items = [v for v in verdicts if v["kind"] == kind]
+        if kind == "word_list" and not items:
+            continue  # the suggestion search itself makes none: only listed when a run has some
         print(f"{kind}:")
         line("found in the text", items)
         scored = [v for v in items if "gain" in v]
@@ -133,7 +136,7 @@ def main():
             line(f"  if gain > {g}", [v for v in scored if v["gain"] > g])
     if args.show:
         for v in sorted(verdicts, key=lambda v: v["first"]):
-            print(f"{v['label']:5} {v['kind']:8} {v.get('gain', float('nan')):7.1f} {v['verdict']:16}"
+            print(f"{v['label']:5} {v['kind']:9} {v.get('gain', float('nan')):7.1f} {v['verdict']:16}"
                   f" {v['old']!r} -> {v['new']!r} (said: {v['said']!r})")
 
     kept = [v for v in verdicts if "gain" in v and v["gain"] > min_gain]

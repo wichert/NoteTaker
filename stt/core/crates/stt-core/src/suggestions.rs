@@ -14,8 +14,14 @@
 //! ([`ScoreJob`]): it is kept unless the audio clearly favors what was written
 //! ([`MIN_GAIN`]). Kept suggestions are stored in the transcript
 //! ([`Transcript::suggestions`]) until they are taken over or dismissed.
+//!
+//! A third kind, from the word lists, is found by [`crate::wordlist_search::WordListSearch`]
+//! (ADR 0010). The two searches keep each other's suggestions: this one keeps the word-list
+//! ones and makes none where they are.
 
 use crate::corrections::{changes_words, positions, spelling, tokenize};
+use crate::language::{self, SpokenLanguage};
+use crate::text::ends_sentence;
 use crate::vocabulary::{self, HypWord, Pieces, ScoreCandidate, SequenceScores, Term};
 use crate::{ScoreJob, Token, Transcript, Word, SAMPLE_RATE};
 use serde::{Deserialize, Serialize};
@@ -39,12 +45,29 @@ const MIN_NAME_LETTERS: usize = 4;
 /// A proposal is kept unless the audio favors what was written by more than this (natural
 /// log). The speech model is sure of what it wrote, so even right fixes score well below it
 /// (−10 to −40 on FLEURS-nl); this only rejects new words the audio clearly does not have.
-/// Tuned with `eval/suggest.py`.
+/// Tuned with `eval/suggest.py`. The Dutch value; see [`min_gain`].
 pub const MIN_GAIN: f32 = -45.0;
 /// The words the model changes must sound like the new ones at least this much
 /// ([`vocabulary::similarity`]): a misheard word sounds like what was said, a rewrite does not
-/// ("creditcard" → "cash"). Tuned with `eval/suggest.py`.
+/// ("creditcard" → "cash"). Tuned with `eval/suggest.py`. The Dutch value; see [`min_sound`].
 pub const MIN_SOUND: f32 = 0.6;
+
+/// [`MIN_GAIN`] for `language`. English starts at the Dutch value (tunable; measure with
+/// `eval/suggest.py` on FLEURS en_us).
+pub fn min_gain(language: SpokenLanguage) -> f32 {
+    match language {
+        SpokenLanguage::Nl | SpokenLanguage::En => MIN_GAIN,
+    }
+}
+
+/// [`MIN_SOUND`] for `language`, by its sound key ([`vocabulary::similarity_in`]). English
+/// starts at the Dutch value (tunable; measure with `eval/suggest.py` on FLEURS en_us).
+pub fn min_sound(language: SpokenLanguage) -> f32 {
+    match language {
+        SpokenLanguage::Nl | SpokenLanguage::En => MIN_SOUND,
+    }
+}
+
 /// Words of context on each side of a suggestion.
 const CONTEXT_WORDS: usize = 4;
 
@@ -52,14 +75,6 @@ const CONTEXT_WORDS: usize = 4;
 /// with guided generation build this shape; `old` is words as they are in the text, `new` what
 /// was said.
 pub const LLM_SCHEMA: &str = r#"{"type":"object","properties":{"fixes":{"type":"array","maxItems":8,"items":{"type":"object","properties":{"old":{"type":"string"},"new":{"type":"string"}},"required":["old","new"]}}},"required":["fixes"]}"#;
-
-const INSTRUCTIONS: &str = "Je controleert een Nederlandse tekst die door spraakherkenning is \
-uitgeschreven. Spraakherkenning hoort soms een woord verkeerd: er staat dan een woord dat \
-ongeveer zo klinkt als wat er gezegd is, maar dat niet in de zin past, of een naam die verkeerd \
-gespeld is. Zoek alleen zulke fouten. Verander niets wat klopt: geen stijl, geen zinsbouw, \
-geen leestekens, geen hoofdletters. Neem bij elke verbetering de woorden letterlijk over zoals \
-ze in de tekst staan (één tot vier woorden), en geef wat er gezegd moet zijn. Geef niets als \
-alles klopt.";
 
 /// Where a suggestion comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +85,9 @@ pub enum SuggestionKind {
     Model,
     /// A name written another way in the rest of the transcript.
     Spelling,
+    /// A word of a word list (ADR 0010), found after the words it applies to were written.
+    #[serde(rename = "word_list")]
+    WordList,
 }
 
 /// A suggestion as stored in the transcript: found again by the time its words start and
@@ -82,6 +100,10 @@ pub struct StoredSuggestion {
     pub old_text: String,
     pub new_text: String,
     pub kind: SuggestionKind,
+    /// Where a word-list suggestion's word comes from: a label the host chose (ADR 0010).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "uniffi", uniffi(default = None))]
+    pub source: Option<String>,
 }
 
 /// A suggestion a person ignored: not made again.
@@ -108,16 +130,38 @@ pub struct Suggestion {
     pub before: String,
     pub after: String,
     pub kind: SuggestionKind,
+    /// Where a word-list suggestion's word comes from ([`StoredSuggestion::source`]).
+    #[cfg_attr(feature = "uniffi", uniffi(default = None))]
+    pub source: Option<String>,
+}
+
+/// What a language-model job asks for, and so the shape of its answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+#[serde(rename_all = "snake_case")]
+pub enum LlmTask {
+    /// Misheard words in a transcript ([`SuggestionSearch`]), answered in the shape of
+    /// [`LLM_SCHEMA`].
+    Fixes,
+    /// Names and terms in a document ([`crate::glossary::GlossarySearch`]), answered in the
+    /// shape of [`crate::glossary::GLOSSARY_SCHEMA`].
+    Terms,
 }
 
 /// Work item: run the language model with these instructions on `prompt`, and answer with
-/// [`SuggestionSearch::submit_llm`].
+/// the search's `submit_llm` ([`SuggestionSearch::submit_llm`],
+/// [`crate::glossary::GlossarySearch::submit_llm`]).
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct LlmJob {
     pub job_id: u64,
     pub instructions: String,
     pub prompt: String,
+    /// The language of the text (hosts with instructions of their own choose by it).
+    pub language: SpokenLanguage,
+    /// What is asked: fixes or terms (hosts with guided generation choose the answer's shape
+    /// by it).
+    pub kind: LlmTask,
 }
 
 /// The host's answer to an [`LlmJob`].
@@ -174,8 +218,8 @@ struct Found {
 }
 
 /// How alike the words that differ sound ("de ziekte" → "de pest": "ziekte" and "pest"). Words
-/// that differ only in punctuation or spaces sound the same.
-fn sound_alike(old: &str, new: &str) -> f32 {
+/// that differ only in punctuation or spaces sound the same, by the sound key for `language`.
+fn sound_alike(old: &str, new: &str, language: SpokenLanguage) -> f32 {
     let a: Vec<&str> = old.split_whitespace().collect();
     let b: Vec<&str> = new.split_whitespace().collect();
     let same = |x: &&str, y: &&str| norm(x) == norm(y);
@@ -188,10 +232,10 @@ fn sound_alike(old: &str, new: &str) -> f32 {
         .count();
     let a = a[lead..a.len() - trail].join(" ");
     let b = b[lead..b.len() - trail].join(" ");
-    if vocabulary::sound(&a) == vocabulary::sound(&b) {
+    if vocabulary::sound_in(&a, language) == vocabulary::sound_in(&b, language) {
         return 1.0;
     }
-    vocabulary::similarity(&a, &b)
+    vocabulary::similarity_in(&a, &b, language)
 }
 
 fn bare(s: &str) -> &str {
@@ -214,6 +258,7 @@ pub struct SuggestionSearch {
     segment_start: Vec<usize>,
     pieces: Pieces,
     terms: Vec<Term>,
+    language: SpokenLanguage,
     blocks: HashMap<u64, Range<usize>>,
     pending: Vec<u64>,
     next_block: u64,
@@ -222,11 +267,21 @@ pub struct SuggestionSearch {
     verdicts: Vec<SuggestionVerdict>,
     jobs: Option<Vec<ScoreJob>>,
     scoring: HashMap<u64, Vec<usize>>,
+    /// The word-list suggestions the transcript has, where they are: kept, and no other
+    /// suggestion is made there.
+    word_list: Vec<(StoredSuggestion, Range<usize>)>,
 }
 
 impl SuggestionSearch {
-    /// `terms` are the recording's word lists; `pieces` the speech model's tokens.
-    pub fn new(transcript: Transcript, terms: Vec<Term>, pieces: Pieces) -> Self {
+    /// `terms` are the recording's word lists; `pieces` the speech model's tokens; `language`
+    /// the language spoken (the model's instructions, the sound key, the thresholds). The
+    /// transcript's word-list suggestions are kept.
+    pub fn new(
+        transcript: Transcript,
+        terms: Vec<Term>,
+        pieces: Pieces,
+        language: SpokenLanguage,
+    ) -> Self {
         let at = positions(&transcript);
         let words = transcript.words();
         let segment_of = at.iter().map(|p| p.0).collect();
@@ -237,6 +292,12 @@ impl SuggestionSearch {
             segment_start.push(n);
             n += seg.sentences.iter().map(|s| s.words.len()).sum::<usize>();
         }
+        let word_list = transcript
+            .suggestions
+            .iter()
+            .filter(|s| s.kind == SuggestionKind::WordList)
+            .filter_map(|s| Some((s.clone(), transcript.locate(&words, s)?)))
+            .collect();
         let mut s = SuggestionSearch {
             transcript,
             words,
@@ -245,6 +306,7 @@ impl SuggestionSearch {
             segment_start,
             pieces,
             terms,
+            language,
             blocks: HashMap::new(),
             pending: Vec::new(),
             next_block: 0,
@@ -253,6 +315,7 @@ impl SuggestionSearch {
             verdicts: Vec::new(),
             jobs: None,
             scoring: HashMap::new(),
+            word_list,
         };
         // Blocks of whole sentences.
         let mut from = 0;
@@ -281,14 +344,6 @@ impl SuggestionSearch {
     pub fn llm_jobs(&self) -> Vec<LlmJob> {
         let mut terms: Vec<&str> = self.terms.iter().map(|t| t.text.as_str()).collect();
         terms.truncate(MAX_TERMS);
-        let known = if terms.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "Woorden en namen die in deze opname voorkomen: {}.\n\n",
-                terms.join(", ")
-            )
-        };
         self.pending
             .iter()
             .map(|&id| {
@@ -299,8 +354,10 @@ impl SuggestionSearch {
                     .join(" ");
                 LlmJob {
                     job_id: id,
-                    instructions: INSTRUCTIONS.to_string(),
-                    prompt: format!("{known}Tekst:\n{text}"),
+                    instructions: language::suggestion_instructions(self.language).to_string(),
+                    prompt: language::suggestion_prompt(self.language, &terms, &text),
+                    language: self.language,
+                    kind: LlmTask::Fixes,
                 }
             })
             .collect()
@@ -393,7 +450,7 @@ impl SuggestionSearch {
             self.verdict(kind, old, new, None, "changes a number");
             return;
         }
-        if sound_alike(old, new) < MIN_SOUND {
+        if sound_alike(old, new, self.language) < min_sound(self.language) {
             self.verdict(kind, old, new, None, "does not sound alike");
             return;
         }
@@ -445,11 +502,8 @@ impl SuggestionSearch {
             inside[k] |= !self.starts_sentence[i];
         }
         // Spellings that sound alike, grouped (a "c" may also sound like "k" in a name).
-        let keys = |s: &str| {
-            let k1 = vocabulary::sound(s);
-            let k2 = vocabulary::sound(&s.to_lowercase().replace('c', "k"));
-            [k1, k2]
-        };
+        let lang = self.language;
+        let keys = |s: &str| language::name_keys(s, lang);
         let n = spellings.len();
         let mut group: Vec<usize> = (0..n).collect();
         fn root(g: &mut [usize], mut i: usize) -> usize {
@@ -561,10 +615,13 @@ impl SuggestionSearch {
             self.verdict(kind, &old, new, Some(range), "edited words");
             return;
         }
-        if self
-            .found
-            .iter()
-            .any(|f| f.first < range.end && range.start < f.first + f.count)
+        let overlaps =
+            |first: usize, count: usize| first < range.end && range.start < first + count;
+        if self.found.iter().any(|f| overlaps(f.first, f.count))
+            || self
+                .word_list
+                .iter()
+                .any(|(_, r)| overlaps(r.start, r.len()))
         {
             self.verdict(kind, &old, new, Some(range), "overlaps another");
             return;
@@ -654,13 +711,14 @@ impl SuggestionSearch {
         let Some(items) = self.scoring.get(&job_id).cloned() else {
             return;
         };
+        let min_gain = min_gain(self.language);
         for (i, answer) in items.into_iter().zip(scores) {
             let gain = vocabulary::gain(&self.found[i].candidate, answer);
             self.found[i].gain = gain;
             let v = self.found[i].verdict;
             self.verdicts[v].gain = gain;
             self.verdicts[v].verdict = match gain {
-                Some(g) if g > MIN_GAIN => "kept",
+                Some(g) if g > min_gain => "kept",
                 Some(_) => "audio disagrees",
                 // The host skips words the model finds implausible there (ParakeetScorer).
                 None => "implausible",
@@ -674,31 +732,37 @@ impl SuggestionSearch {
         self.verdicts.clone()
     }
 
-    /// The transcript with this search's suggestions, replacing any earlier ones.
+    /// The transcript with this search's suggestions, replacing earlier ones of the language
+    /// model and the names. The word-list suggestions that still apply are kept (this search
+    /// made none where they are, see `propose`), and the new ones are numbered after them.
     pub fn result(&self) -> Transcript {
         let mut t = self.transcript.clone();
+        let min_gain = min_gain(self.language);
         let mut kept: Vec<&Found> = self
             .found
             .iter()
-            .filter(|f| f.gain.is_some_and(|g| g > MIN_GAIN))
+            .filter(|f| f.gain.is_some_and(|g| g > min_gain))
             .collect();
         kept.sort_by_key(|f| f.first);
-        t.suggestions = kept
-            .iter()
-            .enumerate()
-            .map(|(n, f)| StoredSuggestion {
-                id: n as u32 + 1,
+        let retained: Vec<StoredSuggestion> =
+            self.word_list.iter().map(|(s, _)| s.clone()).collect();
+        let next = retained.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+        t.suggestions = retained;
+        t.suggestions
+            .extend(kept.iter().enumerate().map(|(n, f)| StoredSuggestion {
+                id: next + n as u32,
                 start: self.words[f.first].start,
                 old_text: text(&self.words[f.first..f.first + f.count]),
                 new_text: f.new_text.clone(),
                 kind: f.kind,
-            })
-            .collect();
+                source: None,
+            }));
+        t.suggestions.sort_by(|a, b| a.start.total_cmp(&b.start));
         t
     }
 }
 
-fn text(words: &[Word]) -> String {
+pub(crate) fn text(words: &[Word]) -> String {
     words
         .iter()
         .map(|w| w.text.as_str())
@@ -708,7 +772,7 @@ fn text(words: &[Word]) -> String {
 
 impl Transcript {
     /// Where a stored suggestion's words are now, if they are still there and not edited.
-    fn locate(&self, words: &[Word], s: &StoredSuggestion) -> Option<Range<usize>> {
+    pub(crate) fn locate(&self, words: &[Word], s: &StoredSuggestion) -> Option<Range<usize>> {
         let n = s.old_text.split_whitespace().count();
         let i = words
             .iter()
@@ -738,6 +802,7 @@ impl Transcript {
                     before: text(&words[r.start.saturating_sub(CONTEXT_WORDS)..r.start]),
                     after: text(&words[r.end..(r.end + CONTEXT_WORDS).min(words.len())]),
                     kind: s.kind,
+                    source: s.source.clone(),
                 })
             })
             .collect()
@@ -753,6 +818,71 @@ impl Transcript {
         self.suggestions.retain(|x| x.id != id);
         self.prune_suggestions();
         true
+    }
+
+    /// Takes over every suggestion of `kind` that still applies, in time order ("Alles
+    /// overnemen uit woordenlijsten" for [`SuggestionKind::WordList`]); returns how many.
+    pub fn accept_suggestions(&mut self, kind: SuggestionKind) -> u32 {
+        let ids: Vec<u32> = self
+            .suggestions()
+            .iter()
+            .filter(|s| s.kind == kind)
+            .map(|s| s.id)
+            .collect();
+        ids.into_iter()
+            .filter(|&id| self.accept_suggestion(id))
+            .count() as u32
+    }
+
+    /// For each text: whether it is written in the transcript (ADR 0010, the words a recording
+    /// spoke). Its words have to be there in a row, as written (punctuation around words left
+    /// out); at the start of a sentence the first may have a capital ("bruidsschat" is in
+    /// "Bruidsschat."), but a capital is never dropped ("Leiden" is not the verb "leiden").
+    /// A sentence starts after terminal punctuation, as for the word lists' capitals: a
+    /// sentence split where a speaker's words start ([`Self::give_words`]) does not start one.
+    pub fn contains_terms(&self, texts: &[String]) -> Vec<bool> {
+        let mut tokens: Vec<(String, bool)> = Vec::new();
+        let mut starts = true;
+        for w in self.words() {
+            let word = spelling(&w.text);
+            if word.is_empty() {
+                // Punctuation on its own ("—", or a "." the model wrote apart).
+                starts = starts || ends_sentence(&w.text);
+                continue;
+            }
+            // A word with a space in it (rare) counts as its parts.
+            for part in word.split_whitespace() {
+                tokens.push((part.to_string(), starts));
+                starts = false;
+            }
+            starts = ends_sentence(&w.text);
+        }
+        let capitalized = |s: &str| -> String {
+            let mut chars = s.chars();
+            match chars.next() {
+                Some(c) => c.to_uppercase().chain(chars).collect(),
+                None => String::new(),
+            }
+        };
+        texts
+            .iter()
+            .map(|text| {
+                let words: Vec<String> = spelling(text)
+                    .split_whitespace()
+                    .map(String::from)
+                    .collect();
+                let Some(head) = words.first() else {
+                    return false;
+                };
+                let upper = capitalized(head);
+                let n = words.len();
+                (0..tokens.len().saturating_sub(n - 1)).any(|i| {
+                    let (first, starts) = &tokens[i];
+                    (first == head || (*starts && *first == upper))
+                        && (1..n).all(|k| tokens[i + k].0 == words[k])
+                })
+            })
+            .collect()
     }
 
     /// Forgets suggestion `id`, and does not make it again.
@@ -822,6 +952,11 @@ mod tests {
         Pieces::new(&list)
     }
 
+    /// A Dutch search.
+    fn search(t: Transcript, terms: Vec<Term>) -> SuggestionSearch {
+        SuggestionSearch::new(t, terms, pieces(), SpokenLanguage::Nl)
+    }
+
     /// Runs a search with the model answering `answers` per block in turn, and the audio
     /// favoring the new words unless `prefer_written`.
     fn run(s: &mut SuggestionSearch, answers: &[&str], prefer_written: bool) {
@@ -858,7 +993,7 @@ mod tests {
             text: "FluidAudio".into(),
             alternatives: vec![],
         }];
-        let s = SuggestionSearch::new(t, terms, pieces());
+        let s = search(t, terms);
         let jobs = s.llm_jobs();
         assert_eq!(jobs.len(), 1);
         assert!(jobs[0].prompt.contains("FluidAudio"));
@@ -866,9 +1001,17 @@ mod tests {
     }
 
     #[test]
+    fn suggestion_jobs_are_fixes() {
+        let t = transcript(&["de deadline van maar.", "dat klopt."]);
+        let jobs = search(t, vec![]).llm_jobs();
+        assert!(!jobs.is_empty());
+        assert!(jobs.iter().all(|j| j.kind == LlmTask::Fixes));
+    }
+
+    #[test]
     fn a_model_fix_the_audio_agrees_with_is_kept() {
         let t = transcript(&["de deadline van maar.", "dat klopt."]);
-        let mut s = SuggestionSearch::new(t, vec![], pieces());
+        let mut s = search(t, vec![]);
         run(
             &mut s,
             &[r#"{"fixes":[{"old":"van maar","new":"van maart"}]}"#],
@@ -889,7 +1032,7 @@ mod tests {
     #[test]
     fn a_model_fix_the_audio_disagrees_with_is_dropped() {
         let t = transcript(&["de deadline van maar."]);
-        let mut s = SuggestionSearch::new(t, vec![], pieces());
+        let mut s = search(t, vec![]);
         run(
             &mut s,
             &[r#"{"fixes":[{"old":"maar","new":"maart"}]}"#],
@@ -907,7 +1050,7 @@ mod tests {
             "hij ging naar huis.",
             "er waren 53 mensen.",
         ]);
-        let mut s = SuggestionSearch::new(t, vec![], pieces());
+        let mut s = search(t, vec![]);
         let answer = r#"{"fixes":[
             {"old":"van maar","new":"van maart"},
             {"old":"huis","new":"huis"},
@@ -941,10 +1084,10 @@ mod tests {
     #[test]
     fn broken_json_and_refusals_suggest_nothing() {
         let t = transcript(&["de deadline van maar."]);
-        let mut s = SuggestionSearch::new(t.clone(), vec![], pieces());
+        let mut s = search(t.clone(), vec![]);
         run(&mut s, &["{not json"], false);
         assert!(s.result().suggestions.is_empty());
-        let mut s = SuggestionSearch::new(t, vec![], pieces());
+        let mut s = search(t, vec![]);
         let job = s.llm_jobs()[0].job_id;
         s.submit_llm(job, LlmAnswer::Failed);
         assert!(s.llm_jobs().is_empty() && s.score_jobs().is_empty());
@@ -957,7 +1100,7 @@ mod tests {
             .collect();
         let refs: Vec<&str> = sentences.iter().map(|s| s.as_str()).collect();
         let t = transcript(&refs);
-        let mut s = SuggestionSearch::new(t, vec![], pieces());
+        let mut s = search(t, vec![]);
         let job = s.llm_jobs()[0].clone();
         s.submit_llm(job.job_id, LlmAnswer::TooLong);
         let halves = s.llm_jobs();
@@ -971,7 +1114,7 @@ mod tests {
     fn edited_words_are_never_suggested() {
         let mut t = transcript(&["de deadline van maar.", "dat klopt."]);
         t.edit_words(3, 1, "maar.");
-        let mut s = SuggestionSearch::new(t, vec![], pieces());
+        let mut s = search(t, vec![]);
         run(
             &mut s,
             &[r#"{"fixes":[{"old":"maar","new":"maart"}]}"#],
@@ -989,13 +1132,36 @@ mod tests {
             "en Cees bleef thuis.",
             "dus Cees ging niet.",
         ]);
-        let mut s = SuggestionSearch::new(t, vec![], pieces());
+        let mut s = search(t, vec![]);
         run(&mut s, &[], false);
         let found = s.result().suggestions();
         assert_eq!(found.len(), 1, "{:?}", s.verdicts());
         assert_eq!(
             (found[0].old_text.as_str(), found[0].new_text.as_str()),
             ("Kees", "Cees")
+        );
+        assert_eq!(found[0].kind, SuggestionKind::Spelling);
+    }
+
+    #[test]
+    fn english_names_are_grouped_by_the_english_key() {
+        // "Rite" and "Wright" sound alike in English only.
+        let t = transcript(&[
+            "then Rite said he came.",
+            "but Wright did not know.",
+            "and Wright stayed home.",
+            "so Wright did not go.",
+        ]);
+        let mut s = search(t.clone(), vec![]);
+        run(&mut s, &[], false);
+        assert!(s.result().suggestions.is_empty(), "{:?}", s.verdicts());
+        let mut s = SuggestionSearch::new(t, vec![], pieces(), SpokenLanguage::En);
+        run(&mut s, &[], false);
+        let found = s.result().suggestions();
+        assert_eq!(found.len(), 1, "{:?}", s.verdicts());
+        assert_eq!(
+            (found[0].old_text.as_str(), found[0].new_text.as_str()),
+            ("Rite", "Wright")
         );
         assert_eq!(found[0].kind, SuggestionKind::Spelling);
     }
@@ -1011,7 +1177,7 @@ mod tests {
             text: "Kees".into(),
             alternatives: vec![],
         }];
-        let mut s = SuggestionSearch::new(transcript(&sentences), terms, pieces());
+        let mut s = search(transcript(&sentences), terms);
         run(&mut s, &[], false);
         let found = s.result().suggestions();
         let new: Vec<&str> = found.iter().map(|f| f.new_text.as_str()).collect();
@@ -1019,7 +1185,7 @@ mod tests {
 
         let mut t = transcript(&sentences);
         t.edit_words(2, 1, "Kees");
-        let mut s = SuggestionSearch::new(t, vec![], pieces());
+        let mut s = search(t, vec![]);
         run(&mut s, &[], false);
         assert_eq!(s.result().suggestions().len(), 2);
     }
@@ -1027,7 +1193,7 @@ mod tests {
     #[test]
     fn names_without_a_clear_majority_are_left_alone() {
         let t = transcript(&["toen zei Kees dat hij kwam.", "maar Cees wist het niet."]);
-        let mut s = SuggestionSearch::new(t, vec![], pieces());
+        let mut s = search(t, vec![]);
         run(&mut s, &[], false);
         assert!(s.result().suggestions.is_empty());
     }
@@ -1035,7 +1201,7 @@ mod tests {
     #[test]
     fn suggestions_are_stored_taken_over_and_dismissed() {
         let t = transcript(&["de deadline van maar.", "het huis is grood.", "dat klopt."]);
-        let mut s = SuggestionSearch::new(t.clone(), vec![], pieces());
+        let mut s = search(t.clone(), vec![]);
         run(
             &mut s,
             &[r#"{"fixes":[{"old":"van maar","new":"van maart"},{"old":"grood","new":"groot"}]}"#],
@@ -1063,7 +1229,7 @@ mod tests {
         assert!(!t.accept_suggestion(ids[1]));
 
         // A dismissed suggestion is not made again.
-        let mut s = SuggestionSearch::new(t.clone(), vec![], pieces());
+        let mut s = search(t.clone(), vec![]);
         run(
             &mut s,
             &[r#"{"fixes":[{"old":"grood","new":"groot"}]}"#],
@@ -1076,7 +1242,7 @@ mod tests {
     #[test]
     fn a_persons_fix_resolves_the_suggestions_it_touches() {
         let t = transcript(&["de deadline van maar.", "het huis is grood.", "dat klopt."]);
-        let mut s = SuggestionSearch::new(t, vec![], pieces());
+        let mut s = search(t, vec![]);
         run(
             &mut s,
             &[r#"{"fixes":[{"old":"van maar","new":"van maart"},{"old":"grood","new":"groot"}]}"#],
@@ -1103,5 +1269,123 @@ mod tests {
         let t = transcript(&["dat klopt."]);
         let json = t.to_json();
         assert!(!json.contains("suggestions") && !json.contains("dismissed"));
+        // Nor does a suggestion without a source (all but the word lists').
+        let t = transcript(&["de deadline van maar.", "dat klopt."]);
+        let mut s = search(t, vec![]);
+        run(
+            &mut s,
+            &[r#"{"fixes":[{"old":"van maar","new":"van maart"}]}"#],
+            false,
+        );
+        let json = s.result().to_json();
+        assert!(json.contains("suggestions") && !json.contains("source"));
+        assert!(json.contains("\"schema_version\": 2"));
+    }
+
+    /// A word-list suggestion, as `WordListSearch` stores it, for word `i` of `t`.
+    fn word_list(t: &Transcript, id: u32, i: usize, new: &str) -> StoredSuggestion {
+        let w = &t.words()[i];
+        StoredSuggestion {
+            id,
+            start: w.start,
+            old_text: w.text.clone(),
+            new_text: new.into(),
+            kind: SuggestionKind::WordList,
+            source: Some("recording".into()),
+        }
+    }
+
+    #[test]
+    fn word_list_suggestions_survive_a_new_suggestion_search() {
+        let mut t = transcript(&["de deadline van maar.", "het huis is grood.", "dat klopt."]);
+        // Word 7 is "grood.".
+        t.suggestions = vec![word_list(&t, 3, 7, "groot.")];
+        let mut s = search(t, vec![]);
+        run(
+            &mut s,
+            &[r#"{"fixes":[{"old":"van maar","new":"van maart"},{"old":"grood","new":"grote"}]}"#],
+            false,
+        );
+        // The model's fix where the word list has one already is not made.
+        assert_eq!(verdict(&s, "grood"), "overlaps another");
+        let t = s.result();
+        let found: Vec<(u32, &str, SuggestionKind)> = t
+            .suggestions
+            .iter()
+            .map(|s| (s.id, s.new_text.as_str(), s.kind))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (4, "van maart.", SuggestionKind::Model),
+                (3, "groot.", SuggestionKind::WordList)
+            ]
+        );
+        assert_eq!(t.suggestions()[1].source.as_deref(), Some("recording"));
+        // A word-list suggestion that no longer applies is not kept.
+        let mut t = t;
+        t.segments[1].sentences[0].words[3].text = "groot.".into();
+        let mut s = search(t, vec![]);
+        run(&mut s, &[], false);
+        assert!(s.result().suggestions.is_empty());
+    }
+
+    #[test]
+    fn all_word_list_suggestions_are_taken_over_at_once() {
+        let t = transcript(&[
+            "de deadline van maar.",
+            "het huis is grood.",
+            "en Kees ook.",
+        ]);
+        let mut s = search(t, vec![]);
+        run(
+            &mut s,
+            &[r#"{"fixes":[{"old":"van maar","new":"van maart"}]}"#],
+            false,
+        );
+        let mut t = s.result();
+        let mut more = vec![word_list(&t, 10, 7, "groot."), word_list(&t, 11, 9, "Cees")];
+        t.suggestions.append(&mut more);
+        assert_eq!(t.accept_suggestions(SuggestionKind::WordList), 2);
+        let words = t.words();
+        assert_eq!((words[7].text.as_str(), words[7].edited), ("groot.", true));
+        assert_eq!((words[9].text.as_str(), words[9].edited), ("Cees", true));
+        // The language model's suggestion stays.
+        let left = t.suggestions();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].kind, SuggestionKind::Model);
+        assert!(!words[3].edited);
+        assert_eq!(t.accept_suggestions(SuggestionKind::WordList), 0);
+        assert_eq!(t.accept_suggestions(SuggestionKind::Model), 1);
+        assert!(t.suggestions.is_empty());
+    }
+
+    #[test]
+    fn english_suggestions_are_asked_in_english() {
+        let t = transcript(&["the deadline is in March.", "that is right."]);
+        let terms = vec![Term {
+            text: "FluidAudio".into(),
+            alternatives: vec![],
+        }];
+        let s = SuggestionSearch::new(t.clone(), terms, pieces(), SpokenLanguage::En);
+        let jobs = s.llm_jobs();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].language, SpokenLanguage::En);
+        assert!(jobs[0]
+            .instructions
+            .starts_with("You are checking an English text"));
+        assert_eq!(
+            jobs[0].prompt,
+            "Words and names that occur in this recording: FluidAudio.\n\n\
+             Text:\nthe deadline is in March. that is right."
+        );
+        // Dutch, as before.
+        let s = search(t, vec![]);
+        let jobs = s.llm_jobs();
+        assert_eq!(jobs[0].language, SpokenLanguage::Nl);
+        assert!(jobs[0]
+            .instructions
+            .starts_with("Je controleert een Nederlandse tekst"));
+        assert!(jobs[0].prompt.starts_with("Tekst:\nthe deadline"));
     }
 }

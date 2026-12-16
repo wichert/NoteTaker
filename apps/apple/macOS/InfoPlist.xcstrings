@@ -49,6 +49,22 @@
           }
         }
       }
+    },
+    "NSCalendarsFullAccessUsageDescription": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notulist leest de titel, de beschrijving en de deelnemers van de afspraak die nu bezig is, zodat hun namen goed worden geschreven. Alleen als je dit aanzet bij Instellingen. Alles blijft op deze Mac."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note Taker reads the title, description and attendees of the meeting happening now, so their names are written right. Only when you turn this on in Settings. Everything stays on this Mac."
+          }
+        }
+      }
     }
   }
 }

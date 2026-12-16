@@ -23,12 +23,14 @@ public struct CorrectionSearch: Sendable {
 
 public enum Corrections {
     /// Searches `transcript` for other places the fix `edit` may apply to. `audio` is the
-    /// recording's 16 kHz audio (`RecordingStore.analysisURL`).
+    /// recording's 16 kHz audio (`RecordingStore.analysisURL`); `language` is the language
+    /// spoken, whose sound key decides what sounds like the fix.
     public static func search(
         _ transcript: Transcript, edit: Edit, audio: any AudioSource, asr: any AsrEngine,
-        boost: Float = correctionBoost()
+        boost: Float = correctionBoost(), language: SpokenLanguage = .nl
     ) async throws -> CorrectionSearch {
-        let correction = SttCorrection(transcript: transcript, edit: edit, pieces: asr.tokenPieces, boost: boost)
+        let correction = SttCorrection(
+            transcript: transcript, edit: edit, pieces: asr.tokenPieces, boost: boost, language: language)
         for job in correction.jobs() {
             try Task.checkCancellation()
             let samples = try audio.read(Int(job.audio.startSample)..<Int(job.audio.endSample))

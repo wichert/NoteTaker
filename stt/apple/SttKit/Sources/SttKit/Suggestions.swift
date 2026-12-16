@@ -15,19 +15,21 @@ public enum Suggestions {
     /// Looks for words `transcript` probably got wrong: asks `model` about each block of text
     /// (the core validates its answers), adds names written two ways, and checks each against
     /// the recording's 16 kHz `audio` with `asr`'s scorer. `terms` are the recording's word
-    /// lists.
+    /// lists; `language` is the language spoken. The model is asked only if it supports that
+    /// language. Word-list suggestions already there are kept (ADR 0010).
     public static func find(
         _ transcript: Transcript, terms: [Term], audio: any AudioSource, asr: any AsrEngine,
-        model: any LanguageModel
+        model: any LanguageModel, language: SpokenLanguage = .nl
     ) async throws -> SuggestionResult {
-        let search = SttSuggestionSearch(transcript: transcript, terms: terms, pieces: asr.tokenPieces)
+        let search = SttSuggestionSearch(
+            transcript: transcript, terms: terms, pieces: asr.tokenPieces, language: language)
         let clock = ContinuousClock()
         var modelTime = Duration.zero
         var scoringTime = Duration.zero
         while let job = search.llmJobs().first {
             try Task.checkCancellation()
             let start = clock.now
-            let answer = model.isAvailable ? await model.answer(job) : .failed
+            let answer = model.isAvailable(for: language) ? await model.answer(job) : .failed
             modelTime += clock.now - start
             search.submitLlm(jobId: job.jobId, answer: answer)
         }
@@ -58,5 +60,17 @@ public enum Suggestions {
     /// Ignores suggestion `id`; it is not made again.
     public static func dismiss(_ transcript: Transcript, id: UInt32) -> Transcript {
         transcriptDismissSuggestion(transcript: transcript, id: id)
+    }
+
+    /// Takes over every suggestion of `kind` that still applies ("Alles overnemen uit
+    /// woordenlijsten" takes `.wordList` only).
+    public static func acceptAll(_ transcript: Transcript, kind: SuggestionKind) -> Transcript {
+        transcriptAcceptSuggestions(transcript: transcript, kind: kind)
+    }
+
+    /// For each word: whether it is written in the transcript, as written (its first letter may
+    /// be a capital at a sentence start).
+    public static func written(_ words: [String], in transcript: Transcript) -> [Bool] {
+        transcriptContainsTerms(transcript: transcript, texts: words)
     }
 }

@@ -38,12 +38,44 @@
 //   apple-eval suggest --dir DIR --out O.json [--vocabulary FILE] [--limit-words N] [--models DIR]
 //       Suggestions (M6): the language model and the name check on the transcript `concat --keep
 //       DIR` left, each proposal checked against the audio. Output: every proposal with its
-//       verdict and gain, the suggestions kept, and timings. eval/suggest.py scores it.
+//       verdict and gain (kind model, spelling or word_list), the suggestions kept, and timings.
+//       eval/suggest.py scores it. Needs Apple Intelligence with the --language.
+//   apple-eval terms FILE... [--model | --model-only] [--language nl|en] [--out LIST.txt]
+//                  [--json SUMMARY.json] [--text DIR] [--models DIR]
+//       Words from documents (ADR 0010): each file read as the app reads a document
+//       (DocumentText), then the core's rules (Glossary.rules), with --model also the on-device
+//       model (Glossary.find; exits if it does not run here for the --language). The files'
+//       words are merged and ranked as the app does (Glossary.merge, at most 300); with
+//       --model-only, only the words the model found beyond the rules. --out writes
+//       them as a word list (a `# <file>` comment per file, then one term per line); --json per
+//       file the words per reason, how many the model added, its verdicts, and the seconds for
+//       reading, rules and model. --text DIR (evaluation only; the app never stores a
+//       document's text) writes each document's text as DIR/<file name>.txt, for
+//       `eval/vocab.py coverage`. The token pieces come from the speech model in --models.
 // --keep DIR (concat): also writes DIR/transcript.json, DIR/audio-16k.f32 and
 //     DIR/utterances.json (each utterance's start and end in the joined audio, and its reference).
-// --vocabulary FILE (concat, fleurs, live, suggest): a word list, one term per line, alternatives after `|`.
+// --vocabulary FILE (concat, fleurs, live, resume, suggest): a word list, one term per line,
+//     alternatives after `|`. The concat, fleurs and live summaries then report
+//     `candidates_capped`: scoring jobs that reached the most candidates an utterance gets
+//     (`wordListMaxCandidates()`), where a long list may have lost some.
+//     resume: the list is given to the reopened recording (`LiveRecording.open(vocabulary:)`),
+//     as the app does when a change was lost in a crash, and then looked for as `live
+//     --vocabulary-at` does; only a list with words the recording's `applied` lacks. The summary's
+//     `journal_list_terms` is how many words the journal already had (a list given before the
+//     crash); `vocabulary_at_s` is when this run gave the list.
+// --vocabulary-at S (live, resume; with --vocabulary): the recording starts with no list, and
+//     the list is given once S seconds of audio are recorded (`LiveRecording.setVocabulary`),
+//     as a person adding words during a meeting. After Stop, the words are looked for in what
+//     came before (`WordListSearches`, as the app does). The summary adds `vocabulary_at_s`,
+//     `midway_terms` (each word's first segment), `word_list_suggestions` (old, new, start,
+//     source), and ref/hyp split at the first segment that had the list: `ref_before`,
+//     `hyp_before`, `ref_after`, `hyp_after` (`vocab.py hits --part before|after`).
 // --vocabulary-boost B (concat, fleurs, live, correct): how much worse a term may score and still be
 //     written (default 4).
+// --language nl|en (concat, fleurs, live, resume, correct, suggest, terms): the language spoken
+//     (default nl): the core's sound key, instructions and thresholds, the searches' language,
+//     and a `live` recording's language. resume uses the recording's own language (a different
+//     --language is refused).
 // --models: the app's support folder (default ~/Library/Application Support/Note Taker).
 import AVFoundation
 import Foundation
@@ -55,6 +87,57 @@ func arg(_ name: String) -> String? {
 }
 
 func log(_ s: String) { FileHandle.standardError.write(Data((s + "\n").utf8)) }
+
+/// `--language nl|en`; Dutch when not given.
+func spokenLanguage() -> SpokenLanguage {
+    switch arg("--language") {
+    case nil, "nl": return .nl
+    case "en": return .en
+    case let other?:
+        log("--language: nl or en, not \(other)")
+        exit(2)
+    }
+}
+
+/// For messages: "Dutch" or "English".
+func name(of language: SpokenLanguage) -> String {
+    switch language {
+    case .nl: "Dutch"
+    case .en: "English"
+    }
+}
+
+/// A word list from `--vocabulary FILE`; empty without one.
+func vocabulary() throws -> [WordListTerm] {
+    try arg("--vocabulary").map { WordList.parse(text: try String(contentsOfFile: $0, encoding: .utf8)) } ?? []
+}
+
+/// A word list given while recording (`--vocabulary-at`), or when a recording is reopened
+/// (`resume --vocabulary`, `at` nil).
+struct VocabularyChange: Sendable {
+    let at: Double?
+    let terms: [WordListTerm]
+}
+
+/// Counts the scoring jobs that reached the most candidates an utterance gets, as
+/// `SessionHost.Stats.scoringCapped` does, for `concat`: an import reports no stats.
+final class CappedScoring: AsrEngine, @unchecked Sendable {
+    private let base: any AsrEngine
+    private let lock = NSLock()
+    private var count = 0
+
+    init(_ base: any AsrEngine) { self.base = base }
+
+    var capped: Int { lock.withLock { count } }
+    var tokenPieces: [String] { base.tokenPieces }
+
+    func transcribe(_ samples: [Float]) async throws -> AsrResult { try await base.transcribe(samples) }
+
+    func score(_ job: ScoreJob, audio: [Float]) async throws -> [[SequenceScores]] {
+        if job.candidates.count >= Int(wordListMaxCandidates()) { lock.withLock { count += 1 } }
+        return try await base.score(job, audio: audio)
+    }
+}
 
 func json(_ obj: Any) throws -> String {
     String(decoding: try JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
@@ -309,22 +392,34 @@ struct Report: Sendable {
 }
 
 /// "Records" `samples` into `live` at `speed`, reporting as it goes, then finishes the recording.
+/// With a `change`, the word list is given at its time (or was given when `live` was opened),
+/// and after Stop its words are looked for in what came before, as the app does. `bounds` are
+/// the utterances' start and end in the whole audio (`concatenateWithBounds`).
 func record(
     _ samples: ArraySlice<Float>, into live: LiveRecording, store: RecordingStore, speed: Double, killAfter: Double?,
-    reportEvery: Double, rows: [Row], extra: [String: Any], out: String, engines: Engines, suggest: Bool = false
+    reportEvery: Double, rows: [Row], bounds: [(Double, Double)] = [], extra: [String: Any], out: String,
+    engines: Engines, suggest: Bool = false, change: VocabularyChange? = nil, boost: Float? = nil
 ) async throws {
     let capture = FakeAudioCapture(samples: Array(samples), speed: speed)
     let stream = try capture.start()
-    let target = await live.status.duration + Double(samples.count) / 16_000
+    let opened = await live.status.duration
+    let target = opened + Double(samples.count) / 16_000
     let start = Date()
-    let monitor = Task { () -> [Report] in
+    let monitor = Task { () -> (reports: [Report], changedAt: Double?) in
         var reports: [Report] = []
         var next = reportEvery
+        // A list given when the recording was opened counts from there.
+        var changedAt: Double? = change != nil && change?.at == nil ? opened : nil
         for await event in live.events {
             guard case .status(let s) = event else { continue }
             if let killAfter, s.duration >= killAfter {
                 log(String(format: "killing myself at %.1f s recorded", s.duration))
                 kill(getpid(), SIGKILL)
+            }
+            if let change, let at = change.at, changedAt == nil, s.duration >= at {
+                changedAt = s.duration
+                await live.setVocabulary(change.terms)
+                log(String(format: "word list of %d terms given at %.1f s recorded", change.terms.count, s.duration))
             }
             if s.duration >= next {
                 next += reportEvery
@@ -337,7 +432,7 @@ func record(
             }
             if s.duration >= target - 0.01 { capture.stop() }
         }
-        return reports
+        return (reports, changedAt)
     }
     var diskFull = false
     do {
@@ -353,7 +448,7 @@ func record(
     let done = try await live.finish()
     let finishCpu = cpuSeconds() - cpuAtStop
     let finishWall = Date().timeIntervalSince(stopped)
-    let reports = await monitor.value
+    let (reports, changedAt) = await monitor.value
     let stats = await live.stats()
     let maxBacklog = await live.maxBacklog
     guard let transcript = try await store.transcript(for: done.id) else { exit(1) }
@@ -367,7 +462,13 @@ func record(
         "peak_footprint_mb": footprintMB().peak, "peak_rss_mb": reports.map(\.rss).max() ?? 0,
         "final_segments": transcript.segments.count, "words": done.wordCount,
         "ref": rows.map(\.ref).joined(separator: " "), "hyp": text(transcript),
+        "language": done.spokenLanguage.code, "candidates_capped": stats.scoringCapped,
     ]
+    if let change {
+        summary.merge(try await lookForChangedWords(
+            change, changedAt: changedAt, recording: done, transcript: transcript, store: store, asr: engines.asr,
+            boost: boost, rows: rows, bounds: bounds)) { _, new in new }
+    }
     if suggest {
         // The pass the app runs after Stop, with the on-device language model (its own process:
         // measured as the Mac's memory in use, sampled while it runs).
@@ -383,7 +484,8 @@ func record(
         let audio = try MappedAudioFile(url: store.analysisURL(for: done.id))
         let t0 = Date(), c0 = cpuSeconds()
         let found = try await Suggestions.find(
-            transcript, terms: [], audio: audio, asr: engines.asr, model: FoundationLanguageModel())
+            transcript, terms: [], audio: audio, asr: engines.asr, model: FoundationLanguageModel(),
+            language: done.spokenLanguage)
         sampling.cancel()
         let peak = await sampling.value
         summary["suggest"] = [
@@ -402,35 +504,113 @@ func record(
                done.duration / 60, maxBacklog, stats.liveJobs, stats.skippedLiveJobs, Date().timeIntervalSince(stopped)))
 }
 
+/// After a recording whose word list was given midway: its words looked for in what came before
+/// (as the app does after Stop), and the reference and transcript split where the list was first
+/// used, so `vocab.py hits --part before|after` can score each part.
+func lookForChangedWords(
+    _ change: VocabularyChange, changedAt: Double?, recording: Recording, transcript: Transcript,
+    store: RecordingStore, asr: any AsrEngine, boost: Float?, rows: [Row], bounds: [(Double, Double)]
+) async throws -> [String: Any] {
+    let midway = recording.midway ?? []
+    let terms = WordListSearches.terms(
+        merged: change.terms, applied: recording.applied ?? [], midway: midway, source: { _ in .recording })
+    let clock = Date()
+    let found = try await WordListSearches.find(
+        transcript, terms: terms, language: recording.spokenLanguage,
+        audio: try MappedAudioFile(url: store.analysisURL(for: recording.id)), asr: asr,
+        boost: boost ?? defaultConfig().vocabularyBoost)
+    let searchS = Date().timeIntervalSince(clock)
+    var out: [String: Any] = [
+        "word_list_terms": change.terms.count, "word_list_search_s": searchS, "word_list_found": found.found,
+        "midway_terms": midway.map {
+            ["text": $0.text, "alternatives": $0.alternatives, "from_segment": Int($0.fromSegment)] as [String: Any]
+        },
+        "word_list_suggestions": Suggestions.list(found.transcript).filter { $0.kind == .wordList }.map {
+            ["old": $0.oldText, "new": $0.newText, "start": $0.start, "source": $0.source ?? ""] as [String: Any]
+        },
+    ]
+    if let changedAt { out["vocabulary_at_s"] = changedAt }
+    log(String(format: "%d midway words; the word-list search made %d suggestions in %.1f s",
+               midway.count, found.found, searchS))
+
+    // The first segment that had the list: the midway words' (all given at once). Without one,
+    // the list came before the first segment (all after), or never (all before).
+    let segments = transcript.segments.sorted { $0.start < $1.start }
+    let first: UInt64? = midway.map(\.fromSegment).min() ?? (changedAt == nil ? nil : 0)
+    let after = first.map { f in segments.filter { $0.id >= f } } ?? []
+    let before = first.map { f in segments.filter { $0.id < f } } ?? segments
+    let split = after.first?.start ?? .infinity
+    let isBefore = zip(rows, bounds).map { $1.0 + ($1.1 - $1.0) / 2 < split }
+    func words(_ segs: [Segment]) -> String { segs.flatMap(\.sentences).map(\.text).joined(separator: " ") }
+    func refs(_ keep: Bool) -> String {
+        zip(rows, isBefore).filter { $0.1 == keep }.map(\.0.ref).joined(separator: " ")
+    }
+    if split.isFinite { out["split_s"] = split }
+    out["ref_before"] = refs(true)
+    out["hyp_before"] = words(before)
+    out["ref_after"] = refs(false)
+    out["hyp_after"] = words(after)
+    return out
+}
+
 @main
 struct AppleEval {
     static func main() async throws {
         let mode = CommandLine.arguments.dropFirst().first ?? ""
+        let language = spokenLanguage()
         if mode == "correct" {
             guard let dir = arg("--dir"), let tasks = arg("--tasks"), let out = arg("--out") else {
-                log("usage: apple-eval correct --dir DIR --tasks T.json --out O.json [--models DIR]")
+                log("usage: apple-eval correct --dir DIR --tasks T.json --out O.json [--language nl|en] [--models DIR]")
                 exit(2)
             }
             let base = arg("--models").map { URL(fileURLWithPath: $0) } ?? SpeechModels.defaultBaseDirectory
             let engines = try await SpeechModels(baseDirectory: base).load { _ in }
             try await correct(
                 dir: URL(fileURLWithPath: dir), tasks: URL(fileURLWithPath: tasks), out: out, asr: engines.asr,
-                boost: arg("--vocabulary-boost").flatMap(Float.init) ?? correctionBoost())
+                boost: arg("--vocabulary-boost").flatMap(Float.init) ?? correctionBoost(), language: language)
             return
         }
         if mode == "suggest" {
             guard let dir = arg("--dir"), let out = arg("--out") else {
-                log("usage: apple-eval suggest --dir DIR --out O.json [--vocabulary FILE] [--limit-words N] [--models DIR]")
+                log("usage: apple-eval suggest --dir DIR --out O.json [--vocabulary FILE] [--limit-words N] [--language nl|en] [--models DIR]")
                 exit(2)
             }
             let base = arg("--models").map { URL(fileURLWithPath: $0) } ?? SpeechModels.defaultBaseDirectory
             let engines = try await SpeechModels(baseDirectory: base).load { _ in }
-            let terms = try arg("--vocabulary").map {
-                WordList.parse(text: try String(contentsOfFile: $0, encoding: .utf8)).map(\.term)
-            } ?? []
             try await suggest(
-                dir: URL(fileURLWithPath: dir), out: out, terms: terms, asr: engines.asr,
-                limitWords: arg("--limit-words").flatMap(Int.init))
+                dir: URL(fileURLWithPath: dir), out: out, terms: try vocabulary().map(\.term), asr: engines.asr,
+                limitWords: arg("--limit-words").flatMap(Int.init), language: language)
+            return
+        }
+        if mode == "terms" {
+            // The files: every argument after the mode that is not a flag or a flag's value.
+            let valued: Set<String> = ["--language", "--out", "--json", "--text", "--models"]
+            var files: [URL] = []
+            var rest = CommandLine.arguments.dropFirst(2)
+            while let a = rest.popFirst() {
+                if valued.contains(a) {
+                    _ = rest.popFirst()
+                } else if a == "--model" || a == "--model-only" {
+                    continue
+                } else if a.hasPrefix("--") {
+                    log("terms: unknown option \(a)")
+                    exit(2)
+                } else {
+                    files.append(URL(fileURLWithPath: a))
+                }
+            }
+            guard !files.isEmpty else {
+                log("usage: apple-eval terms FILE... [--model | --model-only] [--language nl|en] [--out LIST.txt] [--json SUMMARY.json] [--text DIR] [--models DIR]")
+                exit(2)
+            }
+            let base = arg("--models").map { URL(fileURLWithPath: $0) } ?? SpeechModels.defaultBaseDirectory
+            let engines = try await SpeechModels(baseDirectory: base).load { _ in }
+            let modelOnly = CommandLine.arguments.contains("--model-only")
+            try await terms(
+                files: files, language: language, useModel: modelOnly || CommandLine.arguments.contains("--model"),
+                modelOnly: modelOnly,
+                pieces: engines.asr.tokenPieces, out: arg("--out"), summary: arg("--json"),
+                textDir: arg("--text").map { URL(fileURLWithPath: $0) })
             return
         }
         if mode == "macsound" {
@@ -473,8 +653,14 @@ struct AppleEval {
         guard ["concat", "fleurs", "live", "resume"].contains(mode), let tsv = arg("--tsv"), let dir = arg("--audio-dir"),
               let out = arg("--out"), mode != "resume" || arg("--store") != nil
         else {
-            log("usage: apple-eval concat|fleurs|live|resume --tsv T --audio-dir D --out O [--gap S] [--limit N] [--models DIR]")
-            log("       live: [--speed X] [--store DIR] [--kill-after S] [--report-every S]; resume: --store DIR [--finish]")
+            log("usage: apple-eval concat|fleurs|live|resume --tsv T --audio-dir D --out O [--gap S] [--limit N] [--language nl|en] [--models DIR]")
+            log("       [--vocabulary FILE] [--vocabulary-boost B]; live: [--speed X] [--store DIR] [--kill-after S] [--report-every S]")
+            log("       [--vocabulary-at S]; resume: --store DIR [--finish] [--vocabulary FILE [--vocabulary-at S]]")
+            exit(2)
+        }
+        let vocabularyAt = arg("--vocabulary-at").flatMap(Double.init)
+        if arg("--vocabulary-at") != nil && (vocabularyAt == nil || arg("--vocabulary") == nil || !["live", "resume"].contains(mode)) {
+            log("--vocabulary-at S: seconds, with --vocabulary, for live and resume")
             exit(2)
         }
         let rows = try readTsv(tsv, limit: Int(arg("--limit") ?? "") ?? .max)
@@ -492,18 +678,22 @@ struct AppleEval {
         let gap = Double(arg("--gap") ?? "1.0") ?? 1.0
         let speed = Double(arg("--speed") ?? "1") ?? 1
         let reportEvery = Double(arg("--report-every") ?? "60") ?? 60
-        let wordList = try arg("--vocabulary").map { WordList.parse(text: try String(contentsOfFile: $0, encoding: .utf8)) } ?? []
+        let wordList = try vocabulary()
         if !wordList.isEmpty { log("word list: \(wordList.count) terms") }
         let boost = arg("--vocabulary-boost").flatMap(Float.init)
+        // With --vocabulary-at the recording starts with no list.
+        let startList = vocabularyAt == nil ? wordList : []
+        /// `config` with the start list, the language and --vocabulary-boost; nil without a
+        /// boost (then the recording's own settings, which have its list and language).
         func tuned(_ config: CoreConfig) -> CoreConfig? {
             guard let boost else { return nil }
-            var config = config.with(wordList: wordList)
+            var config = config.with(wordList: startList, language: language)
             config.vocabularyBoost = boost
             return config
         }
 
         if mode == "live" {
-            var audio = try await concatenate(rows, dir: dir, gap: gap, scratch: scratch)
+            var (audio, bounds) = try await concatenateWithBounds(rows, dir: dir, gap: gap, scratch: scratch)
             var extra: [String: Any] = [:]
             if let echo = arg("--echo") {
                 let parts = echo.split(separator: ",").compactMap { Double($0) }
@@ -512,37 +702,54 @@ struct AppleEval {
                 extra = ["echo_ms": ms, "echo_db": db]
                 log(String(format: "echo: %.0f ms later, %.0f dB", ms, db))
             }
-            let recording = try await store.addRecording(title: "apple-eval live", wordList: wordList)
+            let recording = try await store.addRecording(
+                title: "apple-eval live", context: nil, language: language, words: [], applied: startList)
             let live = try await LiveRecording.open(
                 recording, store: store, engines: engines, mode: .record, config: tuned(liveConfig()),
                 space: CommandLine.arguments.contains("--no-space-check") ? DiskSpace { _ in nil } : .system)
             try await record(
                 audio[...], into: live, store: store, speed: speed, killAfter: arg("--kill-after").flatMap(Double.init),
-                reportEvery: reportEvery, rows: rows, extra: extra, out: out, engines: engines,
-                suggest: CommandLine.arguments.contains("--suggest"))
+                reportEvery: reportEvery, rows: rows, bounds: bounds, extra: extra, out: out, engines: engines,
+                suggest: CommandLine.arguments.contains("--suggest"),
+                change: vocabularyAt.map { VocabularyChange(at: $0, terms: wordList) }, boost: boost)
         } else if mode == "resume" {
-            let audio = try await concatenate(rows, dir: dir, gap: gap, scratch: scratch)
+            let (audio, bounds) = try await concatenateWithBounds(rows, dir: dir, gap: gap, scratch: scratch)
             guard let recording = await store.all().first(where: { $0.state == .recording }) else {
                 log("no interrupted recording in --store")
                 exit(1)
             }
+            if arg("--language") != nil && language != recording.spokenLanguage {
+                log("the recording is in \(name(of: recording.spokenLanguage)), not \(name(of: language))")
+                exit(2)
+            }
+            // --vocabulary: given at open (a change a crash lost), or at --vocabulary-at; only a
+            // list with words the recording lacks is a change.
+            let isChange = !WordListTerm.added(from: recording.applied ?? [], to: wordList).isEmpty
+            let change = isChange ? VocabularyChange(at: vocabularyAt, terms: wordList) : nil
+            if !wordList.isEmpty && !isChange {
+                log("--vocabulary: the recording already has these words; nothing is given or looked for")
+            }
             let journal = (try? String(contentsOf: store.journalURL(for: recording.id), encoding: .utf8)) ?? ""
             let state = readJournal(text: journal)
             let recorded = try AppendableAudioFile(url: store.analysisURL(for: recording.id)).sampleCount
+            // A list given before the crash (`live --vocabulary-at`) is in the journal: then
+            // `vocabulary_at_s` is only when this run gave it again.
             let extra: [String: Any] = [
                 "interrupted_at_s": Double(recorded) / 16_000,
                 "resumed_from_s": Double(state.checkpoint?.resumeSample ?? 0) / 16_000,
                 "kept_segments": state.segments.count,
+                "journal_list_terms": (state.checkpoint?.vocabulary ?? []).filter { $0.untilSegment == nil }.count,
             ]
             log(String(format: "interrupted at %.1f s; journal resumes from %.1f s with %d final segments",
                        Double(recorded) / 16_000, Double(state.checkpoint?.resumeSample ?? 0) / 16_000, state.segments.count))
             let finishing = arg("--finish") != nil || CommandLine.arguments.contains("--finish")
             let live = try await LiveRecording.open(
-                recording, store: store, engines: engines, mode: finishing ? .finish : .record)
+                recording, store: store, engines: engines, mode: finishing ? .finish : .record,
+                vocabulary: change != nil && vocabularyAt == nil ? wordList : nil)
             try await record(
                 audio[min(recorded, audio.count)...].prefix(finishing ? 0 : .max), into: live, store: store, speed: speed,
-                killAfter: nil, reportEvery: reportEvery, rows: rows, extra: extra, out: out, engines: engines,
-                suggest: CommandLine.arguments.contains("--suggest"))
+                killAfter: nil, reportEvery: reportEvery, rows: rows, bounds: bounds, extra: extra, out: out,
+                engines: engines, suggest: CommandLine.arguments.contains("--suggest"), change: change, boost: boost)
         } else if mode == "concat" {
             var (audio, bounds) = try await concatenateWithBounds(rows, dir: dir, gap: gap, scratch: scratch)
             let wav = scratch.appendingPathComponent("concat.wav")
@@ -550,12 +757,16 @@ struct AppleEval {
             let secs = Double(audio.count) / 16_000
             audio = []
 
-            let recording = try await store.add(copying: wav, wordList: wordList)
+            let recording = try await store.add(
+                copying: wav, context: nil, language: language, words: [], applied: wordList)
+            // The import reports no stats: count the capped scoring jobs on the way.
+            let scoring = CappedScoring(engines.asr)
             let start = Date()
             var finished: Recording?
             var lastLogged = 0.0
             for try await event in RecordingImport.run(
-                recording, store: store, engines: engines, config: tuned(importConfig())) {
+                recording, store: store, engines: Engines(asr: scoring, vad: engines.vad, speakers: engines.speakers),
+                config: tuned(importConfig())) {
                 switch event {
                 case .progress(let p) where p - lastLogged >= 0.1:
                     lastLogged = p
@@ -570,6 +781,7 @@ struct AppleEval {
             let summary: [String: Any] = [
                 "audio_s": secs, "wall_s": wall, "rtfx": secs / wall, "final_segments": transcript.segments.count,
                 "max_segment_s": maxSeg, "words": finished.wordCount, "word_list_terms": wordList.count,
+                "candidates_capped": scoring.capped, "language": language.code,
                 "ref": rows.map(\.ref).joined(separator: " "), "hyp": text(transcript),
             ]
             try json(summary).write(toFile: out, atomically: true, encoding: .utf8)
@@ -589,15 +801,18 @@ struct AppleEval {
         } else {
             var lines: [String] = []
             var audioTotal = 0.0, wallTotal = 0.0
+            var capped = 0
             for (n, row) in rows.enumerated() {
                 let samples = try await decode16k(URL(fileURLWithPath: dir).appendingPathComponent(row.file), scratch: scratch)
                 let start = Date()
                 var transcript: Transcript?
+                var stats: SessionHost.Stats?
                 for try await event in FileTranscription.transcribe(
                     InMemoryAudio(samples), asr: engines.asr, vad: engines.vad,
-                    config: tuned(importConfig()) ?? importConfig().with(wordList: wordList)) {
-                    if case .finished(let t, _) = event { transcript = t }
+                    config: tuned(importConfig()) ?? importConfig().with(wordList: wordList, language: language)) {
+                    if case .finished(let t, let s) = event { (transcript, stats) = (t, s) }
                 }
+                capped += stats?.scoringCapped ?? 0
                 let wall = Date().timeIntervalSince(start)
                 let secs = Double(samples.count) / 16_000
                 audioTotal += secs
@@ -605,18 +820,21 @@ struct AppleEval {
                 lines.append(try json([
                     "id": row.file, "ref": row.ref, "hyp": transcript.map(text) ?? "",
                     "audio_s": secs, "wall_s": wall, "segments": transcript?.segments.count ?? 0,
+                    "candidates_capped": stats?.scoringCapped ?? 0,
                 ]))
                 if (n + 1) % 50 == 0 { log("\(n + 1)/\(rows.count) utterances") }
             }
             try (lines.joined(separator: "\n") + "\n").write(toFile: out, atomically: true, encoding: .utf8)
-            log(String(format: "%d utterances, %.1f min audio, %.1fs (%.1f× real time)",
-                       rows.count, audioTotal / 60, wallTotal, audioTotal / wallTotal))
+            log(String(format: "%d utterances, %.1f min audio, %.1fs (%.1f× real time), %d scoring jobs capped",
+                       rows.count, audioTotal / 60, wallTotal, audioTotal / wallTotal, capped))
         }
     }
 }
 
 /// `apple-eval correct`: each task's fix searched in a kept transcript (see the header).
-func correct(dir: URL, tasks: URL, out: String, asr: any AsrEngine, boost: Float) async throws {
+func correct(
+    dir: URL, tasks: URL, out: String, asr: any AsrEngine, boost: Float, language: SpokenLanguage
+) async throws {
     let transcript = try transcriptFromJson(
         json: String(contentsOf: dir.appendingPathComponent("transcript.json"), encoding: .utf8))
     let audio = try MappedAudioFile(url: dir.appendingPathComponent("audio-16k.f32"))
@@ -632,7 +850,8 @@ func correct(dir: URL, tasks: URL, out: String, asr: any AsrEngine, boost: Float
         else { continue }
         let edit = Edit(first: UInt32(first), count: UInt32(count), text: text, wrong: wrong, right: right)
         let start = Date()
-        let search = try await Corrections.search(transcript, edit: edit, audio: audio, asr: asr, boost: boost)
+        let search = try await Corrections.search(
+            transcript, edit: edit, audio: audio, asr: asr, boost: boost, language: language)
         let secs = Date().timeIntervalSince(start)
         total += secs
         results.append([
@@ -651,7 +870,9 @@ func correct(dir: URL, tasks: URL, out: String, asr: any AsrEngine, boost: Float
 }
 
 /// `apple-eval suggest`: suggestions for a kept transcript (see the header).
-func suggest(dir: URL, out: String, terms: [Term], asr: any AsrEngine, limitWords: Int?) async throws {
+func suggest(
+    dir: URL, out: String, terms: [Term], asr: any AsrEngine, limitWords: Int?, language: SpokenLanguage
+) async throws {
     var transcript = try transcriptFromJson(
         json: String(contentsOf: dir.appendingPathComponent("transcript.json"), encoding: .utf8))
     if let limitWords {
@@ -664,19 +885,26 @@ func suggest(dir: URL, out: String, terms: [Term], asr: any AsrEngine, limitWord
     }
     let audio = try MappedAudioFile(url: dir.appendingPathComponent("audio-16k.f32"))
     let model = FoundationLanguageModel()
-    guard model.isAvailable else {
-        log("Apple Intelligence is not available here, or does not support Dutch")
+    guard model.isAvailable(for: language) else {
+        log("Apple Intelligence is not available here, or does not support \(name(of: language))")
         exit(1)
     }
     let start = Date()
-    let result = try await Suggestions.find(transcript, terms: terms, audio: audio, asr: asr, model: model)
+    let result = try await Suggestions.find(
+        transcript, terms: terms, audio: audio, asr: asr, model: model, language: language)
     let wall = Date().timeIntervalSince(start)
-    let kind = { (k: SuggestionKind) in k == .model ? "model" : "spelling" }
+    func kind(_ k: SuggestionKind) -> String {
+        switch k {
+        case .model: "model"
+        case .spelling: "spelling"
+        case .wordList: "word_list"
+        }
+    }
     let output: [String: Any] = [
         "audio_s": transcript.segments.last?.end ?? 0,
         "words": transcript.segments.reduce(0) { $0 + $1.sentences.reduce(0) { $0 + $1.words.count } },
         "wall_s": wall, "model_s": result.modelSeconds, "scoring_s": result.scoringSeconds,
-        "min_gain": suggestionMinGain(),
+        "min_gain": suggestionMinGainFor(language: language), "language": language.code,
         "verdicts": result.verdicts.map { v in
             var d: [String: Any] = [
                 "kind": kind(v.kind), "old": v.oldText, "new": v.newText, "count": Int(v.count),
@@ -697,4 +925,103 @@ func suggest(dir: URL, out: String, terms: [Term], asr: any AsrEngine, limitWord
     log(String(format: "%d proposals, %d kept, in %.1f s (model %.1f s, scoring %.1f s)",
                result.verdicts.count, Suggestions.list(result.transcript).count, wall, result.modelSeconds,
                result.scoringSeconds))
+}
+
+/// When the rules' words came, for `terms`' timings (`Glossary.find` calls back from its task).
+final class RulesDone: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done: (at: Date, count: Int)?
+
+    func set(_ count: Int) { lock.withLock { done = (Date(), count) } }
+    var value: (at: Date, count: Int)? { lock.withLock { done } }
+}
+
+/// As the core writes it (`TermReason`, snake case).
+func label(_ reason: TermReason) -> String {
+    switch reason {
+    case .names: "names"
+    case .name: "name"
+    case .surnameAlone: "surname_alone"
+    case .abbreviation: "abbreviation"
+    case .shape: "shape"
+    case .unknown: "unknown"
+    case .model: "model"
+    }
+}
+
+/// `apple-eval terms`: the words of documents, as the app finds them (see the header).
+func terms(
+    files: [URL], language: SpokenLanguage, useModel: Bool, modelOnly: Bool, pieces: [String], out: String?,
+    summary: String?, textDir: URL?
+) async throws {
+    let model = FoundationLanguageModel()
+    if useModel && !model.isAvailable(for: language) {
+        log("Apple Intelligence is not available here, or does not support \(name(of: language))")
+        exit(1)
+    }
+    if let textDir { try FileManager.default.createDirectory(at: textDir, withIntermediateDirectories: true) }
+    var lists: [[FoundTerm]] = []
+    var read: [URL] = []
+    var rows: [[String: Any]] = []
+    for file in files {
+        let name = file.lastPathComponent
+        var clock = Date()
+        let text: String
+        do {
+            text = try await DocumentText.read(file, language: language)
+        } catch {
+            log("\(name): not read (\(error))")
+            rows.append(["file": name, "error": "\(error)"])
+            continue
+        }
+        let readS = Date().timeIntervalSince(clock)
+        if let textDir {
+            try text.write(to: textDir.appendingPathComponent(name + ".txt"), atomically: true, encoding: .utf8)
+        }
+        clock = Date()
+        let found: [FoundTerm]
+        var verdicts: [TermVerdict] = []
+        let rulesS: Double, modelS: Double, rulesCount: Int
+        if useModel {
+            let rules = RulesDone()
+            (found, verdicts) = try await Glossary.find(
+                text, pieces: pieces, language: language, model: model, rulesFound: { rules.set($0.count) })
+            let total = Date().timeIntervalSince(clock)
+            rulesS = rules.value.map { $0.at.timeIntervalSince(clock) } ?? total
+            modelS = total - rulesS
+            rulesCount = rules.value?.count ?? found.count
+        } else {
+            found = Glossary.rules(text, pieces: pieces, language: language)
+            rulesS = Date().timeIntervalSince(clock)
+            modelS = 0
+            rulesCount = found.count
+        }
+        lists.append(found)
+        read.append(file)
+        let fromModel = found.filter { $0.reason == .model }.count
+        rows.append([
+            "file": name, "characters": text.count, "words": text.split(whereSeparator: \.isWhitespace).count,
+            "terms": found.count, "rules": rulesCount, "from_model": fromModel,
+            "reasons": Dictionary(grouping: found, by: { label($0.reason) }).mapValues(\.count),
+            "verdicts": Dictionary(grouping: verdicts, by: \.verdict).mapValues(\.count),
+            "read_s": readS, "rules_s": rulesS, "model_s": modelS,
+        ])
+        log(String(format: "%@: %d words found (%d from the model); read %.2f s, rules %.2f s, model %.1f s",
+                   name, found.count, fromModel, readS, rulesS, modelS))
+    }
+    // --model-only: the words only the model found (the rules' are left out).
+    let merged = Glossary.merge(modelOnly ? lists.map { $0.filter { $0.reason == .model } } : lists)
+    if let out {
+        let header = read.map { "# \($0.lastPathComponent)" }
+        try ((header + merged.map(\.text)).joined(separator: "\n") + "\n")
+            .write(toFile: out, atomically: true, encoding: .utf8)
+    }
+    if let summary {
+        try json([
+            "language": language.code, "model": useModel, "model_only": modelOnly, "files": rows,
+            "merged": merged.count,
+            "merged_reasons": Dictionary(grouping: merged, by: { label($0.reason) }).mapValues(\.count),
+        ] as [String: Any]).write(toFile: summary, atomically: true, encoding: .utf8)
+    }
+    log("\(merged.count) words from \(read.count) of \(files.count) documents")
 }

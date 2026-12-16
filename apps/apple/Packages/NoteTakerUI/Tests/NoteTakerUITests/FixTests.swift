@@ -9,6 +9,7 @@ import Testing
 @MainActor
 struct FixTests {
     let base = FileManager.default.temporaryDirectory.appendingPathComponent("NoteTakerUIFix-\(UUID().uuidString)")
+    let defaults = UserDefaults(suiteName: "NoteTakerUIFix-\(UUID().uuidString)")!
 
     func waitUntil(_ condition: () -> Bool) async throws {
         for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
@@ -34,7 +35,7 @@ struct FixTests {
     /// An imported recording.
     func imported() async throws -> (AppModel, UUID) {
         let url = try wav()
-        let model = AppModel(store: RecordingStore(baseDirectory: base), models: .fake)
+        let model = AppModel(store: RecordingStore(baseDirectory: base), models: .fake, defaults: defaults)
         await model.start()
         let id = try #require(await model.importFiles([url]).first)
         try await waitUntil { model.recording(id)?.state == .ready }
@@ -104,32 +105,54 @@ struct FixTests {
 
     @Test func aFixIsRememberedInTheChosenListInOneUndoStep() async throws {
         let (model, id) = try await imported()
+        // Before the first fix: the context.
+        #expect(model.lastRemember == .context)
         let undo = undoManager()
-        var list = UUID()
-        await step(undo) { list = model.newWordList(select: false, undo: undo) }
-        #expect(model.selection != list)
         let before = await model.transcript(for: id)
-        await step(undo) {
-            await model.applyFix(id, edit: edit, remember: .list(list), undo: undo)
-        }
-        #expect(model.wordList(list)?.terms.map(\.text) == ["werden"])
-        #expect(model.wordList(list)?.terms.first?.alternatives == ["woorden"])
-        #expect(model.lastRemember == .list(list))
+        let applied = model.recording(id)?.applied
+
+        // This recording's own words, and the words its transcript is up to date with (D14).
+        await step(undo) { await model.applyFix(id, edit: edit, remember: .recording, undo: undo) }
+        #expect(model.recording(id)?.words?.map(\.text) == ["werden"])
+        #expect(model.recording(id)?.words?.first?.alternatives == ["woorden"])
+        #expect(model.recording(id)?.applied?.map(\.text) == ["werden"])
+        #expect(model.lastRemember == .recording)
         #expect(undo.undoActionName == "Verbeteren" || undo.undoActionName == "Fix")
+        await model.saved()
+        let stored = try #require(await model.store.all().first { $0.id == id })
+        #expect(stored.words == model.recording(id)?.words && stored.applied == model.recording(id)?.applied)
         undo.undo()
-        #expect(model.wordList(list)?.terms.isEmpty == true)
+        #expect(model.recording(id)?.words == nil && model.recording(id)?.applied == applied)
+        #expect(model.transcripts[id] == before)
+
+        // The context's word list.
+        let context = try #require(model.recording(id).map(model.context(of:)))
+        await step(undo) { await model.applyFix(id, edit: edit, remember: .context, undo: undo) }
+        #expect(model.context(context.id)?.terms.map(\.text) == ["werden"])
+        #expect(model.context(context.id)?.terms.first?.alternatives == ["woorden"])
+        #expect(model.recording(id)?.applied?.map(\.text) == ["werden"])
+        #expect(model.recording(id)?.words == nil)
+        #expect(model.lastRemember == .context)
+        undo.undo()
+        #expect(model.context(context.id)?.terms.isEmpty == true)
+        #expect(model.recording(id)?.applied == applied)
         #expect(model.transcripts[id] == before)
 
         // A difference in case only is remembered without an alternative.
         await model.applyFix(
             id, edit: Edit(first: 0, count: 1, text: "Woorden.", wrong: "woorden", right: "Woorden"),
-            remember: .list(list))
-        #expect(model.wordList(list)?.terms.first?.alternatives == [])
+            remember: .context)
+        #expect(model.context(context.id)?.terms.first?.alternatives == [])
         // A punctuation fix remembers nothing, and keeps the choice.
-        model.lastRemember = .list(list)
+        model.lastRemember = .recording
         await model.applyFix(
             id, edit: Edit(first: 1, count: 1, text: "woorden,", wrong: ".", right: ","), remember: .nowhere)
-        #expect(model.wordList(list)?.terms.count == 1)
-        #expect(model.lastRemember == .list(list))
+        #expect(model.context(context.id)?.terms.count == 1 && model.recording(id)?.words == nil)
+        #expect(model.lastRemember == .recording)
+        model.lastRemember = .nowhere
+        #expect(model.lastRemember == .nowhere)
+        // A word list's id, as stored before contexts, means the context.
+        defaults.set(UUID().uuidString, forKey: "FixWordList")
+        #expect(model.lastRemember == .context)
     }
 }

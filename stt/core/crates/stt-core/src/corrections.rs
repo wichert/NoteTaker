@@ -9,6 +9,7 @@
 //! ([`ScoreJob`], answered by the host). Words a person wrote or accepted are marked
 //! [`Word::edited`] and are never proposed again.
 
+use crate::language::SpokenLanguage;
 use crate::text::build_sentences;
 use crate::vocabulary::{self, Fix, HypWord, Pieces, ScoreCandidate, SequenceScores, Term};
 use crate::{ScoreJob, Token, Transcript, Word, SAMPLE_RATE};
@@ -240,7 +241,14 @@ pub fn changes_words(wrong: &str, right: &str) -> bool {
 impl Correction {
     /// The person's fix (see [`Edit`]). `boost` is how much worse (natural log) than what was
     /// written the fix may score at another place and still be proposed (the word-list boost, 4).
-    pub fn new(transcript: Transcript, edit: &Edit, pieces: &Pieces, boost: f32) -> Self {
+    /// Words sound like the fix by the sound key for `language`.
+    pub fn new(
+        transcript: Transcript,
+        edit: &Edit,
+        pieces: &Pieces,
+        boost: f32,
+        language: SpokenLanguage,
+    ) -> Self {
         let (first, count, text) = (edit.first as usize, edit.count as usize, edit.text.as_str());
         let (wrong, right) = (edit.wrong.as_str(), edit.right.as_str());
         let mut c = Correction {
@@ -289,7 +297,7 @@ impl Correction {
             }
             let (hyp, tokens) = tokenize(&words, pieces);
             let end_sample = (seg.end.max(0.0) * SAMPLE_RATE as f64).round() as u64;
-            let fixes = vocabulary::find(&terms, pieces, &hyp, &tokens, end_sample);
+            let fixes = vocabulary::find(&terms, pieces, &hyp, &tokens, end_sample, language);
             let mut job: Vec<usize> = Vec::new();
             for fix in fixes {
                 let (range, candidate, strict) = match fix {
@@ -547,6 +555,11 @@ mod tests {
         Pieces::new(&list)
     }
 
+    /// A Dutch fix's search.
+    fn correction(t: Transcript, edit: &Edit, pieces: &Pieces, boost: f32) -> Correction {
+        Correction::new(t, edit, pieces, boost, SpokenLanguage::Nl)
+    }
+
     fn edit(first: u32, count: u32, text: &str, wrong: &str, right: &str) -> Edit {
         Edit {
             first,
@@ -611,7 +624,7 @@ mod tests {
             "Fluid audio, in de zaal.",
             "de fluid versie.",
         ]);
-        let c = Correction::new(
+        let c = correction(
             t,
             &edit(1, 2, "FluidAudio", "fluid audio", "FluidAudio"),
             &Pieces::new(&[]),
@@ -639,7 +652,7 @@ mod tests {
     fn words_that_sound_alike_are_proposed_when_the_audio_favors_the_fix() {
         let t = transcript(&["met fluid audio gewerkt.", "de fluïde audio versie."]);
         for (prefer_written, proposed) in [(false, true), (true, false)] {
-            let mut c = Correction::new(
+            let mut c = correction(
                 t.clone(),
                 &edit(1, 2, "FluidAudio", "fluid audio", "FluidAudio"),
                 &pieces(),
@@ -671,7 +684,7 @@ mod tests {
         let mut t = transcript(&["met fluid audio gewerkt.", "Fluid audio in de zaal."]);
         t.edit_words(4, 1, "Fluid");
         let before = t.segments[1].clone();
-        let c = Correction::new(
+        let c = correction(
             t.clone(),
             &edit(1, 2, "FluidAudio", "fluid audio", "FluidAudio"),
             &pieces(),
@@ -687,7 +700,7 @@ mod tests {
     #[test]
     fn punctuation_around_a_fix_is_not_looked_for() {
         let t = transcript(&["Hij, wils, loog.", "hij wils loog."]);
-        let c = Correction::new(t, &edit(1, 1, "Wales,", "wils,", "Wales,"), &pieces(), 4.0);
+        let c = correction(t, &edit(1, 1, "Wales,", "wils,", "Wales,"), &pieces(), 4.0);
         let p = c.proposals();
         assert_eq!(p.len(), 1, "{p:?}");
         assert_eq!(
@@ -703,7 +716,7 @@ mod tests {
             "naar George eiland, varen.",
             "het George-eiland.",
         ]);
-        let c = Correction::new(
+        let c = correction(
             t,
             &edit(2, 2, "George-eiland", "George eiland", "George-eiland"),
             &pieces(),
@@ -721,7 +734,7 @@ mod tests {
     #[test]
     fn what_only_sounds_like_a_short_fix_is_not_checked() {
         let t = transcript(&["werd ontvangen door Won kon.", "het Corps kan zes inches."]);
-        let mut c = Correction::new(t, &edit(4, 1, "Kan.", "kon", "Kan"), &pieces(), 4.0);
+        let mut c = correction(t, &edit(4, 1, "Kan.", "kon", "Kan"), &pieces(), 4.0);
         for job in c.jobs() {
             let scores: Vec<_> = job
                 .candidates
@@ -738,7 +751,7 @@ mod tests {
     #[test]
     fn a_fix_of_case_only_leaves_the_same_words_to_the_audio() {
         let t = transcript(&["in leiden gewoond.", "de mensen leiden het."]);
-        let mut c = Correction::new(t, &edit(1, 1, "Leiden", "leiden", "Leiden"), &pieces(), 4.0);
+        let mut c = correction(t, &edit(1, 1, "Leiden", "leiden", "Leiden"), &pieces(), 4.0);
         assert_eq!(c.jobs().len(), 1);
         for job in c.jobs() {
             let scores: Vec<_> = job
@@ -754,7 +767,7 @@ mod tests {
     #[test]
     fn a_fix_of_case_only_of_an_ordinary_word_searches_nothing() {
         let t = transcript(&["het huis van ons."; 12]);
-        let c = Correction::new(t, &edit(2, 1, "Van", "van", "Van"), &pieces(), 4.0);
+        let c = correction(t, &edit(2, 1, "Van", "van", "Van"), &pieces(), 4.0);
         assert!(c.jobs().is_empty() && c.proposals().is_empty());
     }
 
@@ -763,7 +776,7 @@ mod tests {
         let mut sentences = vec!["dat is het."; 12];
         sentences.push("en dat ook.");
         let t = transcript(&sentences);
-        let c = Correction::new(t, &edit(0, 1, "Dit", "dat", "dit"), &pieces(), 4.0);
+        let c = correction(t, &edit(0, 1, "Dit", "dat", "dit"), &pieces(), 4.0);
         let p = c.proposals();
         assert_eq!(p.len(), 12);
         assert!(p.iter().all(|p| p.same && !p.checked));
@@ -772,8 +785,36 @@ mod tests {
     #[test]
     fn a_punctuation_fix_searches_nothing() {
         let t = transcript(&["ja dat klopt", "ja dat klopt"]);
-        let c = Correction::new(t, &edit(2, 1, "klopt.", "klopt", "klopt."), &pieces(), 4.0);
+        let c = correction(t, &edit(2, 1, "klopt.", "klopt", "klopt."), &pieces(), 4.0);
         assert!(c.proposals().is_empty() && c.jobs().is_empty());
         assert_eq!(texts(&c.apply(&[]))[0], "ja dat klopt.");
+    }
+
+    #[test]
+    fn an_english_fix_finds_english_sound_alikes() {
+        // "Lea" sounds like "Leigh" and "Lee" in English; the Dutch key keeps them apart.
+        let t = transcript(&["we met Lee today.", "then Lea went home."]);
+        let fix = edit(2, 1, "Leigh", "Lee", "Leigh");
+        let dutch = correction(t.clone(), &fix, &pieces(), 4.0);
+        assert!(dutch.jobs().is_empty() && dutch.proposals().is_empty());
+        let mut c = Correction::new(t, &fix, &pieces(), 4.0, SpokenLanguage::En);
+        let jobs = c.jobs();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].segment_id, 1);
+        for job in &jobs {
+            let scores: Vec<_> = job
+                .candidates
+                .iter()
+                .map(|x| fake_scores(x, false))
+                .collect();
+            c.submit_scores(job.job_id, &scores);
+        }
+        let p = c.proposals();
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert_eq!(
+            (p[0].old_text.as_str(), p[0].new_text.as_str()),
+            ("Lea", "Leigh")
+        );
+        assert!(!p[0].same && p[0].checked);
     }
 }

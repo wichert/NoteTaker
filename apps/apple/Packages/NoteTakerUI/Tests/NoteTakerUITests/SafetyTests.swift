@@ -84,7 +84,7 @@ struct SafetyTests {
         try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: library.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: library.path) }
-        _ = model.newWordList(select: false)
+        _ = model.newContext(select: false)
         await model.saved()
         #expect(model.saveError != nil)
     }
