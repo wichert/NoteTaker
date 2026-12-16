@@ -27,7 +27,7 @@ struct ParagraphText: NSViewRepresentable {
         /// The paragraph's speaker.
         let current: UInt32?
         /// Gives words (first, count, by place among all words) to a speaker, or to a new one (`nil`).
-        let give: (UInt32, UInt32, UInt32?) -> Void
+        let give: @MainActor @Sendable (UInt32, UInt32, UInt32?) -> Void
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
