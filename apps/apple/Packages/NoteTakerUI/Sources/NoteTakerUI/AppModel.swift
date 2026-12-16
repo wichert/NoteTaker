@@ -445,7 +445,7 @@ public final class AppModel {
         r.state = .importing
         r.failure = nil
         replace(r)
-        try? await store.save(r)
+        _ = try? await store.save(r)
         enqueue(id)
     }
 

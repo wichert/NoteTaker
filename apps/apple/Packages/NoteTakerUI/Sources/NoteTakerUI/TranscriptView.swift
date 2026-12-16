@@ -11,7 +11,7 @@ struct SpeakerActions {
     var move: ((Paragraph, UInt32?) -> Void)?
     /// Give selected words (first, count, by place among all words) to this speaker, or to a new
     /// one (`nil`).
-    var give: ((UInt32, UInt32, UInt32?) -> Void)?
+    var give: (@MainActor @Sendable (UInt32, UInt32, UInt32?) -> Void)?
 
     func name(_ id: UInt32) -> String { AppModel.speakerName(id, in: transcript) }
     func isNamed(_ id: UInt32) -> Bool { transcript.speakers.first { $0.id == id }?.name != nil }
@@ -159,7 +159,7 @@ struct ParagraphView: View, Equatable {
     var move: ((UInt32?) -> Void)?
     var play: ((Int) -> Void)?
     var fix: FixActions?
-    var give: ((UInt32, UInt32, UInt32?) -> Void)?
+    var give: (@MainActor @Sendable (UInt32, UInt32, UInt32?) -> Void)?
 
     /// The actions are left out: a view keeps the same ones.
     nonisolated static func == (a: ParagraphView, b: ParagraphView) -> Bool {
