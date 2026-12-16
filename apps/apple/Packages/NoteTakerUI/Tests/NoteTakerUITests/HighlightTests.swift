@@ -4,7 +4,7 @@ import Testing
 @testable import NoteTakerUI
 
 /// The transcript's highlights (the sentence being played, the suggestion being looked at) are
-/// drawn over the text and never change it or its selection.
+/// drawn over the text and never change it or its selection; its words are never dragged.
 @MainActor
 struct HighlightTests {
     // "Goedemorgen allemaal. We beginnen." as two sentences of 2 words each.
@@ -54,6 +54,16 @@ struct HighlightTests {
         // Gone again.
         coordinator.show([], in: view)
         #expect(background(22) == nil && background(28) == nil)
+    }
+
+    @Test func wordsAreNeverDragged() throws {
+        let view = ParagraphText.SentenceTextView(usingTextLayoutManager: false)
+        view.string = "Goedemorgen allemaal. We beginnen."
+        view.setSelectedRange(NSRange(location: 12, length: 14))
+        let event = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDragged, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        #expect(!view.dragSelection(with: event, offset: .zero, slideBack: true))
     }
 }
 #endif
