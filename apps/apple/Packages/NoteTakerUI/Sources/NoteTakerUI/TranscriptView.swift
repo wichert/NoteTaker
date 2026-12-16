@@ -17,9 +17,25 @@ struct SpeakerActions {
     func isNamed(_ id: UInt32) -> Bool { transcript.speakers.first { $0.id == id }?.name != nil }
 }
 
+/// Why words in a transcript have a background, from bottom to top (mockups 1 and 4). The
+/// selection is the text view's own, drawn over all of them, and none of them ever changes it.
+enum TextHighlight: Int, Comparable {
+    /// The sentence being played: a light tint of the accent colour, lighter than the selection.
+    case playing
+    /// The suggestion being looked at (its card clicked) or listened to: amber.
+    case suggestion
+
+    static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
+
+    /// Amber, the mockups' `--bg-highlight`.
+    static let suggestionColor = Color(.sRGB, red: 0.98, green: 0.78, blue: 0.46, opacity: 0.4)
+    /// The same amber, solid: the outline of the suggestion's card.
+    static let suggestionOutline = Color(.sRGB, red: 0.96, green: 0.68, blue: 0.27)
+}
+
 /// The transcript as paragraphs; clicking a sentence plays the recording from there, and the
-/// sentence being played is highlighted. With `fix` (a finished recording, macOS), selected words
-/// can be fixed.
+/// sentence being played is highlighted, as are the words of the suggestion being looked at.
+/// With `fix` (a finished recording, macOS), selected words can be fixed.
 struct TranscriptView: View {
     let paragraphs: [Paragraph]
     let player: PlayerModel?
@@ -27,11 +43,14 @@ struct TranscriptView: View {
     var fix: FixActions?
     /// Words with a suggestion (by place among all words), underlined.
     var suggested: Set<Int> = []
-    /// Scrolls to the paragraph with this word.
+    /// The words of the suggestion being looked at (by place among all words), highlighted.
+    var looking: Range<Int>?
+    /// Scrolls these words into view.
     var reveal: Reveal?
 
     struct Reveal: Equatable {
-        let word: Int
+        /// By place among all words.
+        let words: Range<Int>
         let id = UUID()
     }
 
@@ -52,8 +71,10 @@ struct TranscriptView: View {
     }
 
     var body: some View {
+        // Listening to a suggestion: its words are highlighted, not the sentence being played.
         let snippet = player?.snippet?.words
         let active = snippet == nil ? activeSentence() : nil
+        let focused = snippet ?? looking
         let firstWords = firstWords
         ScrollViewReader { proxy in
         ScrollView {
@@ -65,7 +86,7 @@ struct TranscriptView: View {
                         paragraph: paragraph, index: index, firstWord: first,
                         suggested: Set(suggested.filter { $0 >= first && $0 < first + count }.map { $0 - first }),
                         active: active?.0 == index ? active?.1 : nil,
-                        highlighted: snippet.flatMap { Self.part(of: $0, first: first, count: count) },
+                        focused: focused.flatMap { Self.part(of: $0, first: first, count: count) },
                         speaker: speakers == nil ? nil : paragraph.speaker.map { id in
                             ParagraphView.SpeakerInfo(
                                 id: id, name: speakers?.name(id) ?? "", named: speakers?.isNamed(id) ?? false)
@@ -87,11 +108,7 @@ struct TranscriptView: View {
             .frame(maxWidth: 760, alignment: .leading)
         }
         .onChange(of: reveal) { _, reveal in
-            guard let reveal, let p = firstWords.lastIndex(where: { $0 <= reveal.word }) else { return }
-            withAnimation { proxy.scrollTo(p, anchor: .center) }
-        }
-        .onChange(of: player?.snippet) { _, snippet in
-            guard let word = snippet?.words.lowerBound, let p = firstWords.lastIndex(where: { $0 <= word })
+            guard let word = reveal?.words.lowerBound, let p = firstWords.lastIndex(where: { $0 <= word })
             else { return }
             let count = paragraphs[p].sentences.reduce(0) { $0 + $1.words.count }
             withAnimation {
@@ -150,8 +167,8 @@ struct ParagraphView: View, Equatable {
     /// Words with a suggestion, by place in the paragraph.
     var suggested: Set<Int> = []
     let active: Int?
-    /// Words being listened to (a suggestion's), by place in the paragraph.
-    var highlighted: Range<Int>?
+    /// The words of the suggestion being looked at or listened to, by place in the paragraph.
+    var focused: Range<Int>?
     var speaker: SpeakerInfo?
     /// The other speakers, to give this paragraph to.
     var others: [(UInt32, String)] = []
@@ -164,7 +181,7 @@ struct ParagraphView: View, Equatable {
     /// The actions are left out: a view keeps the same ones.
     nonisolated static func == (a: ParagraphView, b: ParagraphView) -> Bool {
         a.paragraph == b.paragraph && a.index == b.index && a.firstWord == b.firstWord && a.active == b.active
-            && a.suggested == b.suggested && a.highlighted == b.highlighted
+            && a.suggested == b.suggested && a.focused == b.focused
             && a.speaker == b.speaker && (a.fix == nil) == (b.fix == nil) && (a.give == nil) == (b.give == nil)
             && a.others.map(\.0) == b.others.map(\.0) && a.others.map(\.1) == b.others.map(\.1)
     }
@@ -191,7 +208,7 @@ struct ParagraphView: View, Equatable {
             #if os(macOS)
             ParagraphText(
                 paragraph: paragraph, firstWord: firstWord, suggested: suggested, active: active,
-                highlighted: highlighted, play: play, fix: fix,
+                focused: focused, play: play, fix: fix,
                 speakers: give.map { give in
                     ParagraphText.SpeakerChoice(
                         speakers: ((speaker.map { [($0.id, $0.name)] } ?? []) + others).sorted { $0.0 < $1.0 },
@@ -233,7 +250,7 @@ struct ParagraphView: View, Equatable {
         for (i, sentence) in paragraph.sentences.enumerated() {
             var s = AttributedString(sentence.text)
             s.link = URL(string: "\(Self.scheme)://\(index)/\(i)")
-            if i == active { s.backgroundColor = Color.accentColor.opacity(0.18) }
+            if i == active { s.backgroundColor = Color.accentColor.opacity(0.12) }
             out += s
             if i < paragraph.sentences.count - 1 { out += AttributedString(" ") }
         }

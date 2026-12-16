@@ -4,18 +4,27 @@ import SttKit
 import SwiftUI
 
 /// A paragraph's sentences as selectable text: a click plays a sentence, the sentence being
-/// played is highlighted, and selected words can be fixed ("Verbeteren…" in the context menu) or
-/// given to another speaker ("Spreker kiezen").
+/// played and the suggestion being looked at are highlighted (`TextHighlight`), and selected
+/// words can be fixed ("Verbeteren…" in the context menu) or given to another speaker
+/// ("Spreker kiezen").
 /// AppKit, because SwiftUI's selectable `Text` does not say what is selected.
+///
+/// Nothing can be dragged out of it (there is nowhere to drop words): a drag always selects. So
+/// the sentences are not links, which AppKit drags (`SentenceTextView`).
+///
+/// The highlights are the layout manager's temporary attributes, not part of the text: they
+/// change while a person selects words (playback goes on), and changing the text would change
+/// the selection. The text itself is only set again when its words or underlines change.
 struct ParagraphText: NSViewRepresentable {
     let paragraph: Paragraph
     /// The paragraph's first word, by place among all the transcript's words.
     let firstWord: Int
     /// Words with a suggestion (by place in the paragraph): underlined with dots.
     var suggested: Set<Int> = []
+    /// The sentence being played.
     let active: Int?
-    /// Words being listened to (by place in the paragraph): highlighted.
-    var highlighted: Range<Int>?
+    /// The words of the suggestion being looked at or listened to (by place in the paragraph).
+    var focused: Range<Int>?
     var play: ((Int) -> Void)?
     var fix: FixActions?
     var speakers: SpeakerChoice?
@@ -43,8 +52,8 @@ struct ParagraphText: NSViewRepresentable {
         view.textContainer?.widthTracksTextView = true
         view.isVerticallyResizable = false
         view.isHorizontallyResizable = false
-        view.linkTextAttributes = [.foregroundColor: NSColor.labelColor]
         view.delegate = context.coordinator
+        view.clicked = { [weak coordinator = context.coordinator] i in coordinator?.clicked(at: i) }
         // The word without punctuation around it: "Wils," selects "Wils".
         view.wordRange = { [weak view, weak coordinator = context.coordinator] i in
             guard let word = coordinator?.wordRanges.first(where: { NSLocationInRange(i, $0) }),
@@ -65,16 +74,36 @@ struct ParagraphText: NSViewRepresentable {
     func updateNSView(_ view: NSTextView, context: Context) {
         let c = context.coordinator
         c.parent = self
-        let (text, ranges) = content()
+        let (text, ranges, sentences) = content()
         c.wordRanges = ranges
+        c.sentenceRanges = sentences
         if view.textStorage?.isEqual(to: text) != true {
-            // The highlight of the sentence being played changes often: keep the selection then,
-            // not when the words changed.
+            // Underlines come and go with suggestions: keep the selection then, not when the
+            // words changed.
             let selection = view.selectedRanges
             let sameWords = view.string == text.string
             view.textStorage?.setAttributedString(text)
             if sameWords { view.selectedRanges = selection }
+            c.shown = nil
         }
+        c.show(Self.marks(words: ranges, sentences: sentences, active: active, focused: focused), in: view)
+    }
+
+    /// A highlighted part of the text.
+    struct Mark: Equatable {
+        let range: NSRange
+        let kind: TextHighlight
+    }
+
+    /// The highlights, from bottom to top: a suggestion's words over the sentence being played.
+    static func marks(words: [NSRange], sentences: [NSRange], active: Int?, focused: Range<Int>?) -> [Mark] {
+        var out: [Mark] = []
+        if let active, let range = sentences[safe: active] { out.append(Mark(range: range, kind: .playing)) }
+        if let focused, let first = words[safe: focused.lowerBound], let last = words[safe: focused.upperBound - 1] {
+            out.append(Mark(
+                range: NSRange(location: first.location, length: NSMaxRange(last) - first.location), kind: .suggestion))
+        }
+        return out.sorted { $0.kind < $1.kind }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: NSTextView, context: Context) -> CGSize? {
@@ -92,10 +121,8 @@ struct ParagraphText: NSViewRepresentable {
         return CGSize(width: width, height: height)
     }
 
-    static let scheme = "notulist-sentence"
-
-    /// The text, and where each word is in it.
-    private func content() -> (NSAttributedString, [NSRange]) {
+    /// The text, and where each word and sentence is in it.
+    private func content() -> (NSAttributedString, [NSRange], [NSRange]) {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 3
         let base: [NSAttributedString.Key: Any] = [
@@ -105,6 +132,7 @@ struct ParagraphText: NSViewRepresentable {
         ]
         let out = NSMutableAttributedString()
         var ranges: [NSRange] = []
+        var sentences: [NSRange] = []
         for (i, sentence) in paragraph.sentences.enumerated() {
             if i > 0 { out.append(NSAttributedString(string: " ", attributes: base)) }
             let start = out.length
@@ -122,29 +150,53 @@ struct ParagraphText: NSViewRepresentable {
                 }
             }
             let range = NSRange(location: start, length: out.length - start)
-            if let url = URL(string: "\(Self.scheme)://sentence/\(i)") {
-                out.addAttribute(.link, value: url, range: range)
-                // Instead of the link's address.
-                out.addAttribute(.toolTip, value: String(localized: "Beluisteren", bundle: .module), range: range)
-            }
-            if i == active {
-                out.addAttribute(.backgroundColor, value: NSColor.controlAccentColor.withAlphaComponent(0.18), range: range)
-            }
+            sentences.append(range)
+            out.addAttributes(
+                [.cursor: NSCursor.pointingHand, .toolTip: String(localized: "Beluisteren", bundle: .module)],
+                range: range)
         }
-        if let highlighted, let first = ranges[safe: highlighted.lowerBound],
-            let last = ranges[safe: highlighted.upperBound - 1]
-        {
-            out.addAttribute(
-                .backgroundColor, value: NSColor.findHighlightColor.withAlphaComponent(0.6),
-                range: NSRange(location: first.location, length: NSMaxRange(last) - first.location))
-        }
-        return (out, ranges)
+        return (out, ranges, sentences)
     }
 
-    /// A right-click selects the word under the pointer, unless it is inside the selection:
-    /// AppKit would select the whole sentence, which is a link.
+    /// A click plays the sentence under the pointer; a drag selects, also one that starts in the
+    /// selection (AppKit would drag the words). A right-click selects the word under the pointer,
+    /// unless it is inside the selection: AppKit would select the whole sentence.
     final class SentenceTextView: NSTextView {
         var wordRange: (Int) -> NSRange? = { _ in nil }
+        /// A plain click that selected nothing, on this character.
+        var clicked: (Int) -> Void = { _ in }
+
+        override func mouseDown(with event: NSEvent) {
+            let point = convert(event.locationInWindow, from: nil)
+            let plain = event.modifierFlags.intersection([.shift, .command, .control, .option]).isEmpty
+            if plain && event.clickCount == 1 {
+                let i = characterIndexForInsertion(at: point)
+                if selectedRanges.contains(where: { NSLocationInRange(i, $0.rangeValue) }) {
+                    setSelectedRange(NSRange(location: i, length: 0))
+                }
+            }
+            // Tracks the mouse until it is released.
+            super.mouseDown(with: event)
+            if plain && event.clickCount == 1 && selectedRange().length == 0, let i = character(at: point) {
+                clicked(i)
+            }
+        }
+
+        /// Words are never dragged.
+        override func dragSelection(with event: NSEvent, offset mouseOffset: NSSize, slideBack: Bool) -> Bool {
+            false
+        }
+
+        /// The character under a point, if there is one (not the empty end of a line).
+        private func character(at point: NSPoint) -> Int? {
+            guard let layout = layoutManager, let container = textContainer else { return nil }
+            let at = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+            let glyph = layout.glyphIndex(for: at, in: container)
+            guard glyph < layout.numberOfGlyphs,
+                layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).contains(at)
+            else { return nil }
+            return layout.characterIndexForGlyph(at: glyph)
+        }
 
         override func rightMouseDown(with event: NSEvent) {
             let i = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
@@ -161,20 +213,29 @@ struct ParagraphText: NSViewRepresentable {
         var parent: ParagraphText?
         weak var view: NSTextView?
         var wordRanges: [NSRange] = []
+        var sentenceRanges: [NSRange] = []
+        /// The highlights drawn now; `nil` after the text was set.
+        var shown: [Mark]?
         private var popover: NSPopover?
 
-        func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
-            guard let url = link as? URL, url.scheme == ParagraphText.scheme, let i = Int(url.lastPathComponent)
-            else { return false }
-            parent?.play?(i)
-            return true
+        /// Draws the highlights over the whole text, leaving the text and its selection alone.
+        func show(_ marks: [Mark], in view: NSTextView) {
+            guard marks != shown, let layout = view.layoutManager else { return }
+            let length = (view.string as NSString).length
+            layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: length))
+            for mark in marks where NSMaxRange(mark.range) <= length {
+                layout.addTemporaryAttribute(.backgroundColor, value: mark.kind.color, forCharacterRange: mark.range)
+            }
+            shown = marks
+        }
+
+        /// Plays the sentence a click was on.
+        func clicked(at i: Int) {
+            guard let sentence = sentenceRanges.firstIndex(where: { NSLocationInRange(i, $0) }) else { return }
+            parent?.play?(sentence)
         }
 
         func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
-            // The sentence links are for playing, not for opening or copying.
-            for item in menu.items where item.action.map(NSStringFromSelector)?.contains("Link") == true {
-                menu.removeItem(item)
-            }
             guard request(for: view.selectedRange()) != nil else { return menu }
             var at = 0
             if parent?.fix != nil {
@@ -256,6 +317,19 @@ struct ParagraphText: NSViewRepresentable {
         }
     }
 }
+extension TextHighlight {
+    /// Both follow the appearance (and the accent colour) when drawn.
+    private static let playingColor = NSColor.controlAccentColor.withAlphaComponent(0.12)
+    private static let suggestionNSColor = NSColor(suggestionColor)
+
+    var color: NSColor {
+        switch self {
+        case .playing: Self.playingColor
+        case .suggestion: Self.suggestionNSColor
+        }
+    }
+}
+
 private extension Array {
     subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }

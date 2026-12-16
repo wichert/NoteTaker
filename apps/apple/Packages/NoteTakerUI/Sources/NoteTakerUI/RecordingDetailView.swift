@@ -13,6 +13,8 @@ struct RecordingDetailView: View {
     /// The name typed is someone else's: ask whether they are the same person.
     @State private var sameName: (speaker: UInt32, other: UInt32, name: String)?
     @State private var showSuggestions = false
+    /// The suggestion whose card was clicked last: its words are highlighted while the cards show.
+    @State private var looking: UInt32?
     /// A suggestion's place to show in the transcript.
     @State private var reveal: TranscriptView.Reveal?
     @Environment(\.undoManager) private var undoManager
@@ -49,8 +51,11 @@ struct RecordingDetailView: View {
         }
         .inspector(isPresented: $showSuggestions) {
             SuggestionsView(
-                model: model, recording: recording.id, suggestions: suggestions, player: player,
-                reveal: { reveal = .init(word: Int($0.first)) }
+                model: model, recording: recording.id, suggestions: suggestions, player: player, looking: looking,
+                reveal: { suggestion in
+                    looking = suggestion.id
+                    reveal = .init(words: suggestion.words)
+                }
             )
             .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
         }
@@ -223,7 +228,9 @@ struct RecordingDetailView: View {
                         paragraphs: transcriptParagraphs(transcript: transcript), player: player,
                         speakers: speakerActions,
                         fix: FixActions(model: model, recording: recording.id, player: player, undo: undoManager),
-                        suggested: Set(suggestions.flatMap { Int($0.first)..<Int($0.first + $0.count) }),
+                        suggested: Set(suggestions.flatMap(\.words)),
+                        // Until it is taken over or ignored, or the cards are closed.
+                        looking: showSuggestions ? suggestions.first { $0.id == looking }?.words : nil,
                         reveal: reveal)
                 }
             } else if model.unreadableTranscripts.contains(recording.id) {
