@@ -1,5 +1,8 @@
 # Common tasks. Prerequisites: Rust (rustup), Xcode 27, Python 3 for eval scripts.
-.PHONY: apple-core test test-core test-apple app-test release release-unsigned sparkle-tools appcast publish
+.PHONY: apple-core test test-core test-apple app-test app-debug app-run release release-unsigned sparkle-tools appcast publish
+
+DEBUG_APP := build/DerivedData/Build/Products/Debug/Note Taker.app
+BINDINGS := stt/apple/SttKit/Sources/SttCoreBindings/stt_core.swift
 
 apple-core:            ## Build SttCoreFFI.xcframework and the Swift bindings
 	./scripts/build-apple-core.sh
@@ -16,6 +19,19 @@ test-apple: apple-core ## Swift package tests
 app-test: apple-core   ## macOS app tests (hosted)
 	xcodebuild test -project apps/apple/NoteTaker.xcodeproj -scheme NoteTaker-macOS \
 	  -destination 'platform=macOS' -derivedDataPath build/DerivedData
+
+# A Debug build for trying things out: ad hoc signed, no Sparkle. It uses the real library, so
+# quit the installed app first (LibraryLock). The core is rebuilt only when stt/core changed.
+app-debug:             ## Debug build of the macOS app in build/DerivedData
+	@if [ ! -f "$(BINDINGS)" ] || [ -n "$$(find stt/core -path stt/core/target -prune -o \
+	  \( -name '*.rs' -o -name 'Cargo.toml' -o -name 'Cargo.lock' \) -newer "$(BINDINGS)" -print | head -1)" ]; then \
+	  $(MAKE) apple-core; fi
+	xcodebuild build -quiet -project apps/apple/NoteTaker.xcodeproj -scheme NoteTaker-macOS \
+	  -configuration Debug -destination 'platform=macOS' -derivedDataPath build/DerivedData
+	@echo "Built $(DEBUG_APP)"
+
+app-run: app-debug     ## Debug build, then open it
+	open "$(DEBUG_APP)"
 
 # Releases (docs/release.md, ADR 0008)
 release:               ## Signed, notarized DMG and ZIP in build/release/<version>/
