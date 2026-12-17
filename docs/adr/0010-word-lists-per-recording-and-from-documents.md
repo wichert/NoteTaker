@@ -211,15 +211,16 @@ Every recording is in a context, so nothing is suggested about contexts themselv
 - "Negeren" is kept in the context, so it isn't suggested again.
 
 ### 6. The calendar, as a setting (off by default)
-- **The app's first settings window,** "Instellingen…" (⌘,), the usual place on a Mac. It has the option "Agenda gebruiken bij vergaderingen". It's off by default, with the explanation: "Notulist leest de titel, de beschrijving en de namen van de deelnemers van de afspraak die nu bezig is. Die woorden worden alleen voor deze opname gebruikt."
+- **The app's first settings window,** "Instellingen…" (⌘,), the usual place on a Mac. It has the option "Agenda gebruiken". It's off by default, with the explanation: "Notulist leest de titel, de beschrijving en de namen van de deelnemers van de afspraak die nu bezig is. Die woorden worden alleen voor deze opname gebruikt."
 - **Permission is asked when the switch is turned on** (EventKit full access to events; write-only access can't read).
   - If it's refused, the switch goes back off, with a note on where to allow it (System Settings › Privacy & Security › Calendars).
   - `NSCalendarsFullAccessUsageDescription` goes in `Info.plist` and `InfoPlist.xcstrings`, and `scripts/check-release.sh` checks it.
   - The hardened runtime needs the entitlement `com.apple.security.personal-information.calendars` (next to the microphone's, ADR 0008); `scripts/check-release.sh` checks it too.
-- **When it's on,** "Vergadering opnemen" (and its sheet) looks for the event that is happening now, or starts within 10 minutes. If there is one, it's read like a document named after the event ("Uitnodiging: Stuurgroep Zuidrand"):
+- **When it's on,** every recording (and the sheet "Opname voorbereiden") looks for the event that is happening now, or starts within 10 minutes. If there is one, it's read like a document named after the event ("Uitnodiging: Stuurgroep Zuidrand"):
   - its title, its notes and the attendees' names go through section 4;
   - the words go on the recording's own list.
 - Nothing else is read from the calendar. Nothing is stored apart from the words and the event's title as their source.
+- **Changed by ADR 0011:** this first applied to "Vergadering opnemen" only, as "Agenda gebruiken bij vergaderingen". An iPhone has no meeting recording but lies on the table at a meeting, so it applies to every recording, on every device.
 - The attendees' names could later help to name speakers (ADR 0005).
 
 ### 7. Where it is, and the keys
@@ -315,5 +316,5 @@ Check each source's terms of use before anything goes into `eval/data/`.
   - "Stukken toevoegen…", "{n} woorden gevonden", "Kon {bestand} niet lezen";
   - "Staat in {bestand}", "Staat in de woordenlijst van {context}";
   - "„{woord}” komt voor in {n} opnames van {context}. Toevoegen aan de woordenlijst van {context}?", "Toevoegen", "Negeren";
-  - "Instellingen", "Agenda gebruiken bij vergaderingen".
+  - "Instellingen", "Agenda gebruiken".
   - Whether "context" is the right Dutch word for people who aren't technical is to be tried ("map", "project" and "onderwerp" are the alternatives).
