@@ -18,7 +18,7 @@ struct NoteTakerApp: App {
                 .onAppear {
                     delegate.model = model
                     // Into the current context (ADR 0010), as an import from the menu.
-                    delegate.open = { urls in Task { await model.importFiles(urls) } }
+                    delegate.open = { urls in Task { await model.open(urls) } }
                 }
         }
         .commands {

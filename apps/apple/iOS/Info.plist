@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Merged with the generated Info.plist (ADR 0011). "Open in Notulist" from Files, Voice Memos
+	     and the share sheet; the system hands over a copy. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Audio or video</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.audio</string>
+				<string>public.movie</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<false/>
+	<!-- Recording goes on with the screen locked (ADR 0011). -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
+	<!-- Calendar (ADR 0010, 0011): the event happening now, only when "Agenda gebruiken" is on.
+	     Translated in InfoPlist.xcstrings. -->
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Note Taker reads the title, description and attendees of the meeting happening now, so their names are written right. Only when you turn this on in Settings. Everything stays on this iPhone.</string>
+	<!-- Only Apple's own encryption (HTTPS for the model download): no export compliance documents. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+</dict>
+</plist>

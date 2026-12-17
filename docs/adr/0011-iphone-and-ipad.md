@@ -27,13 +27,18 @@ The core is sans-IO (ADR 0001), so none of this reaches it: it is all host work 
   - speakers: live labels, the final diarization (ADR 0005), and naming and correcting speakers per paragraph (`set_speaker`);
   - playback, tapping a sentence to play it;
   - export and sharing;
-  - contexts and word lists (ADR 0010), including words from documents;
+  - contexts and word lists (ADR 0010), including words from documents, and the calendar (below);
   - the running recording on the Lock Screen and in the Dynamic Island, with Pause and Stop (a Live Activity, below).
 - **Later,** as ADR 0006 and 0007 already say:
   - the fix flow: selecting words, `FixView`, and "Spreker kiezen" for selected words (`give_words`). The text is read-only in v1;
   - suggestion cards (`SuggestionsView`). `AppModel.findSuggestions` doesn't run on iOS in v1, so no battery goes to cards nobody sees. Word lists still work in the final pass.
 - **No meeting recording.** iOS doesn't let an app capture other apps' sound, so there is no counterpart of the Core Audio tap (ADR 0009). `SystemAudioCapture` and `MeetingCapture` are macOS-only (`#if os(macOS)`), and "Vergadering opnemen" is hidden on iOS, not disabled. A meeting on the same phone, or through its speaker, is recorded with the microphone like any other.
 - **No sync in v1.** Each device has its own library. Export and the share sheet move files between devices. Sync is a decision of its own (which service, conflicts, a recording that is open on two devices, the 230 MB an hour of `audio-16k.f32`) and gets its own ADR.
+
+### Word lists during and after a recording, and the calendar
+- **No "Woorden…" or "Stukken toevoegen…" during or after a recording on iOS** (Mac mockups 8 and 11). What they find in text already spoken comes back as suggestions, and suggestions aren't in v1. Words come from the context's list and from the sheet "Opname voorbereiden", before the recording starts.
+- **A word from a document** has "Woorden uit <file> verwijderen" on its edit screen: the Mac's context menu on the table, which a list on a phone doesn't have.
+- **The calendar applies to every recording, on every device, the Mac included** (it changes ADR 0010 section 6, where it was for "Vergadering opnemen" only). An iPhone has no meeting recording, but lies on the table at a meeting. The setting is called "Agenda gebruiken"; when it's on, a recording (and "Opname voorbereiden") reads the event happening now or starting within 10 minutes, as before. It stays off by default, and the permission text in `InfoPlist.xcstrings` already fits.
 
 ### One universal app
 - **One app target, `NoteTaker-iOS`,** for iPhone and iPad, iOS 27, in `apps/apple/NoteTaker.xcodeproj`. Its only companion is the Live Activity's widget extension (below).

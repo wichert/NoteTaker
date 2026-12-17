@@ -141,15 +141,63 @@
     "Alles blijft op deze Mac": {
       "localizations": {
         "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Alles blijft op deze Mac"
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Alles blijft op deze iPhone"
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Alles blijft op deze iPad"
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Alles blijft op deze Mac"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Alles blijft op dit apparaat"
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Everything stays on this Mac"
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Everything stays on this iPhone"
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Everything stays on this iPad"
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Everything stays on this Mac"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Everything stays on this device"
+                }
+              }
+            }
           }
         }
       }
@@ -365,15 +413,63 @@
     "Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten je Mac nooit.": {
       "localizations": {
         "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten je Mac nooit."
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten deze iPhone nooit."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten deze iPad nooit."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten je Mac nooit."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten dit apparaat nooit."
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This happens once. After that everything works without internet, and your recordings never leave your Mac."
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This happens once. After that everything works without internet, and your recordings never leave this iPhone."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This happens once. After that everything works without internet, and your recordings never leave this iPad."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This happens once. After that everything works without internet, and your recordings never leave your Mac."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This happens once. After that everything works without internet, and your recordings never leave this device."
+                }
+              }
+            }
           }
         }
       }
@@ -1279,15 +1375,63 @@
     "Systeeminstellingen openen": {
       "localizations": {
         "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Systeeminstellingen openen"
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Instellingen openen"
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Instellingen openen"
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Systeeminstellingen openen"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Instellingen openen"
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open System Settings"
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Open Settings"
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Open Settings"
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Open System Settings"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Open Settings"
+                }
+              }
+            }
           }
         }
       }
@@ -1423,15 +1567,63 @@
     "Voorbereiden op deze Mac…": {
       "localizations": {
         "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Voorbereiden op deze Mac…"
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Voorbereiden op dit apparaat…"
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Voorbereiden op dit apparaat…"
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Voorbereiden op deze Mac…"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Voorbereiden op dit apparaat…"
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preparing for this Mac…"
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Preparing for this device…"
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Preparing for this device…"
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Preparing for this Mac…"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Preparing for this device…"
+                }
+              }
+            }
           }
         }
       }
@@ -1631,15 +1823,63 @@
     "Zet Notulist aan bij Privacy en beveiliging › Microfoon.": {
       "localizations": {
         "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zet Notulist aan bij Privacy en beveiliging › Microfoon."
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Zet Notulist aan bij Instellingen › Apps › Notulist."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Zet Notulist aan bij Instellingen › Apps › Notulist."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Zet Notulist aan bij Privacy en beveiliging › Microfoon."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Zet Notulist aan bij Instellingen › Apps › Notulist."
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Turn on Note Taker in Privacy & Security › Microphone."
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Turn on Note Taker in Settings › Apps › Note Taker."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Turn on Note Taker in Settings › Apps › Note Taker."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Turn on Note Taker in Privacy & Security › Microphone."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Turn on Note Taker in Settings › Apps › Note Taker."
+                }
+              }
+            }
           }
         }
       }
@@ -2135,15 +2375,63 @@
     "Er is niet genoeg ruimte op deze Mac om op te nemen. Maak eerst ruimte vrij.": {
       "localizations": {
         "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Er is niet genoeg ruimte op deze Mac om op te nemen. Maak eerst ruimte vrij."
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Er is niet genoeg ruimte op deze iPhone om op te nemen. Maak eerst ruimte vrij."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Er is niet genoeg ruimte op deze iPad om op te nemen. Maak eerst ruimte vrij."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Er is niet genoeg ruimte op deze Mac om op te nemen. Maak eerst ruimte vrij."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Er is niet genoeg ruimte op dit apparaat om op te nemen. Maak eerst ruimte vrij."
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "There isn’t enough space on this Mac to record. Free up some space first."
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There isn’t enough space on this iPhone to record. Free up some space first."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There isn’t enough space on this iPad to record. Free up some space first."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There isn’t enough space on this Mac to record. Free up some space first."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There isn’t enough space on this device to record. Free up some space first."
+                }
+              }
+            }
           }
         }
       }
@@ -2151,15 +2439,63 @@
     "Deze Mac is bijna vol. De opname is gestopt en bewaard.": {
       "localizations": {
         "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Deze Mac is bijna vol. De opname is gestopt en bewaard."
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Deze iPhone is bijna vol. De opname is gestopt en bewaard."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Deze iPad is bijna vol. De opname is gestopt en bewaard."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Deze Mac is bijna vol. De opname is gestopt en bewaard."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Dit apparaat is bijna vol. De opname is gestopt en bewaard."
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This Mac is almost full. The recording has stopped and was kept."
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This iPhone is almost full. The recording has stopped and was kept."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This iPad is almost full. The recording has stopped and was kept."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This Mac is almost full. The recording has stopped and was kept."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This device is almost full. The recording has stopped and was kept."
+                }
+              }
+            }
           }
         }
       }
@@ -2167,15 +2503,63 @@
     "Er is niet genoeg ruimte op deze Mac om „%@” toe te voegen.": {
       "localizations": {
         "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Er is niet genoeg ruimte op deze Mac om „%@” toe te voegen."
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Er is niet genoeg ruimte op deze iPhone om „%@” toe te voegen."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Er is niet genoeg ruimte op deze iPad om „%@” toe te voegen."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Er is niet genoeg ruimte op deze Mac om „%@” toe te voegen."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Er is niet genoeg ruimte op dit apparaat om „%@” toe te voegen."
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "There isn’t enough space on this Mac to add “%@”."
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There isn’t enough space on this iPhone to add “%@”."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There isn’t enough space on this iPad to add “%@”."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There isn’t enough space on this Mac to add “%@”."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There isn’t enough space on this device to add “%@”."
+                }
+              }
+            }
           }
         }
       }
@@ -2231,15 +2615,63 @@
     "Er is weinig ruimte op deze Mac": {
       "localizations": {
         "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Er is weinig ruimte op deze Mac"
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Er is weinig ruimte op deze iPhone"
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Er is weinig ruimte op deze iPad"
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Er is weinig ruimte op deze Mac"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Er is weinig ruimte op dit apparaat"
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This Mac is low on space"
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This iPhone is low on space"
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This iPad is low on space"
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This Mac is low on space"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This device is low on space"
+                }
+              }
+            }
           }
         }
       }
@@ -2391,15 +2823,63 @@
     "Een wijziging kon niet worden bewaard. Misschien is er te weinig ruimte op deze Mac.": {
       "localizations": {
         "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Een wijziging kon niet worden bewaard. Misschien is er te weinig ruimte op deze Mac."
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Een wijziging kon niet worden bewaard. Misschien is er te weinig ruimte op deze iPhone."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Een wijziging kon niet worden bewaard. Misschien is er te weinig ruimte op deze iPad."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Een wijziging kon niet worden bewaard. Misschien is er te weinig ruimte op deze Mac."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Een wijziging kon niet worden bewaard. Misschien is er te weinig ruimte op dit apparaat."
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A change couldn’t be saved. This Mac may be low on space."
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A change couldn’t be saved. This iPhone may be low on space."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A change couldn’t be saved. This iPad may be low on space."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A change couldn’t be saved. This Mac may be low on space."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A change couldn’t be saved. This device may be low on space."
+                }
+              }
+            }
           }
         }
       }
@@ -3839,15 +4319,63 @@
     "Bij het aanzetten vraagt je Mac om toestemming.": {
       "localizations": {
         "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bij het aanzetten vraagt je Mac om toestemming."
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Bij het aanzetten vraagt je iPhone om toestemming."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Bij het aanzetten vraagt je iPad om toestemming."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Bij het aanzetten vraagt je Mac om toestemming."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Bij het aanzetten vraagt dit apparaat om toestemming."
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When you turn this on, your Mac asks for permission."
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "When you turn this on, your iPhone asks for permission."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "When you turn this on, your iPad asks for permission."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "When you turn this on, your Mac asks for permission."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "When you turn this on, this device asks for permission."
+                }
+              }
+            }
           }
         }
       }
@@ -3855,15 +4383,63 @@
     "Zet Notulist aan bij Privacy en beveiliging › Agenda’s.": {
       "localizations": {
         "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zet Notulist aan bij Privacy en beveiliging › Agenda’s."
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Zet Notulist aan bij Instellingen › Apps › Notulist › Agenda’s."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Zet Notulist aan bij Instellingen › Apps › Notulist › Agenda’s."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Zet Notulist aan bij Privacy en beveiliging › Agenda’s."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Zet Notulist aan bij Instellingen › Apps › Notulist › Agenda’s."
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Turn on Note Taker in Privacy & Security › Calendars."
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Turn on Note Taker in Settings › Apps › Note Taker › Calendars."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Turn on Note Taker in Settings › Apps › Note Taker › Calendars."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Turn on Note Taker in Privacy & Security › Calendars."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Turn on Note Taker in Settings › Apps › Note Taker › Calendars."
+                }
+              }
+            }
           }
         }
       }

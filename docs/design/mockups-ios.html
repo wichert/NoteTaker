@@ -1,0 +1,805 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Note Taker (Notulist): iPhone en iPad (voorstel, ADR 0011)</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css">
+<style>
+:root{--radius:8px;--border:rgba(0,0,0,.08);--border-strong:rgba(0,0,0,.18);--surface-1:#fafaf8;--surface-2:#fff;--surface-popover:#fff;--bg-neutral:#f1efe8;--fill-ghost-selected:rgba(0,0,0,.08);--text-primary:rgba(0,0,0,.9);--text-secondary:rgba(0,0,0,.6);--text-muted:rgba(0,0,0,.45);--text-accent:#185fa5;--fill-accent:#378add;--bg-accent:#e6f1fb;--text-danger:#a32d2d;--fill-danger:#e24b4a;--fill-primary:#191919;--on-primary:#fff;--solid-muted:#b4b2a9;--bg-highlight:#fac77566;--scrim:rgba(0,0,0,.18);--text-warning:#a85a0c;--bg-warning:#fbeedd}
+@media (prefers-color-scheme:dark){:root{--border:rgba(255,255,255,.08);--border-strong:rgba(255,255,255,.2);--surface-1:#191919;--surface-2:#1f1f1f;--surface-popover:#303030;--bg-neutral:#2c2c2a;--fill-ghost-selected:rgba(255,255,255,.12);--text-primary:rgba(255,255,255,.93);--text-secondary:rgba(255,255,255,.6);--text-muted:rgba(255,255,255,.45);--text-accent:#85b7eb;--bg-accent:#0c447c;--text-danger:#f09595;--fill-primary:#efefef;--on-primary:#191919;--scrim:rgba(0,0,0,.45);--text-warning:#f0b070;--bg-warning:#4a3210}}
+body{font:14px/1.5 -apple-system,system-ui,sans-serif;color:var(--text-primary);background:var(--surface-1);max-width:760px;margin:2rem auto;padding:0 1rem}
+h1{font-size:22px;font-weight:500} h2{font-size:16px;font-weight:500;margin:2.25rem 0 .75rem} p.lead{color:var(--text-secondary)}
+.note{font-size:13px;color:var(--text-secondary);margin:0 0 1.75rem}
+.note li{margin:2px 0}
+.cap{font-size:12px;color:var(--text-secondary);margin:0 0 6px}
+.meta{font-size:11px;color:var(--text-secondary)}
+.chip{display:inline-block;font-size:11px;padding:2px 8px;border-radius:var(--radius);background:var(--bg-neutral);color:var(--text-secondary);margin:0 4px 4px 0}
+.btn{font-size:12px;padding:4px 10px;border:0.5px solid var(--border-strong);border-radius:var(--radius);display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.pri{background:var(--fill-primary);color:var(--on-primary);border-color:transparent}
+.spk{font-size:12px;font-weight:500;margin:12px 0 2px;color:var(--text-secondary)}
+.ts{font-size:11px;color:var(--text-muted);margin-left:6px;font-weight:400}
+.t{font-size:15px;line-height:1.55;margin:0}
+.ac{color:var(--text-accent)} .warn{color:var(--text-warning)} .mut{color:var(--text-muted)} .sec2{color:var(--text-secondary)}
+.play{background:var(--bg-accent);border-radius:4px;padding:0 2px}
+.row{display:flex;align-items:center;gap:8px}
+.new{font-size:10px;color:var(--text-accent);border:0.5px solid var(--text-accent);border-radius:4px;padding:0 4px;margin-left:4px}
+
+/* iPhone frame: 390 × 844 points at about 0.85 */
+.phones{display:flex;flex-wrap:wrap;gap:22px 30px;justify-content:center;margin:0 0 1.25rem}
+figure.ph{margin:0;width:330px}
+figure.ph>.cap{min-height:36px}
+.phone{height:700px;border:0.5px solid var(--border-strong);border-radius:44px;background:var(--surface-2);overflow:hidden;position:relative;display:flex;flex-direction:column;font-size:15px;box-shadow:0 1px 0 var(--border)}
+.phone.grey{background:var(--surface-1)}
+.island{position:absolute;top:10px;left:50%;transform:translateX(-50%);width:96px;height:28px;border-radius:14px;background:#000;z-index:5}
+.sb{display:flex;justify-content:space-between;align-items:center;padding:14px 30px 8px;font-size:14px;font-weight:600;flex:none;height:22px}
+.sb .ic{display:flex;gap:4px;font-size:15px}
+.home{position:absolute;bottom:7px;left:50%;transform:translateX(-50%);width:118px;height:5px;border-radius:3px;background:var(--text-primary);opacity:.8;z-index:6}
+.tb{display:flex;align-items:center;gap:14px;padding:4px 16px;min-height:34px;color:var(--text-accent);font-size:16px;flex:none}
+.tb .ti{font-size:22px}
+.tb .sp{flex:1}
+.tb .mid{color:var(--text-primary);font-weight:600;font-size:16px;position:absolute;left:0;right:0;text-align:center;pointer-events:none}
+.lt{font-size:30px;font-weight:600;padding:0 16px 8px;letter-spacing:-.3px;flex:none}
+.srch{margin:0 16px 12px;padding:7px 10px;border-radius:10px;background:var(--bg-neutral);color:var(--text-muted);display:flex;gap:6px;align-items:center;font-size:15px;flex:none}
+.body{flex:1;overflow:hidden;position:relative}
+.sh{font-size:13px;color:var(--text-secondary);padding:14px 32px 6px}
+.sf{font-size:12px;color:var(--text-secondary);padding:6px 32px 0;line-height:1.4}
+.grp{margin:0 16px;border-radius:12px;background:var(--surface-2);border:0.5px solid var(--border);overflow:hidden}
+.phone:not(.grey) .grp{background:var(--surface-1)}
+.cell{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:0.5px solid var(--border);min-height:24px;position:relative}
+.cell:last-child{border-bottom:0}
+.cell>.ti:first-child{font-size:20px;color:var(--text-accent)}
+.cell .end{margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--text-secondary)}
+.cell .end .ti{font-size:16px;color:var(--text-muted)}
+.sub{font-size:13px;color:var(--text-secondary);line-height:1.3}
+.fld{flex:1;color:var(--text-muted)}
+.swipe{display:flex;overflow:hidden}
+.swipe .move{flex:none;width:100%;transform:translateX(-96px)}
+.swipe .act{position:absolute;right:0;top:0;bottom:0;width:96px;background:var(--fill-danger);color:#fff;display:flex;align-items:center;justify-content:center;font-size:14px}
+.toggle{width:46px;height:28px;border-radius:14px;background:var(--bg-neutral);border:0.5px solid var(--border-strong);position:relative;flex:none}
+.toggle::after{content:"";position:absolute;top:2px;left:2px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.toggle.on{background:var(--fill-accent);border-color:transparent}
+.toggle.on::after{left:20px}
+.spin{width:12px;height:12px;border-radius:50%;border:2px solid var(--border-strong);border-top-color:var(--text-secondary);display:inline-block;flex:none}
+.bar{height:4px;border-radius:2px;background:var(--border-strong);position:relative}
+.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--fill-accent)}
+
+/* record button, stop, pause */
+.recbar{flex:none;padding:12px 0 28px;display:flex;flex-direction:column;align-items:center;gap:5px;border-top:0.5px solid var(--border);background:var(--surface-2);font-size:12px;color:var(--text-secondary)}
+.recbtn{width:64px;height:64px;border-radius:50%;border:3px solid var(--border-strong);display:flex;align-items:center;justify-content:center;flex:none}
+.recbtn span{width:50px;height:50px;border-radius:50%;background:var(--fill-danger)}
+.recbtn.stop{width:76px;height:76px}
+.recbtn.stop span{width:30px;height:30px;border-radius:7px}
+.round{width:56px;height:56px;border-radius:50%;background:var(--bg-neutral);display:flex;align-items:center;justify-content:center;font-size:24px;flex:none}
+.round.go{background:var(--fill-danger);color:#fff}
+.ctl{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);width:96px}
+.controls{flex:none;display:flex;justify-content:center;align-items:flex-end;gap:18px;padding:12px 0 30px;border-top:0.5px solid var(--border)}
+.level{display:flex;align-items:center;justify-content:center;gap:2px;height:30px}
+.level i{width:3px;border-radius:2px;background:var(--fill-accent);opacity:.75}
+.pop{display:inline-flex;align-items:center;gap:4px;border-radius:14px;padding:4px 10px;background:var(--bg-neutral);font-size:14px;color:var(--text-primary)}
+.pbtn{display:flex;justify-content:center;align-items:center;gap:6px;border-radius:12px;padding:12px;font-size:16px;font-weight:600;background:var(--fill-accent);color:#fff}
+.pbtn.soft{background:var(--bg-neutral);color:var(--text-accent);font-weight:500}
+.banner{border-radius:12px;padding:10px 12px;font-size:14px;display:flex;gap:10px;align-items:flex-start}
+
+/* player */
+.player{flex:none;display:flex;align-items:center;gap:10px;padding:10px 16px 28px;border-top:0.5px solid var(--border);background:var(--surface-2);font-size:12px;color:var(--text-secondary);font-variant-numeric:tabular-nums}
+.pp{width:34px;height:34px;border-radius:50%;background:var(--fill-primary);color:var(--on-primary);display:flex;align-items:center;justify-content:center;font-size:17px;flex:none}
+
+/* menus, sheets, alerts */
+.dim{position:absolute;inset:0;background:var(--scrim);z-index:2}
+.imenu{position:absolute;background:var(--surface-popover);border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.28);min-width:240px;font-size:15px;overflow:hidden;z-index:3}
+.imenu .mi{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:0.5px solid var(--border)}
+.imenu .mi:last-child{border-bottom:0}
+.imenu .mi .ti{margin-left:auto;font-size:18px}
+.imenu .mh{font-size:12px;color:var(--text-secondary);padding:8px 16px 4px}
+.imenu .gap{height:7px;background:var(--border)}
+.imenu .ind{padding-left:30px}
+.psheet{position:absolute;left:0;right:0;bottom:0;top:54px;border-radius:14px 14px 0 0;background:var(--surface-1);z-index:3;box-shadow:0 -4px 24px rgba(0,0,0,.15);display:flex;flex-direction:column}
+.grab{width:36px;height:5px;border-radius:3px;background:var(--border-strong);margin:6px auto 2px;flex:none}
+.alert{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);width:270px;border-radius:14px;background:var(--surface-popover);text-align:center;overflow:hidden;z-index:3;box-shadow:0 12px 40px rgba(0,0,0,.28)}
+.alert .ab{padding:16px 16px 12px}
+.alert .at{font-size:16px;font-weight:600;margin-bottom:3px}
+.alert .am{font-size:13px;line-height:1.35}
+.alert .af{margin-top:12px;text-align:left;border:0.5px solid var(--border-strong);border-radius:7px;padding:5px 8px;font-size:14px;background:var(--surface-2)}
+.alert .abtns{display:flex;border-top:0.5px solid var(--border-strong)}
+.alert .abtns span{flex:1;padding:11px 4px;color:var(--text-accent);font-size:16px}
+.alert .abtns span+span{border-left:0.5px solid var(--border-strong)}
+.alert .stack span{display:block;padding:11px 4px;color:var(--text-accent);font-size:16px;border-top:0.5px solid var(--border-strong)}
+.fade{position:absolute;left:0;right:0;top:0;height:40px;background:linear-gradient(var(--surface-2),transparent);z-index:1}
+
+/* lock screen, Live Activity, Dynamic Island: drawn by iOS, so the same in light and dark */
+.lock{background:linear-gradient(165deg,#6b7b8c,#36424f 55%,#1c232c);color:#fff}
+.lock .home{background:#fff}
+.ldate{text-align:center;font-size:17px;font-weight:500;margin-top:16px;opacity:.9;flex:none}
+.lclock{text-align:center;font-size:86px;font-weight:600;line-height:1;letter-spacing:-2px;flex:none}
+.la{margin:0 10px;border-radius:24px;background:rgba(18,18,18,.74);padding:14px 16px 16px;color:#fff;flex:none}
+.la .lt2{font-size:13px;color:rgba(255,255,255,.65);display:flex;align-items:center;gap:6px}
+.appic{width:20px;height:20px;border-radius:5px;background:linear-gradient(160deg,#4a90d9,#185fa5);display:inline-flex;align-items:center;justify-content:center;font-size:13px;color:#fff;flex:none}
+.ltime{font-size:34px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.5px;line-height:1.1}
+.rdot{width:10px;height:10px;border-radius:50%;background:#ff453a;display:inline-block;flex:none}
+.lbtns{display:flex;gap:10px;margin-top:12px}
+.lbtn{flex:1;border-radius:14px;padding:9px 4px;text-align:center;font-size:15px;white-space:nowrap;font-weight:600;background:rgba(255,255,255,.16);display:flex;align-items:center;justify-content:center;gap:6px}
+.lbtn.stop{background:#e24b4a}
+.lbtn.go{background:#fff;color:#1c232c}
+.lfoot{display:flex;justify-content:space-between;padding:18px 46px 34px;flex:none}
+.lfoot span{width:46px;height:46px;border-radius:50%;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;font-size:20px}
+.homescr{background:linear-gradient(165deg,#8a9bab,#4b5967 60%,#2a333d);color:#fff}
+.icons{display:grid;grid-template-columns:repeat(4,1fr);gap:22px 18px;padding:30px 26px 0}
+.icons span{aspect-ratio:1;border-radius:14px;background:rgba(255,255,255,.22)}
+.isl-x{position:absolute;top:9px;left:9px;right:9px;border-radius:42px;background:#000;color:#fff;padding:14px 18px 16px;z-index:5}
+.isl-c{display:inline-flex;align-items:center;justify-content:space-between;width:190px;height:30px;border-radius:15px;background:#000;color:#fff;padding:0 12px;font-size:13px;font-weight:600;vertical-align:middle;box-sizing:border-box}
+
+/* iPad frame: 1180 × 820 points at about 0.62 */
+.ipad{height:500px;border:0.5px solid var(--border-strong);border-radius:24px;background:var(--surface-2);overflow:hidden;display:flex;flex-direction:column;font-size:13px;margin:0 0 1.25rem}
+.ipad .sb{padding:8px 22px 2px;font-size:12px;height:16px}
+.iside{width:220px;border-right:0.5px solid var(--border);background:var(--surface-1);padding:4px 8px;font-size:13px;flex:none}
+.iside .item{padding:6px 8px;border-radius:var(--radius);margin-bottom:2px}
+.iside .sel{background:var(--fill-ghost-selected)}
+.iside .ctx{display:flex;align-items:center;gap:6px;padding:8px 8px 4px;font-size:12px;font-weight:500;color:var(--text-secondary)}
+.iside .ind{padding-left:22px}
+table.copy{border-collapse:collapse;width:100%;font-size:13px;margin-bottom:1.75rem}
+table.copy th,table.copy td{text-align:left;padding:5px 8px;border-bottom:0.5px solid var(--border);vertical-align:top}
+table.copy th{font-weight:500;color:var(--text-secondary);font-size:12px}
+</style>
+</head>
+<body>
+<h1>Notulist op iPhone en iPad</h1>
+<p class="lead">Voorstel bij ADR 0011. Versie 1 is "opnemen en lezen": opnemen, importeren, uitschrijven, sprekers, afspelen, delen, contexten en woordenlijsten. Zelfde principes als <code>mockups.html</code>: gewone woorden, één duidelijke handeling per scherm, privacy één keer en duidelijk gezegd. Nederlands eerst; Engels via de String Catalogs. Op de iPad is het de Mac-indeling (7).</p>
+
+<h2>Waar het zit</h2>
+<ul class="note">
+  <li><b>Opnemen is één tik.</b> De rode knop staat onderaan in de bibliotheek, op elk niveau, en neemt meteen op in de context die je ziet (in de lijst van contexten: die van de vorige opname, net als op de Mac). Lang indrukken geeft de tweede manier: eerst voorbereiden (1d).</li>
+  <li><b>Contexten, dan opnames.</b> De zijbalk van de Mac wordt op een iPhone een stapel: de contexten, een context met zijn opnames, een opname met het verslag. Zoeken zoekt in alles (1c).</li>
+  <li><b>Het verslag lees je, en je luistert.</b> Een tik op een zin speelt hem af; een tik op een naam opent het menu van die spreker. Tekst selecteren en verbeteren komen later, op dezelfde tekst.</li>
+  <li><b>Op slot loopt de opname door.</b> Het toegangsscherm en het Dynamic Island laten de tijd zien, met Pauze en Stoppen (2e–2h).</li>
+  <li><b>Instellingen in een blad.</b> Het tandwiel linksboven in de bibliotheek; daar staat ook "Zelftest uitvoeren" (5).</li>
+</ul>
+
+<h2>1 · Bibliotheek</h2>
+<div class="phones">
+  <figure class="ph"><p class="cap">1a · De contexten</p>
+  <div class="phone grey"><span class="island"></span>
+    <div class="sb"><span>9:41</span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>
+    <div class="tb"><i class="ti ti-settings" aria-label="Instellingen"></i><span class="sp"></span><i class="ti ti-download" aria-label="Importeren"></i></div>
+    <div class="lt">Notulist</div>
+    <div class="srch"><i class="ti ti-search" aria-hidden="true"></i>Zoeken</div>
+    <div class="body">
+      <div class="grp">
+        <div class="cell"><i class="ti ti-folder" aria-hidden="true"></i><span>Zuidrand</span><span class="end">12<i class="ti ti-chevron-right"></i></span></div>
+        <div class="cell"><i class="ti ti-folder" aria-hidden="true"></i><span>Klant Brinkhorst</span><span class="end">5<i class="ti ti-chevron-right"></i></span></div>
+        <div class="cell"><i class="ti ti-folder" aria-hidden="true"></i><span>Algemeen</span><span class="end">14<i class="ti ti-chevron-right"></i></span></div>
+      </div>
+      <div class="grp" style="margin-top:20px"><div class="cell ac"><i class="ti ti-plus" aria-hidden="true"></i><span>Nieuwe context</span></div></div>
+      <div class="sf" style="margin-top:18px;text-align:center"><i class="ti ti-lock" aria-hidden="true"></i> Alles blijft op deze iPhone</div>
+    </div>
+    <div class="recbar"><div class="recbtn" aria-label="Opnemen in Zuidrand"><span></span></div>Opnemen in Zuidrand</div>
+    <span class="home"></span>
+  </div></figure>
+
+  <figure class="ph"><p class="cap">1b · Een context: woordenlijst, taal, opnames</p>
+  <div class="phone grey"><span class="island"></span>
+    <div class="sb"><span>9:41</span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>
+    <div class="tb"><span><i class="ti ti-chevron-left" style="vertical-align:-4px"></i>Notulist</span><span class="sp"></span><i class="ti ti-dots-circle-horizontal" aria-label="Meer"></i></div>
+    <div class="lt">Zuidrand</div>
+    <div class="body">
+      <div class="grp">
+        <div class="cell"><i class="ti ti-book" aria-hidden="true"></i><span>Woordenlijst</span><span class="end">80 woorden<i class="ti ti-chevron-right"></i></span></div>
+        <div class="cell"><i class="ti ti-language" aria-hidden="true"></i><span>Taal</span><span class="end">Nederlands<i class="ti ti-selector"></i></span></div>
+      </div>
+      <div class="sh">Opnames</div>
+      <div class="grp">
+        <div class="cell"><div><div>Stuurgroep 12 jan</div><div class="sub">Vandaag · 1 u 28 min</div></div><span class="end"><i class="ti ti-chevron-right"></i></span></div>
+        <div class="cell"><div><div>Interview wethouder</div><div class="sub row" style="gap:6px"><span class="spin"></span>Wordt uitgeschreven · 40%</div></div><span class="end"><i class="ti ti-chevron-right"></i></span></div>
+        <div class="cell swipe"><div class="move"><div>Stuurgroep 8 dec</div><div class="sub">8 dec · 1 u 31 min</div></div><span class="act">Verwijderen</span></div>
+        <div class="cell"><div><div>Werkbezoek A27</div><div class="sub warn">Onderbroken</div></div><span class="end"><i class="ti ti-chevron-right"></i></span></div>
+        <div class="cell"><div><div>Bewonersavond</div><div class="sub">2 dec · 2 u 4 min</div></div><span class="end"><i class="ti ti-chevron-right"></i></span></div>
+      </div>
+    </div>
+    <div class="recbar"><div class="recbtn" aria-label="Opnemen in Zuidrand"><span></span></div>Opnemen in Zuidrand</div>
+    <span class="home"></span>
+  </div></figure>
+
+  <figure class="ph"><p class="cap">1c · Zoeken: in namen van opnames, contexten en hun woorden</p>
+  <div class="phone grey"><span class="island"></span>
+    <div class="sb"><span>9:41</span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>
+    <div class="row" style="padding:6px 16px 12px;flex:none"><div class="srch" style="margin:0;flex:1;color:var(--text-primary)"><i class="ti ti-search mut" aria-hidden="true"></i>stuurgroep<i class="ti ti-circle-x mut" style="margin-left:auto" aria-hidden="true"></i></div><span class="ac">Annuleren</span></div>
+    <div class="body">
+      <div class="sh" style="padding-top:2px">Zuidrand</div>
+      <div class="grp">
+        <div class="cell"><div><div>Stuurgroep 12 jan</div><div class="sub">Vandaag · 1 u 28 min</div></div><span class="end"><i class="ti ti-chevron-right"></i></span></div>
+        <div class="cell"><div><div>Stuurgroep 8 dec</div><div class="sub">8 dec · 1 u 31 min</div></div><span class="end"><i class="ti ti-chevron-right"></i></span></div>
+      </div>
+      <div class="sh">Algemeen</div>
+      <div class="grp">
+        <div class="cell"><div><div>Voorbereiding stuurgroep</div><div class="sub">28 nov · 14 min</div></div><span class="end"><i class="ti ti-chevron-right"></i></span></div>
+      </div>
+    </div>
+    <span class="home"></span>
+  </div></figure>
+
+  <figure class="ph"><p class="cap">1d · Lang indrukken op de opnameknop</p>
+  <div class="phone grey"><span class="island"></span>
+    <div class="sb"><span>9:41</span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>
+    <div class="tb"><span><i class="ti ti-chevron-left" style="vertical-align:-4px"></i>Notulist</span><span class="sp"></span><i class="ti ti-dots-circle-horizontal"></i></div>
+    <div class="lt">Zuidrand</div>
+    <div class="body">
+      <div class="grp">
+        <div class="cell"><i class="ti ti-book"></i><span>Woordenlijst</span><span class="end">80 woorden<i class="ti ti-chevron-right"></i></span></div>
+        <div class="cell"><i class="ti ti-language"></i><span>Taal</span><span class="end">Nederlands<i class="ti ti-selector"></i></span></div>
+      </div>
+      <div class="sh">Opnames</div>
+      <div class="grp">
+        <div class="cell"><div><div>Stuurgroep 12 jan</div><div class="sub">Vandaag · 1 u 28 min</div></div></div>
+        <div class="cell"><div><div>Stuurgroep 8 dec</div><div class="sub">8 dec · 1 u 31 min</div></div></div>
+      </div>
+    </div>
+    <div class="dim"></div>
+    <div class="imenu" style="left:45px;bottom:122px">
+      <div class="mi">Opnemen in Zuidrand<i class="ti ti-microphone"></i></div>
+      <div class="mi">Opname voorbereiden…<i class="ti ti-list-check"></i></div>
+    </div>
+    <div class="recbar" style="position:relative;z-index:3;border-top:0;background:transparent;color:transparent"><div class="recbtn" style="background:var(--surface-2)"><span></span></div>.</div>
+    <span class="home"></span>
+  </div></figure>
+</div>
+<ul class="note">
+  <li>Op een iPhone klapt de <code>NavigationSplitView</code> in tot deze stapel; een keuze in de lijst opent het volgende scherm. Er is geen "Kies een opname"-scherm.</li>
+  <li>Importeren (<i class="ti ti-download"></i>) opent Bestanden en begint meteen in de context die je ziet. Een geluidsbestand dat in Dictafoon of Bestanden met "Open in Notulist" wordt gedeeld, gaat ook zo.</li>
+  <li>Vegen naar links op een opname: "Verwijderen" (naar de prullenmand, vraagt eerst, zoals op de Mac). Lang indrukken: "Naam wijzigen…", "Verplaatsen naar ▸", "Verwijderen…". Bij een context: "Naam wijzigen…" en "Context verwijderen…" (onder <i class="ti ti-dots-circle-horizontal"></i> en door lang indrukken in 1a).</li>
+  <li>"Opname voorbereiden…" opent het blad van de Mac (mockup 7 in <code>mockups-contexts.html</code>) als blad van onderen, met de woorden in de lijst van 6. Stukken toevoegen kiest bestanden in Bestanden; slepen kan op de iPad.</li>
+  <li>Zoeken vindt wat de Mac vindt: de naam van een opname, of een context waarvan de naam of een woord past (dan al zijn opnames).</li>
+</ul>
+
+<h2>2 · Opnemen</h2>
+<div class="phones">
+  <figure class="ph"><p class="cap">2a · Opnemen: de tekst verschijnt terwijl er gesproken wordt</p>
+  <div class="phone"><span class="island"></span>
+    <div class="sb"><span>9:41</span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>
+    <div class="tb" style="color:var(--text-primary)"><span class="pop"><i class="ti ti-folder" aria-hidden="true"></i>Zuidrand<i class="ti ti-selector" style="font-size:14px" aria-hidden="true"></i></span></div>
+    <div style="text-align:center;flex:none;padding:10px 0 4px">
+      <div class="row" style="justify-content:center;gap:8px;color:var(--text-danger);font-size:13px"><span style="width:9px;height:9px;border-radius:50%;background:var(--fill-danger)"></span>Opname</div>
+      <div style="font-size:46px;font-weight:300;font-variant-numeric:tabular-nums;letter-spacing:-1px">12:04</div>
+      <div class="level" aria-hidden="true"><i style="height:20%"></i><i style="height:45%"></i><i style="height:30%"></i><i style="height:70%"></i><i style="height:90%"></i><i style="height:55%"></i><i style="height:35%"></i><i style="height:80%"></i><i style="height:60%"></i><i style="height:40%"></i><i style="height:25%"></i><i style="height:65%"></i><i style="height:85%"></i><i style="height:50%"></i><i style="height:30%"></i><i style="height:15%"></i><i style="height:40%"></i><i style="height:70%"></i><i style="height:45%"></i><i style="height:20%"></i></div>
+    </div>
+    <div class="body" style="padding:0 20px">
+      <div class="fade"></div>
+      <p class="spk">Spreker 1<span class="ts">11:40</span></p>
+      <p class="t">Dan stel ik voor dat we de aansluiting Houten-Noord eerst met Rijkswaterstaat bespreken.</p>
+      <p class="spk">Spreker 2<span class="ts">11:52</span></p>
+      <p class="t">Dat lijkt me verstandig. <span class="mut">Kunnen we dat dan ook in de stuurgroep van februari …</span></p>
+    </div>
+    <div class="sf" style="text-align:center;padding:4px 0 8px;flex:none"><i class="ti ti-lock" aria-hidden="true"></i> Alles blijft op deze iPhone</div>
+    <div class="controls">
+      <div class="ctl"><div class="round"><i class="ti ti-player-pause"></i></div>Pauze</div>
+      <div class="ctl"><div class="recbtn stop" aria-label="Stoppen"><span></span></div>Stoppen</div>
+      <div class="ctl" style="visibility:hidden"><div class="round"></div>.</div>
+    </div>
+    <span class="home"></span>
+  </div></figure>
+
+  <figure class="ph"><p class="cap">2b · Gepauzeerd door een telefoongesprek</p>
+  <div class="phone"><span class="island"></span>
+    <div class="sb"><span>9:47</span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>
+    <div class="tb" style="color:var(--text-primary)"><span class="pop"><i class="ti ti-folder"></i>Zuidrand<i class="ti ti-selector" style="font-size:14px"></i></span></div>
+    <div style="text-align:center;flex:none;padding:10px 0 4px">
+      <div class="row" style="justify-content:center;gap:8px;color:var(--text-secondary);font-size:13px"><span style="width:9px;height:9px;border-radius:50%;background:var(--solid-muted)"></span>Gepauzeerd</div>
+      <div style="font-size:46px;font-weight:300;font-variant-numeric:tabular-nums;letter-spacing:-1px;color:var(--text-secondary)">14:31</div>
+      <div class="level" aria-hidden="true"><i style="height:6%"></i><i style="height:6%"></i><i style="height:6%"></i><i style="height:6%"></i><i style="height:6%"></i><i style="height:6%"></i><i style="height:6%"></i><i style="height:6%"></i><i style="height:6%"></i><i style="height:6%"></i><i style="height:6%"></i><i style="height:6%"></i><i style="height:6%"></i><i style="height:6%"></i><i style="height:6%"></i><i style="height:6%"></i><i style="height:6%"></i><i style="height:6%"></i><i style="height:6%"></i><i style="height:6%"></i></div>
+    </div>
+    <div style="padding:6px 16px 4px;flex:none">
+      <div class="banner" style="background:var(--bg-warning)"><i class="ti ti-phone" style="font-size:20px;color:var(--text-warning)" aria-hidden="true"></i><div><div style="font-weight:600">Gepauzeerd tijdens een gesprek</div><div class="sec2" style="font-size:13px">Wat al is opgenomen, is bewaard. Neem verder op als het gesprek voorbij is.</div></div></div>
+    </div>
+    <div class="body" style="padding:0 20px">
+      <div class="fade"></div>
+      <p class="spk">Spreker 2<span class="ts">13:58</span></p>
+      <p class="t">Dat lijkt me verstandig. Kunnen we dat dan ook in de stuurgroep van februari bespreken?</p>
+      <p class="spk">Spreker 1<span class="ts">14:20</span></p>
+      <p class="t">Ja, ik zet het op de agenda.</p>
+    </div>
+    <div class="sf" style="text-align:center;padding:4px 0 8px;flex:none"><i class="ti ti-lock"></i> Alles blijft op deze iPhone</div>
+    <div class="controls">
+      <div class="ctl"><div class="round go"><i class="ti ti-microphone"></i></div><span style="color:var(--text-primary);font-weight:500">Verder opnemen</span></div>
+      <div class="ctl"><div class="recbtn stop"><span></span></div>Stoppen</div>
+      <div class="ctl" style="visibility:hidden"><div class="round"></div>.</div>
+    </div>
+    <span class="home"></span>
+  </div></figure>
+
+  <figure class="ph"><p class="cap">2c · Na Stoppen: het verslag, terwijl het wordt afgerond</p>
+  <div class="phone"><span class="island"></span>
+    <div class="sb"><span>10:31</span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-2"></i></span></div>
+    <div class="tb"><span><i class="ti ti-chevron-left" style="vertical-align:-4px"></i>Zuidrand</span><span class="sp"></span><i class="ti ti-share" style="opacity:.35"></i><i class="ti ti-dots-circle-horizontal"></i></div>
+    <div style="padding:2px 16px 0;flex:none">
+      <div style="font-size:22px;font-weight:600">Opname 12 jan 10:02</div>
+      <div style="margin:4px 0 8px"><span class="chip"><i class="ti ti-folder"></i> Zuidrand</span><span class="chip">Vandaag 10:02</span><span class="chip">1 u 28 min</span></div>
+      <div class="banner" style="background:var(--bg-neutral);flex-direction:column;gap:6px">
+        <div class="row" style="width:100%"><span>Sprekers herkennen…</span><span class="meta" style="margin-left:auto">40%</span></div>
+        <div class="bar" style="width:100%"><i style="width:40%"></i></div>
+        <div class="sec2" style="font-size:12px">Je kunt Notulist gerust verlaten; het afronden gaat door.</div>
+      </div>
+    </div>
+    <div class="body" style="padding:0 20px">
+      <p class="spk">Spreker 1<span class="ts">00:12</span></p>
+      <p class="t">Goedemorgen. Fijn dat Rijkswaterstaat er ook bij is vandaag.</p>
+      <p class="spk">Spreker 2<span class="ts">00:20</span></p>
+      <p class="t">Dank je. Ik heb de uitkomsten van de AERIUS-berekening meegenomen.</p>
+    </div>
+    <span class="home"></span>
+  </div></figure>
+
+  <figure class="ph"><p class="cap">2d · Onderbroken: Notulist werd gesloten tijdens het opnemen</p>
+  <div class="phone"><span class="island"></span>
+    <div class="sb"><span>11:05</span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-2"></i></span></div>
+    <div class="tb"><span><i class="ti ti-chevron-left" style="vertical-align:-4px"></i>Zuidrand</span><span class="sp"></span><i class="ti ti-dots-circle-horizontal"></i></div>
+    <div style="padding:2px 16px 0;flex:none">
+      <div style="font-size:22px;font-weight:600">Werkbezoek A27</div>
+      <div style="margin:4px 0 10px"><span class="chip"><i class="ti ti-folder"></i> Zuidrand</span><span class="chip">Vandaag 10:40</span><span class="chip">23 min</span></div>
+    </div>
+    <div class="body" style="padding:40px 28px 0;text-align:center">
+      <i class="ti ti-player-pause" style="font-size:34px;color:var(--text-secondary)" aria-hidden="true"></i>
+      <div style="font-size:18px;font-weight:600;margin:6px 0 4px">Deze opname is onderbroken</div>
+      <div class="sec2" style="font-size:14px;margin-bottom:20px">Notulist werd gesloten tijdens het opnemen. Wat al is opgenomen, is bewaard.</div>
+      <div class="pbtn" style="margin-bottom:10px"><i class="ti ti-microphone"></i>Doorgaan met opnemen</div>
+      <div class="pbtn soft">Afronden</div>
+    </div>
+    <span class="home"></span>
+  </div></figure>
+</div>
+<ul class="note">
+  <li>Het opnamescherm ligt over de hele bibliotheek. Het scherm vergrendelen of een andere app openen: de opname gaat door, en het toegangsscherm en het Dynamic Island laten hem zien (2e–2h). Pauze en Stoppen zijn groot, en staan altijd op dezelfde plek.</li>
+  <li>Tik op de context bovenaan om hem te wijzigen; dat is een wijziging tijdens de opname, net als op de Mac. "Woorden…" en "Stukken toevoegen…" (Mac 8) zitten niet in versie 1: wat ze na afloop vinden zijn suggesties, en die komen later. <span class="new">besloten</span></li>
+  <li>Bij een gesprek, Siri of een wekker pauzeert de opname vanzelf. Mag het daarna verder, dan gaat hij vanzelf verder en verdwijnt de melding. Anders blijft hij gepauzeerd met "Verder opnemen" op de plek van Pauze. Bij een andere oorzaak: "Gepauzeerd: een andere app had de microfoon nodig". Zelf op Pauze tikken geeft hetzelfde scherm zonder de melding.</li>
+  <li>Na Stoppen gaat het opnamescherm dicht en opent het verslag (2c); de opname staat in de lijst als "Wordt afgerond". Het afronden gaat door als je weggaat; iOS laat dan zelf de voortgang zien. Wordt het toch afgebroken, dan gaat het verder bij de volgende keer openen.</li>
+  <li>Door Notulist weg te vegen, of als iOS de app sluit, komt de opname terug als onderbroken (2d), zoals op de Mac.</li>
+  <li>Geen "Vergadering opnemen" en geen melding over het geluid van de Mac: een iPhone neemt alleen de microfoon op.</li>
+</ul>
+
+<h2>Opnemen met het scherm op slot (2e–2h)</h2>
+<div class="phones">
+  <figure class="ph"><p class="cap">2e · Toegangsscherm: de opname loopt, met Pauze en Stoppen</p>
+  <div class="phone lock"><span class="island"></span>
+    <div class="sb"><span></span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>
+    <div style="text-align:center;font-size:18px;flex:none;margin-top:4px"><i class="ti ti-lock"></i></div>
+    <div class="ldate">donderdag 17 december</div>
+    <div class="lclock">10:14</div>
+    <div style="flex:1"></div>
+    <div class="la">
+      <div class="lt2"><span class="appic"><i class="ti ti-wave-sine"></i></span>Notulist</div>
+      <div class="row" style="margin-top:8px;gap:10px"><span class="rdot"></span><span class="ltime">12:04</span><span style="margin-left:auto;font-size:15px;color:rgba(255,255,255,.75)">Opname</span></div>
+      <div class="lbtns"><span class="lbtn"><i class="ti ti-player-pause"></i>Pauze</span><span class="lbtn stop"><i class="ti ti-player-stop"></i>Stoppen</span></div>
+    </div>
+    <div class="lfoot"><span><i class="ti ti-bulb"></i></span><span><i class="ti ti-camera"></i></span></div>
+    <span class="home"></span>
+  </div></figure>
+
+  <figure class="ph"><p class="cap">2f · Gepauzeerd, door jezelf of door een gesprek</p>
+  <div class="phone lock"><span class="island"></span>
+    <div class="sb"><span></span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>
+    <div style="text-align:center;font-size:18px;flex:none;margin-top:4px"><i class="ti ti-lock"></i></div>
+    <div class="ldate">donderdag 17 december</div>
+    <div class="lclock">10:19</div>
+    <div style="flex:1"></div>
+    <div class="la">
+      <div class="lt2"><span class="appic"><i class="ti ti-wave-sine"></i></span>Notulist</div>
+      <div class="row" style="margin-top:8px;gap:10px"><span class="rdot" style="background:#8e8e93"></span><span class="ltime" style="color:rgba(255,255,255,.7)">14:31</span><span style="margin-left:auto;font-size:15px;color:rgba(255,255,255,.75)">Gepauzeerd</span></div>
+      <div style="font-size:13px;color:rgba(255,255,255,.7);margin-top:2px">Gepauzeerd tijdens een gesprek</div>
+      <div class="lbtns"><span class="lbtn go" style="flex:1.5"><i class="ti ti-microphone"></i>Verder opnemen</span><span class="lbtn stop"><i class="ti ti-player-stop"></i>Stoppen</span></div>
+    </div>
+    <div class="lfoot"><span><i class="ti ti-bulb"></i></span><span><i class="ti ti-camera"></i></span></div>
+    <span class="home"></span>
+  </div></figure>
+
+  <figure class="ph"><p class="cap">2g · Na Stoppen: afronden, dan klaar</p>
+  <div class="phone lock"><span class="island"></span>
+    <div class="sb"><span></span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-2"></i></span></div>
+    <div style="text-align:center;font-size:18px;flex:none;margin-top:4px"><i class="ti ti-lock"></i></div>
+    <div class="ldate">donderdag 17 december</div>
+    <div class="lclock">11:31</div>
+    <div style="flex:1"></div>
+    <div class="la" style="margin-bottom:10px">
+      <div class="lt2"><span class="appic"><i class="ti ti-wave-sine"></i></span>Notulist</div>
+      <div class="row" style="margin-top:8px"><span style="font-size:17px;font-weight:600">Opname afronden</span><span style="margin-left:auto;font-size:13px;color:rgba(255,255,255,.7)">40%</span></div>
+      <div style="font-size:13px;color:rgba(255,255,255,.7);margin:2px 0 8px">Sprekers herkennen…</div>
+      <div style="height:5px;border-radius:3px;background:rgba(255,255,255,.2)"><div style="width:40%;height:5px;border-radius:3px;background:#fff"></div></div>
+    </div>
+    <div style="font-size:12px;color:rgba(255,255,255,.7);text-align:center;margin:0 0 6px;flex:none">daarna, op dezelfde plek:</div>
+    <div class="la" style="opacity:.92">
+      <div class="lt2"><span class="appic"><i class="ti ti-wave-sine"></i></span>Notulist<span style="margin-left:auto">11:34</span></div>
+      <div style="font-size:15px;font-weight:600;margin-top:6px">De opname is klaar</div>
+      <div style="font-size:13px;color:rgba(255,255,255,.7)">1 u 28 min. Tik om het verslag te lezen.</div>
+    </div>
+    <div class="lfoot"><span><i class="ti ti-bulb"></i></span><span><i class="ti ti-camera"></i></span></div>
+    <span class="home"></span>
+  </div></figure>
+
+  <figure class="ph"><p class="cap">2h · In een andere app: het Dynamic Island, lang ingedrukt</p>
+  <div class="phone homescr">
+    <div class="isl-x">
+      <div class="row"><span class="appic"><i class="ti ti-wave-sine"></i></span><span style="font-size:14px;color:rgba(255,255,255,.7)">Notulist</span><span style="margin-left:auto" class="row"><span class="rdot"></span><span class="ltime" style="font-size:26px">12:04</span></span></div>
+      <div class="lbtns"><span class="lbtn"><i class="ti ti-player-pause"></i>Pauze</span><span class="lbtn stop"><i class="ti ti-player-stop"></i>Stoppen</span></div>
+    </div>
+    <div style="height:150px;flex:none"></div>
+    <div class="icons"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+    <span class="home"></span>
+  </div></figure>
+</div>
+<p class="cap" style="text-align:center;margin-bottom:1rem">Zonder indrukken, het Dynamic Island klein: <span class="isl-c"><span class="row" style="gap:6px"><span class="rdot"></span><i class="ti ti-microphone"></i></span><span style="color:#ff453a;font-variant-numeric:tabular-nums">12:04</span></span> · gepauzeerd: <span class="isl-c"><span class="row" style="gap:6px"><span class="rdot" style="background:#8e8e93"></span><i class="ti ti-microphone-off"></i></span><span style="color:#8e8e93;font-variant-numeric:tabular-nums">14:31</span></span></p>
+<ul class="note">
+  <li><b>Er staat geen tekst en geen naam op.</b> Het toegangsscherm kan iedereen zien, dus alleen de tijd en of er wordt opgenomen. Geen context ("Klant Brinkhorst"), geen titel, geen laatste zin.</li>
+  <li>De tijd loopt vanzelf door, ook als Notulist niets doet (een timer van iOS). Pauze en Stoppen werken zonder te ontgrendelen en zonder de app te openen; Stoppen bewaart alles, er gaat niets verloren. Een tik op de rest opent het opnamescherm (2a).</li>
+  <li>"Verder opnemen" kan iOS na een gesprek weigeren als de app niet open is. Dan opent de knop Notulist en neemt die meteen verder op (na ontgrendelen). Dat wordt in fase 2 op een iPhone nagekeken.</li>
+  <li>Na Stoppen blijft het blok staan en laat het het afronden zien (2g), daarna "De opname is klaar", zonder de naam van de opname. Na een uur gaat het weg; een tik opent het verslag. Laat iOS het afronden op de achtergrond ook zelf zien (<code>BGContinuedProcessingTask</code>), dan houden we er één: dat wordt in fase 2 op een iPhone nagekeken.</li>
+  <li>Voor de bouw: een widget-extensie met ActivityKit (<code>NSSupportsLiveActivities</code>), de knoppen als <code>LiveActivityIntent</code> die in de app zelf <code>pauseRecording</code> en <code>stopRecording</code> aanroepen. Op een iPhone zonder Dynamic Island alleen het toegangsscherm en een melding bovenaan.</li>
+</ul>
+
+<h2>3 · Het verslag</h2>
+<div class="phones">
+  <figure class="ph"><p class="cap">3a · Tik een zin om hem af te spelen</p>
+  <div class="phone"><span class="island"></span>
+    <div class="sb"><span>9:41</span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>
+    <div class="tb"><span><i class="ti ti-chevron-left" style="vertical-align:-4px"></i>Zuidrand</span><span class="sp"></span><i class="ti ti-share" aria-label="Delen"></i><i class="ti ti-dots-circle-horizontal" aria-label="Meer"></i></div>
+    <div style="padding:2px 16px 0;flex:none">
+      <div style="font-size:22px;font-weight:600">Stuurgroep 12 jan</div>
+      <div style="margin:4px 0 0"><span class="chip"><i class="ti ti-folder"></i> Zuidrand</span><span class="chip">Vandaag 10:02</span><span class="chip">1 u 28 min</span><span class="chip">4 sprekers</span></div>
+    </div>
+    <div class="body" style="padding:0 20px">
+      <p class="spk">Marieke van der Steen<span class="ts">00:12</span></p>
+      <p class="t">Goedemorgen. <span class="play">Fijn dat Rijkswaterstaat er ook bij is vandaag.</span> We beginnen met de planning.</p>
+      <p class="spk">Joost Brinkhorst<span class="ts">00:20</span></p>
+      <p class="t">Dank je. Ik heb de uitkomsten van de AERIUS-berekening meegenomen, die sturen we vandaag nog rond.</p>
+      <p class="spk">Spreker 3<span class="ts">00:41</span> <span class="ac" style="font-weight:400;font-size:12px">· Naam geven</span></p>
+      <p class="t">Moeten we de aansluiting Houten-Noord niet eerst met de provincie bespreken?</p>
+      <p class="spk">Marieke van der Steen<span class="ts">00:52</span></p>
+      <p class="t">Dat staat als tweede punt op de agenda.</p>
+    </div>
+    <div class="player"><div class="pp" aria-label="Pauze"><i class="ti ti-player-pause"></i></div><span>00:14</span><div class="bar" style="flex:1"><i style="width:3%"></i></div><span>1:28:07</span></div>
+    <span class="home"></span>
+  </div></figure>
+
+  <figure class="ph"><p class="cap">3b · Tik een naam: het menu van die spreker</p>
+  <div class="phone"><span class="island"></span>
+    <div class="sb"><span>9:41</span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>
+    <div class="tb"><span><i class="ti ti-chevron-left" style="vertical-align:-4px"></i>Zuidrand</span><span class="sp"></span><i class="ti ti-share"></i><i class="ti ti-dots-circle-horizontal"></i></div>
+    <div style="padding:2px 16px 0;flex:none">
+      <div style="font-size:22px;font-weight:600">Stuurgroep 12 jan</div>
+      <div style="margin:4px 0 0"><span class="chip"><i class="ti ti-folder"></i> Zuidrand</span><span class="chip">Vandaag 10:02</span><span class="chip">1 u 28 min</span><span class="chip">4 sprekers</span></div>
+    </div>
+    <div class="body" style="padding:0 20px">
+      <p class="spk">Marieke van der Steen<span class="ts">00:12</span></p>
+      <p class="t">Goedemorgen. Fijn dat Rijkswaterstaat er ook bij is vandaag. We beginnen met de planning.</p>
+      <p class="spk">Joost Brinkhorst<span class="ts">00:20</span></p>
+      <p class="t">Dank je. Ik heb de uitkomsten van de AERIUS-berekening meegenomen, die sturen we vandaag nog rond.</p>
+      <p class="spk" style="position:relative;z-index:4;display:inline-block;background:var(--surface-2);border-radius:6px;padding:2px 6px;margin-left:-6px">Spreker 3<span class="ts">00:41</span></p>
+      <p class="t">Moeten we de aansluiting Houten-Noord niet eerst met de provincie bespreken?</p>
+    </div>
+    <div class="player"><div class="pp"><i class="ti ti-player-play"></i></div><span>00:14</span><div class="bar" style="flex:1"><i style="width:3%"></i></div><span>1:28:07</span></div>
+    <div class="dim"></div>
+    <div class="imenu" style="left:20px;top:420px;width:270px">
+      <div class="mi">Naam geven…<i class="ti ti-pencil"></i></div>
+      <div class="gap"></div>
+      <div class="mh">Andere spreker</div>
+      <div class="mi">Marieke van der Steen</div>
+      <div class="mi">Joost Brinkhorst</div>
+      <div class="mi">Fatima el Amrani</div>
+      <div class="mi">Nieuwe spreker<i class="ti ti-user-plus"></i></div>
+    </div>
+    <span class="home"></span>
+  </div></figure>
+
+  <figure class="ph"><p class="cap">3c · Delen: kies hoe, dan waarheen</p>
+  <div class="phone"><span class="island"></span>
+    <div class="sb"><span>9:41</span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>
+    <div class="tb"><span><i class="ti ti-chevron-left" style="vertical-align:-4px"></i>Zuidrand</span><span class="sp"></span><i class="ti ti-share" style="position:relative;z-index:4"></i><i class="ti ti-dots-circle-horizontal"></i></div>
+    <div style="padding:2px 16px 0;flex:none">
+      <div style="font-size:22px;font-weight:600">Stuurgroep 12 jan</div>
+      <div style="margin:4px 0 0"><span class="chip"><i class="ti ti-folder"></i> Zuidrand</span><span class="chip">Vandaag 10:02</span><span class="chip">1 u 28 min</span></div>
+    </div>
+    <div class="body" style="padding:0 20px">
+      <p class="spk">Marieke van der Steen<span class="ts">00:12</span></p>
+      <p class="t">Goedemorgen. Fijn dat Rijkswaterstaat er ook bij is vandaag.</p>
+    </div>
+    <div class="dim"></div>
+    <div class="imenu" style="right:14px;top:84px;width:250px">
+      <div class="mh">Delen als</div>
+      <div class="mi">Tekst<i class="ti ti-file-text"></i></div>
+      <div class="mi">Tekst (Markdown)<i class="ti ti-markdown"></i></div>
+      <div class="gap"></div>
+      <div class="mi">Ondertitels (SRT)<i class="ti ti-badge-cc"></i></div>
+      <div class="mi">Ondertitels (WebVTT)<i class="ti ti-badge-cc"></i></div>
+      <div class="gap"></div>
+      <div class="mi">Alle gegevens (JSON)<i class="ti ti-braces"></i></div>
+    </div>
+    <span class="home"></span>
+  </div></figure>
+
+  <figure class="ph"><p class="cap">3d · Een spreker een naam geven</p>
+  <div class="phone"><span class="island"></span>
+    <div class="sb"><span>9:41</span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>
+    <div class="tb"><span><i class="ti ti-chevron-left" style="vertical-align:-4px"></i>Zuidrand</span><span class="sp"></span><i class="ti ti-share"></i><i class="ti ti-dots-circle-horizontal"></i></div>
+    <div style="padding:2px 16px 0;flex:none">
+      <div style="font-size:22px;font-weight:600">Stuurgroep 12 jan</div>
+    </div>
+    <div class="body" style="padding:0 20px">
+      <p class="spk">Joost Brinkhorst<span class="ts">00:20</span></p>
+      <p class="t">Dank je. Ik heb de uitkomsten van de AERIUS-berekening meegenomen.</p>
+      <p class="spk">Spreker 3<span class="ts">00:41</span></p>
+      <p class="t">Moeten we de aansluiting Houten-Noord niet eerst met de provincie bespreken?</p>
+    </div>
+    <div class="dim"></div>
+    <div class="alert">
+      <div class="ab"><div class="at">Naam geven</div><div class="am">De naam komt overal in deze opname te staan.</div><div class="af">Sjoerd Wijnholds</div></div>
+      <div class="abtns"><span>Annuleren</span><span style="font-weight:600">Bewaren</span></div>
+    </div>
+    <div style="position:absolute;left:0;right:0;bottom:0;height:250px;background:var(--bg-neutral);z-index:3;border-top:0.5px solid var(--border-strong);display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:13px">toetsenbord</div>
+    <span class="home"></span>
+  </div></figure>
+</div>
+<ul class="note">
+  <li>De zin die speelt krijgt de achtergrond van de Mac en het verslag volgt hem. Tikken speelt vanaf die zin; nog een keer tikken op de knop pauzeert. De speler blijft onderaan, ook bij het scrollen.</li>
+  <li>Tikken op een naam (of op "Naam geven" bij een spreker zonder naam) opent het menu van die alinea. "Andere spreker" zet de hele alinea bij iemand anders. "Spreker kiezen" voor een paar woorden (Mac) komt later, met selecteren.</li>
+  <li>Een naam die al bestaat vraagt, net als op de Mac: "Is dit dezelfde persoon?" met "Ja, samenvoegen" en "Nee, apart houden".</li>
+  <li>Delen is één knop: kies eerst de vorm, dan geeft iOS de keuze waarheen (Berichten, Mail, "Bewaar in Bestanden" …). Het verslag gaat alleen weg als je dat zelf kiest.</li>
+  <li>Onder <i class="ti ti-dots-circle-horizontal"></i>: "Naam wijzigen…", "Verplaatsen naar ▸", "Verwijderen…". Geen suggesties, geen "Woorden…" na afloop, geen verbeteren (versie 1).</li>
+</ul>
+
+<h2>4 · Eerste keer starten</h2>
+<div class="phones">
+  <figure class="ph"><p class="cap">4a · Notulist klaarmaken</p>
+  <div class="phone"><span class="island"></span>
+    <div class="sb"><span>9:41</span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>
+    <div class="body" style="display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:0 32px">
+      <i class="ti ti-wave-sine ac" style="font-size:40px" aria-hidden="true"></i>
+      <div style="font-size:24px;font-weight:600;margin:8px 0 6px">Notulist klaarmaken</div>
+      <div class="sec2" style="font-size:15px">Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten deze iPhone nooit.</div>
+    </div>
+    <div style="padding:0 20px 40px;flex:none;text-align:center">
+      <div class="pbtn">Spraakherkenning downloaden</div>
+      <div class="meta" style="margin-top:8px;font-size:12px">Ongeveer 0,5 GB · via wifi</div>
+    </div>
+    <span class="home"></span>
+  </div></figure>
+
+  <figure class="ph"><p class="cap">4b · Zonder wifi: eerst vragen</p>
+  <div class="phone"><span class="island"></span>
+    <div class="sb"><span>9:41</span><span class="ic"><i class="ti ti-antenna-bars-5"></i><span style="font-size:12px;font-weight:600">5G</span><i class="ti ti-battery-3"></i></span></div>
+    <div class="body" style="display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:0 32px">
+      <i class="ti ti-wave-sine ac" style="font-size:40px"></i>
+      <div style="font-size:24px;font-weight:600;margin:8px 0 6px">Notulist klaarmaken</div>
+      <div class="sec2" style="font-size:15px">Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten deze iPhone nooit.</div>
+    </div>
+    <div style="padding:0 20px 40px;flex:none;text-align:center">
+      <div class="pbtn">Spraakherkenning downloaden</div>
+      <div class="meta" style="margin-top:8px;font-size:12px">Ongeveer 0,5 GB</div>
+    </div>
+    <div class="dim"></div>
+    <div class="alert">
+      <div class="ab"><div class="at">Geen wifi</div><div class="am">Downloaden via mobiele data kost ongeveer 0,5 GB van je bundel.</div></div>
+      <div class="stack"><span style="font-weight:600">Wachten op wifi</span><span>Toch downloaden</span></div>
+    </div>
+    <span class="home"></span>
+  </div></figure>
+
+  <figure class="ph"><p class="cap">4c · Bezig met downloaden</p>
+  <div class="phone"><span class="island"></span>
+    <div class="sb"><span>9:42</span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>
+    <div class="body" style="display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:0 32px">
+      <i class="ti ti-wave-sine ac" style="font-size:40px"></i>
+      <div style="font-size:24px;font-weight:600;margin:8px 0 6px">Notulist klaarmaken</div>
+      <div class="sec2" style="font-size:15px;margin-bottom:22px">Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten deze iPhone nooit.</div>
+      <div class="bar" style="width:100%;height:6px;border-radius:3px;background:var(--bg-neutral)"><i style="width:62%;border-radius:3px"></i></div>
+      <div class="meta" style="margin-top:8px;font-size:12px">Spraakherkenning downloaden · nog ongeveer 1 min</div>
+    </div>
+    <div class="sf" style="padding:0 32px 44px;text-align:center;flex:none">Laat Notulist open tot het klaar is. Het scherm blijft zolang aan.</div>
+    <span class="home"></span>
+  </div></figure>
+
+  <figure class="ph"><p class="cap">4d · De eerste opname: iOS vraagt om de microfoon</p>
+  <div class="phone grey"><span class="island"></span>
+    <div class="sb"><span>9:43</span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>
+    <div class="tb"><i class="ti ti-settings"></i><span class="sp"></span><i class="ti ti-download"></i></div>
+    <div class="lt">Notulist</div>
+    <div class="body">
+      <div class="grp"><div class="cell"><i class="ti ti-folder"></i><span>Algemeen</span><span class="end">0<i class="ti ti-chevron-right"></i></span></div></div>
+    </div>
+    <div class="recbar"><div class="recbtn"><span></span></div>Opnemen in Algemeen</div>
+    <div class="dim"></div>
+    <div class="alert">
+      <div class="ab"><div class="at">"Notulist" wil toegang tot de microfoon</div><div class="am">Notulist gebruikt de microfoon om je gesprekken op te nemen en uit te schrijven. Alles blijft op deze iPhone.</div></div>
+      <div class="abtns"><span>Sta niet toe</span><span style="font-weight:600">Sta toe</span></div>
+    </div>
+    <span class="home"></span>
+  </div></figure>
+</div>
+<ul class="note">
+  <li>De grootte staat er altijd bij. Zonder wifi vraagt Notulist eerst (4b); "Wachten op wifi" begint vanzelf zodra er wifi is.</li>
+  <li>Het scherm gaat niet uit tijdens het downloaden. Gaat de app toch weg, dan begint hij bij terugkomst opnieuw en zegt hij "Opnieuw proberen" als het niet lukt.</li>
+  <li>De microfoon wordt pas gevraagd bij de eerste opname (4d, de tekst van iOS met onze uitleg). Geweigerd: "Notulist mag de microfoon niet gebruiken" met "Zet Notulist aan bij Instellingen › Apps › Notulist." en "Instellingen openen".</li>
+  <li>Zonder spraakherkenning kun je het nog niet overslaan: alle andere schermen hebben het nodig.</li>
+</ul>
+
+<h2>5 · Instellingen</h2>
+<div class="phones">
+  <figure class="ph"><p class="cap">5a · Het tandwiel: een blad met de instellingen</p>
+  <div class="phone grey"><span class="island"></span>
+    <div class="sb"><span>9:41</span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>
+    <div class="tb"><i class="ti ti-settings"></i></div>
+    <div class="lt">Notulist</div>
+    <div class="dim"></div>
+    <div class="psheet">
+      <div class="grab"></div>
+      <div class="tb" style="position:relative"><span class="mid">Instellingen</span><span class="sp"></span><span style="font-weight:600">Klaar</span></div>
+      <div class="body" style="padding-top:8px">
+        <div class="grp">
+          <div class="cell"><span>Agenda gebruiken</span><span class="end"><span class="toggle"></span></span></div>
+        </div>
+        <div class="sf">Notulist leest de titel, de beschrijving en de namen van de deelnemers van de afspraak die nu bezig is. Die woorden worden alleen voor deze opname gebruikt. Bij het aanzetten vraagt je iPhone om toestemming.</div>
+        <div class="sh">Controle</div>
+        <div class="grp">
+          <div class="cell ac"><span>Zelftest uitvoeren</span></div>
+          <div class="cell"><i class="ti ti-circle-check" style="color:#3b8a3e" aria-hidden="true"></i><div><div>Alles werkt</div><div class="sub">88 fragmenten, 907 woorden in 1,4 s</div></div></div>
+        </div>
+        <div class="sf">Kijkt of alles van Notulist goed samenwerkt. Dit duurt een paar seconden.</div>
+        <div class="sh">Over Notulist</div>
+        <div class="grp">
+          <div class="cell"><span>Versie</span><span class="end">1.0 (412)</span></div>
+          <div class="cell"><span>Spraakherkenning</span><span class="end">0,5 GB</span></div>
+        </div>
+        <div class="sf"><i class="ti ti-lock" aria-hidden="true"></i> Alles blijft op deze iPhone. Notulist stuurt niets naar internet.</div>
+      </div>
+    </div>
+    <span class="home"></span>
+  </div></figure>
+
+  <figure class="ph"><p class="cap">5b · Geen toestemming voor de agenda</p>
+  <div class="phone grey"><span class="island"></span>
+    <div class="sb"><span>9:41</span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>
+    <div class="tb"><i class="ti ti-settings"></i></div>
+    <div class="lt">Notulist</div>
+    <div class="dim"></div>
+    <div class="psheet">
+      <div class="grab"></div>
+      <div class="tb" style="position:relative"><span class="mid">Instellingen</span><span class="sp"></span><span style="font-weight:600">Klaar</span></div>
+      <div class="body" style="padding-top:8px">
+        <div class="grp">
+          <div class="cell"><span>Agenda gebruiken</span><span class="end"><span class="toggle"></span></span></div>
+          <div class="cell" style="align-items:flex-start"><i class="ti ti-alert-triangle" style="color:var(--text-warning);font-size:18px" aria-hidden="true"></i><span style="font-size:14px">Zet Notulist aan bij Instellingen › Apps › Notulist › Agenda's.</span></div>
+          <div class="cell ac"><span>Instellingen openen</span></div>
+        </div>
+        <div class="sf">Notulist leest de titel, de beschrijving en de namen van de deelnemers van de afspraak die nu bezig is. Die woorden worden alleen voor deze opname gebruikt.</div>
+        <div class="sh">Controle</div>
+        <div class="grp"><div class="cell ac"><span>Zelftest uitvoeren</span></div></div>
+        <div class="sh">Over Notulist</div>
+        <div class="grp">
+          <div class="cell"><span>Versie</span><span class="end">1.0 (412)</span></div>
+          <div class="cell"><span>Spraakherkenning</span><span class="end">0,5 GB</span></div>
+        </div>
+      </div>
+    </div>
+    <span class="home"></span>
+  </div></figure>
+</div>
+<ul class="note">
+  <li>Een blad van onderen, met "Klaar". Geen tabbladen; op de iPad een blad in het midden.</li>
+  <li><b>Agenda: bij elke opname</b> <span class="new">besloten</span>, op elk apparaat, ook op de Mac. Een iPhone heeft geen vergaderingen, maar ligt juist op tafel bij een overleg. Daarom heet het overal "Agenda gebruiken", en kijkt elke opname (en "Opname voorbereiden…") naar de afspraak die nu bezig is of binnen 10 minuten begint. De uitleg voor de toestemming past al ("de afspraak die nu bezig is").</li>
+  <li>"Zelftest uitvoeren" laat de uitkomst in de lijst zien: eerst "Zelftest loopt…", dan "Alles werkt" of "Er klopt iets niet". De getallen zijn die van de Mac (88 en 907).</li>
+  <li>Geen "Naar updates zoeken": de App Store doet dat.</li>
+</ul>
+
+<h2>6 · De woordenlijst van een context</h2>
+<div class="phones">
+  <figure class="ph"><p class="cap">6a · Een lijst in plaats van de tabel van de Mac</p>
+  <div class="phone grey"><span class="island"></span>
+    <div class="sb"><span>9:41</span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>
+    <div class="tb" style="position:relative"><span><i class="ti ti-chevron-left" style="vertical-align:-4px"></i>Zuidrand</span><span class="mid">Woordenlijst</span><span class="sp"></span><i class="ti ti-file-plus" aria-label="Stukken toevoegen…"></i></div>
+    <div class="body" style="padding-top:6px">
+      <div class="grp">
+        <div class="cell"><span class="fld">Woord of naam</span></div>
+        <div class="cell"><span class="fld">Ook gezegd als (mag leeg)</span></div>
+        <div class="cell ac" style="opacity:.45"><i class="ti ti-plus" aria-hidden="true"></i><span>Toevoegen</span></div>
+      </div>
+      <div class="sh">80 woorden</div>
+      <div class="grp">
+        <div class="cell"><div>Rijkswaterstaat</div></div>
+        <div class="cell"><div><div>Marieke van der Steen</div><div class="sub">Ook gezegd als: van der steen</div></div></div>
+        <div class="cell swipe"><div class="move"><div>AERIUS</div><div class="sub">Ook gezegd als: aerius, a-rius</div></div><span class="act">Verwijderen</span></div>
+        <div class="cell"><div><div>Omgevingsplan Zuidrand</div><div class="sub">uit projectplan.pdf</div></div></div>
+        <div class="cell"><div><div>Houten-Noord</div><div class="sub">uit projectplan.pdf</div></div></div>
+        <div class="cell"><div><div>SPUK-aanvraag</div><div class="sub">Ook gezegd als: spuk aanvraag</div></div></div>
+        <div class="cell"><div>Schonauwen</div></div>
+      </div>
+    </div>
+    <span class="home"></span>
+  </div></figure>
+
+  <figure class="ph"><p class="cap">6b · Tik een woord om het te wijzigen</p>
+  <div class="phone grey"><span class="island"></span>
+    <div class="sb"><span>9:41</span><span class="ic"><i class="ti ti-antenna-bars-5"></i><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>
+    <div class="tb" style="position:relative"><span><i class="ti ti-chevron-left" style="vertical-align:-4px"></i>Woordenlijst</span><span class="mid">Woord</span></div>
+    <div class="body" style="padding-top:6px">
+      <div class="sh" style="padding-top:4px">Woord</div>
+      <div class="grp"><div class="cell"><span>Omgevingsplan Zuidrand</span></div></div>
+      <div class="sh">Ook gezegd als</div>
+      <div class="grp"><div class="cell"><span class="fld">bijvoorbeeld: omgevingsplan zuid rand</span></div></div>
+      <div class="sf">Hoe het woord verkeerd wordt geschreven, of anders wordt uitgesproken. Meer dan één: met een komma ertussen.</div>
+      <div class="sf" style="margin-top:10px">Uit projectplan.pdf.</div>
+      <div class="grp" style="margin-top:22px">
+        <div class="cell" style="color:var(--text-danger)"><span>Verwijderen</span></div>
+        <div class="cell" style="color:var(--text-danger)"><span>Woorden uit projectplan.pdf verwijderen</span><span class="end">18</span></div>
+      </div>
+    </div>
+    <span class="home"></span>
+  </div></figure>
+</div>
+<ul class="note">
+  <li>In smalle breedte wordt de <code>Table</code> van <code>WordTable</code> een <code>List</code>: het woord, met "Ook gezegd als" eronder, of waar het vandaan komt ("uit projectplan.pdf"), of niets. Op de iPad blijft het de tabel van de Mac.</li>
+  <li>Toevoegen bovenaan, zoals op de Mac: na "Toevoegen" (of Return) staat de cursor weer in "Woord of naam". Leeg: "Nog geen woorden" en "Voeg namen en vaktermen toe die vaak verkeerd worden geschreven."</li>
+  <li>Vegen naar links verwijdert één woord; "Woorden uit projectplan.pdf verwijderen" (het snelmenu van de Mac) staat bij een woord uit een stuk (6b) <span class="new">besloten</span>. Ongedaan maken met schudden of met drie vingers.</li>
+  <li><i class="ti ti-file-plus"></i> is "Stukken toevoegen…": een bestand kiezen in Bestanden, de woorden komen in deze lijst. "Zoeken in alle opnames" (Mac 9) zit niet in versie 1: het geeft suggesties.</li>
+  <li>Dezelfde lijst dient voor de eigen woorden van een opname in "Opname voorbereiden…".</li>
+</ul>
+
+<h2>7 · iPad: de indeling van de Mac</h2>
+<p class="cap">7 · iPad liggend: zijbalk en verslag; in een smal venster (Split View) wordt het de iPhone-stapel</p>
+<div class="ipad">
+  <div class="sb"><span>9:41&nbsp; do 17 dec</span><span class="ic"><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>
+  <div style="display:flex;flex:1;min-height:0">
+    <div class="iside">
+      <div class="row" style="color:var(--text-accent);padding:4px 6px 8px;font-size:18px"><i class="ti ti-layout-sidebar" aria-label="Zijbalk"></i><span style="flex:1"></span><i class="ti ti-settings" aria-label="Instellingen"></i></div>
+      <div style="font-size:22px;font-weight:600;padding:0 6px 6px">Notulist</div>
+      <div style="display:flex;align-items:center;gap:6px;padding:5px 8px;margin:0 0 6px;border-radius:8px;background:var(--bg-neutral);color:var(--text-muted)"><i class="ti ti-search" aria-hidden="true"></i><span style="font-size:12px">Zoeken</span></div>
+      <div class="ctx"><i class="ti ti-chevron-down" aria-hidden="true"></i>Zuidrand</div>
+      <div class="item ind sel">Stuurgroep 12 jan<div class="meta">Vandaag · 1 u 28 min</div></div>
+      <div class="item ind">Interview wethouder<div class="meta">Wordt uitgeschreven · 40%</div></div>
+      <div class="item ind">Stuurgroep 8 dec<div class="meta">8 dec · 1 u 31 min</div></div>
+      <div class="item ind">Bewonersavond<div class="meta">2 dec · 2 u 4 min</div></div>
+      <div class="ctx"><i class="ti ti-chevron-right" aria-hidden="true"></i>Klant Brinkhorst <span class="meta" style="font-weight:400;margin-left:auto">5</span></div>
+      <div class="ctx"><i class="ti ti-chevron-right" aria-hidden="true"></i>Algemeen <span class="meta" style="font-weight:400;margin-left:auto">14</span></div>
+      <div class="item" style="color:var(--text-accent);margin-top:6px"><i class="ti ti-plus" aria-hidden="true"></i> Nieuwe context</div>
+    </div>
+    <div style="flex:1;display:flex;flex-direction:column;min-width:0">
+      <div class="row" style="padding:6px 16px;justify-content:flex-end;gap:10px">
+        <span class="btn"><i class="ti ti-download" aria-hidden="true"></i>Importeren</span>
+        <span class="btn pri"><i class="ti ti-microphone" aria-hidden="true"></i>Opnemen</span>
+        <i class="ti ti-share ac" style="font-size:20px" aria-label="Delen"></i>
+        <i class="ti ti-dots-circle-horizontal ac" style="font-size:20px" aria-label="Meer"></i>
+      </div>
+      <div style="flex:1;padding:6px 28px;min-width:0;overflow:hidden">
+        <div style="font-size:20px;font-weight:600">Stuurgroep 12 jan</div>
+        <div style="margin:4px 0 6px"><span class="chip"><i class="ti ti-folder"></i> Zuidrand</span><span class="chip">Vandaag 10:02</span><span class="chip">1 u 28 min</span><span class="chip">4 sprekers</span></div>
+        <p class="spk">Marieke van der Steen<span class="ts">00:12</span></p>
+        <p class="t">Goedemorgen. <span class="play">Fijn dat Rijkswaterstaat er ook bij is vandaag.</span> We beginnen met de planning voor het eerste kwartaal, daarna het budget.</p>
+        <p class="spk">Joost Brinkhorst<span class="ts">00:20</span></p>
+        <p class="t">Dank je. Ik heb de uitkomsten van de AERIUS-berekening meegenomen, die sturen we vandaag nog rond.</p>
+        <p class="spk">Spreker 3<span class="ts">00:41</span> <span class="ac" style="font-weight:400;font-size:12px">· Naam geven</span></p>
+        <p class="t">Moeten we de aansluiting Houten-Noord niet eerst met de provincie bespreken?</p>
+      </div>
+      <div class="player" style="padding:8px 28px 18px"><div class="pp"><i class="ti ti-player-pause"></i></div><span>00:14</span><div class="bar" style="flex:1"><i style="width:3%"></i></div><span>1:28:07</span></div>
+    </div>
+  </div>
+</div>
+<ul class="note">
+  <li>Hetzelfde <code>LibraryView</code> als op de Mac: contexten als groepen in de zijbalk, het verslag rechts. Opnemen en Importeren staan in de knoppenbalk, als op de Mac; lang indrukken op Opnemen geeft "Opname voorbereiden…". Het tandwiel staat boven de zijbalk.</li>
+  <li>Opnemen vult het rechterdeel met het opnamescherm van de iPhone (2a), met dezelfde grote knoppen; de zijbalk blijft. Een geluidsbestand of stuk slepen werkt, zoals op de Mac.</li>
+  <li>Een context kiezen in de zijbalk toont rechts zijn woordenlijst als tabel (Mac 9, zonder "Zoeken in alle opnames"). Met een toetsenbord gelden de toetsen van de Mac (⌘R, ⌘I, ⌘., spatie).</li>
+  <li>Staand of in Split View smal: de stapel van de iPhone (1).</li>
+</ul>
+
+<h2>Woorden die anders zijn dan op de Mac</h2>
+<table class="copy">
+  <tr><th>Mac</th><th>iPhone / iPad</th></tr>
+  <tr><td>Alles blijft op deze Mac</td><td>Alles blijft op deze iPhone / deze iPad</td></tr>
+  <tr><td>… je opnames verlaten je Mac nooit.</td><td>… je opnames verlaten deze iPhone nooit.</td></tr>
+  <tr><td>Voorbereiden op deze Mac…</td><td>Voorbereiden op dit apparaat…</td></tr>
+  <tr><td>Er is weinig ruimte op deze Mac</td><td>Er is weinig ruimte op deze iPhone</td></tr>
+  <tr><td>Bij het aanzetten vraagt je Mac om toestemming.</td><td>Bij het aanzetten vraagt je iPhone om toestemming.</td></tr>
+  <tr><td>Zet Notulist aan bij Privacy en beveiliging › Microfoon. · Systeeminstellingen openen</td><td>Zet Notulist aan bij Instellingen › Apps › Notulist. · Instellingen openen</td></tr>
+  <tr><td>Agenda gebruiken bij vergaderingen</td><td>Agenda gebruiken (ook op de Mac, zie 5)</td></tr>
+  <tr><td>Doorgaan (na Pauze)</td><td>Verder opnemen</td></tr>
+  <tr><td>Importeren… / Exporteren</td><td>Importeren / Delen</td></tr>
+  <tr><td>—</td><td>Gepauzeerd tijdens een gesprek <span class="new">nieuw</span> · Geen wifi <span class="new">nieuw</span> · Je kunt Notulist gerust verlaten; het afronden gaat door. <span class="new">nieuw</span></td></tr>
+</table>
+<ul class="note" style="margin-top:-1rem">
+  <li>Waar alleen het apparaat verschilt: één tekst in de String Catalog met een variant per apparaat (iPhone, iPad, Mac), niet een tweede tekst.</li>
+  <li><b>Niet in versie 1:</b> verbeteren (Mac 3, 14), suggesties (Mac 4, 11), "Spreker kiezen" voor geselecteerde woorden, "Woorden…" na afloop en tijdens de opname, "Zoeken in alle opnames", "Vergadering opnemen". Later ook: een deel-extensie, de Actieknop. De opname op het toegangsscherm (2e–2h) zit er wel in.</li>
+</ul>
+</body>
+</html>
