@@ -17,12 +17,12 @@ public struct SettingsView: View {
                 get: { model.useCalendar },
                 set: { on in Task { await model.setUseCalendar(on) } }
             )) {
-                Text("Agenda gebruiken bij vergaderingen", bundle: .module)
+                Text("Agenda gebruiken", bundle: .module)
             }
             .toggleStyle(.switch)
             .labelsHidden()
             VStack(alignment: .leading, spacing: 4) {
-                Text("Agenda gebruiken bij vergaderingen", bundle: .module)
+                Text("Agenda gebruiken", bundle: .module)
                     .fontWeight(.medium)
                 Text("Notulist leest de titel, de beschrijving en de namen van de deelnemers van de afspraak die nu bezig is. Die woorden worden alleen voor deze opname gebruikt.", bundle: .module)
                     .foregroundStyle(.secondary)

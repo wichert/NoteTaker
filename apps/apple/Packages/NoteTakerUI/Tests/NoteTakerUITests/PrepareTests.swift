@@ -4,7 +4,8 @@ import Testing
 @testable import NoteTakerUI
 
 /// Preparing a recording, meeting or import (Documents.swift, mockup 7): the sheet's context,
-/// words and documents go to the recordings it starts; the calendar's event for a meeting.
+/// words and documents go to the recordings it starts; the calendar's event for every new
+/// recording, a meeting or not, but not for an import.
 @MainActor
 struct PrepareTests {
     let docs = DocumentIntakeTests()
@@ -142,20 +143,57 @@ struct PrepareTests {
         try await fix.waitUntil { own(model, id).contains("Rijkswaterstaat") }
         #expect(isInvitation(model.recording(id)?.words?.first?.source))
         await model.stopRecording()
+    }
 
-        // A plain recording doesn't look.
-        let plain = try #require(await model.startRecording())
+    @Test func anOrdinaryRecordingWithTheCalendarOnGetsTheInvitationsWords() async throws {
+        // A phone on the table at a meeting records it as an ordinary recording (ADR 0011).
+        docs.defaults.set(true, forKey: "UseCalendar")
+        let model = await model(calendar: FakeCalendar(events: [Self.meeting]))
+
+        // Prepared: the sheet's first document.
+        model.prepareRecording(meeting: false)
+        let d = try draft(model)
+        let name = try #require(model.documents.first?.name)
+        #expect(isInvitation(name) && name.hasSuffix("Stuurgroep Zuidrand"))
+        try await fix.waitUntil { model.document(named: name, for: .draft(d.id))?.state == .found }
+        #expect(model.words(of: .draft(d.id)).contains { $0.text == "Rijkswaterstaat" && $0.source == name })
+        await model.startPrepared()
+        let prepared = try #require(model.active?.id)
+        #expect(model.recording(prepared)?.source != .meeting)
+        #expect(own(model, prepared).contains("Rijkswaterstaat"))
         await model.stopRecording()
-        #expect(model.recording(plain)?.words == nil)
+
+        // At once.
+        let id = try #require(await model.startRecording())
+        try await fix.waitUntil { own(model, id).contains("Rijkswaterstaat") }
+        #expect(isInvitation(model.recording(id)?.words?.first?.source))
+        await model.stopRecording()
+        try await docs.idle(model)
+    }
+
+    @Test func anImportDoesNotReadTheCalendar() async throws {
+        // An import's sound was most likely recorded at another time than now.
+        docs.defaults.set(true, forKey: "UseCalendar")
+        let calendar = CountingCalendar(FakeCalendar(events: [Self.meeting]))
+        let model = await model(calendar: calendar)
+        model.prepareImport([try fix.wav()])
+        #expect(model.documents.isEmpty)
+        await model.startPrepared()
+        _ = await model.importFiles([try fix.wav()])
+        #expect(calendar.calls == 0 && model.documents.isEmpty)
+        try await fix.waitUntil { model.recordings.allSatisfy { $0.state == .ready } }
+        try await docs.idle(model)
     }
 
     @Test func theCalendarIsNotReadWhenItIsOff() async throws {
         let calendar = CountingCalendar(FakeCalendar(events: [Self.meeting]))
         let model = await model(calendar: calendar)
-        model.prepareRecording(meeting: true)
-        model.cancelPrepared()
-        _ = await model.startRecording(meeting: true)
-        await model.stopRecording()
+        for meeting in [true, false] {
+            model.prepareRecording(meeting: meeting)
+            model.cancelPrepared()
+            _ = await model.startRecording(meeting: meeting)
+            await model.stopRecording()
+        }
         #expect(calendar.calls == 0)
         #expect(model.documents.isEmpty)
     }

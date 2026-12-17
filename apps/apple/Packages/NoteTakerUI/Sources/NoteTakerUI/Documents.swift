@@ -1,7 +1,7 @@
 import Foundation
 import SttKit
 
-/// Preparing a recording, and the words of a meeting's documents (ADR 0010 sections 3, 4 and 6;
+/// Preparing a recording, and the words of its documents (ADR 0010 sections 3, 4 and 6;
 /// mockups 7, 8 and 11). The sheet "Opname voorbereiden" gathers a recording's context and own
 /// words before it starts (a draft); "Woorden en stukken" does the same for a recording that
 /// exists. A document's text is read on this Mac and kept only while its words are found: the
@@ -78,11 +78,12 @@ extension AppModel {
     // MARK: The sheet
 
     /// "Opname voorbereiden" or "Vergadering voorbereiden": a draft in the current context. With
-    /// the calendar on, a meeting starts with the words of the event going on (D29).
+    /// the calendar on, it starts with the words of the event going on (D29, ADR 0011). An
+    /// import's sheet doesn't look: its sound was most likely recorded at another time.
     public func prepareRecording(meeting: Bool) {
         let draft = PrepareDraft(id: UUID(), kind: meeting ? .meeting : .record, context: currentContext.id, words: [])
         show(draft)
-        if meeting { addInvitation(to: .draft(draft.id)) }
+        addInvitation(to: .draft(draft.id))
     }
 
     /// "Import voorbereiden": the files are chosen, then the sheet opens.
@@ -231,7 +232,8 @@ extension AppModel {
     }
 
     /// With the calendar on (Settings) and allowed: the event going on now, or starting within 10
-    /// minutes, is read like a document called "Uitnodiging: <title>" (ADR 0010 section 6).
+    /// minutes, is read like a document called "Uitnodiging: <title>" (ADR 0010 section 6). For
+    /// every new recording, a meeting or not, prepared or at once; never for an import.
     public func addInvitation(to target: WordTarget) {
         guard useCalendar, calendar.access == .granted, let event = calendar.currentEvent(at: .now) else { return }
         let text = event.text
