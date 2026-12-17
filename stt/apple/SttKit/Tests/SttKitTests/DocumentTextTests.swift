@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import Compression
 import CoreText
 import Foundation
@@ -111,6 +115,8 @@ struct DocumentTextTests {
         return try file(name, data)
     }
 
+    // Word and OpenDocument files are read through AppKit, so only on the Mac.
+    #if os(macOS)
     @Test func aWordFileIsRead() async throws {
         let url = try attributedFile("notulen.docx", .officeOpenXML)
         let found = lines(try await DocumentText.read(url))
@@ -125,6 +131,7 @@ struct DocumentTextTests {
         #expect(found.contains("Overleg Zuidrand"), "\(found)")
         #expect(found.contains("De AERIUS-berekening is klaar."), "\(found)")
     }
+    #endif
 
     @Test func rtfAndHtmlAreRead() async throws {
         let rtf = try attributedFile("notulen.rtf", .rtf)
@@ -327,7 +334,11 @@ struct DocumentTextTests {
         }
         let keynote = try #require(UTType(filenameExtension: "key"))
         #expect(!DocumentText.contentTypes.contains { keynote.conforms(to: $0) })
-        for ext in ["pdf", "png", "jpg", "heic", "docx", "odt", "rtf", "html", "pptx", "txt", "md", "eml"] {
+        var extensions = ["pdf", "png", "jpg", "heic", "rtf", "html", "pptx", "txt", "md", "eml"]
+        #if os(macOS)
+        extensions += ["docx", "odt"]
+        #endif
+        for ext in extensions {
             let type = try #require(UTType(filenameExtension: ext))
             #expect(DocumentText.contentTypes.contains { type.conforms(to: $0) }, "\(ext)")
         }
@@ -338,16 +349,18 @@ struct DocumentTextTests {
         // Set the "encrypted" flag of the first central directory entry.
         let central = try #require(encrypted.range(of: Data([0x50, 0x4b, 0x01, 0x02])))
         encrypted[central.lowerBound + 8] |= 1
-        let cases: [(String, Data)] = [
+        var cases: [(String, Data)] = [
             ("kapot.pdf", Data("%PDF-1.7 niet echt".utf8)),
             ("kapot.pptx", Data("geen zip".utf8)),
             ("versleuteld.pptx", encrypted),
             ("leeg.pptx", try zip([("[Content_Types].xml", Data("<Types/>".utf8))], deflate: false)),
-            ("kapot.docx", Data("geen zip".utf8)),
             ("kapot.png", Data("geen plaatje".utf8)),
             ("leeg.txt", Data(" \n\n ".utf8)),
             ("leeg.html", Data("<html><script>x</script></html>".utf8)),
         ]
+        #if os(macOS)
+        cases.append(("kapot.docx", Data("geen zip".utf8)))
+        #endif
         for (name, data) in cases {
             let url = try file(name, data)
             await #expect(throws: DocumentTextError.unreadable(fileName: name)) {

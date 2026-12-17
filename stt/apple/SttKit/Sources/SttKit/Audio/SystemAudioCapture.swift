@@ -12,6 +12,8 @@ public enum SystemAudioError: LocalizedError, Equatable {
     }
 }
 
+#if os(macOS)
+// Core Audio process taps exist only on macOS: iOS lets no app record what others play (ADR 0011).
 /// Everything this Mac plays, except Note Taker itself, as 16 kHz mono chunks: the other side of
 /// an online meeting.
 ///
@@ -253,3 +255,4 @@ public final class SystemAudioCapture: AudioCapture, @unchecked Sendable {
         return uid.takeRetainedValue() as String
     }
 }
+#endif

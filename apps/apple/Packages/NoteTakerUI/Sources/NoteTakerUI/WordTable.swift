@@ -96,7 +96,7 @@ struct WordTable: View {
             Button(role: .destructive) { remove(ids) } label: { Text("Verwijderen", bundle: .module) }
                 .disabled(ids.isEmpty)
         }
-        .onDeleteCommand { remove(selection) }
+        .onDeleteKey { remove(selection) }
     }
 
     private func add() {

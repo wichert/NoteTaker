@@ -31,7 +31,7 @@ jobs:
       - run: cargo build --release -p stt-wasm --target wasm32-unknown-unknown
 
   apple:
-    name: SttKit and macOS app
+    name: SttKit, macOS app, iOS
     # GitHub's Xcode 27 image (macOS 27, Apple silicon).
     runs-on: xcode-27
     # A normal run takes about 10 minutes; a hung one should not take the default 6 hours.
@@ -39,17 +39,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: stt/core
       - name: Build the Rust core for Apple platforms
         run: ./scripts/build-apple-core.sh
+        env:
+          REQUIRE_IOS: "1"
       # The wrapper streams the test output into the log and stops a run that hangs, with the
       # test processes' stacks (scripts/ci-swift-test.sh).
       - name: SttKit tests
         run: ./scripts/ci-swift-test.sh stt/apple/SttKit
       - name: NoteTakerUI tests
         run: ./scripts/ci-swift-test.sh apps/apple/Packages/NoteTakerUI
+      # ADR 0011: the same packages on an iPhone simulator, the parity reference included.
+      - name: SttKit tests on iOS
+        run: ./scripts/ios-test.sh stt/apple/SttKit SttKit
+      - name: NoteTakerUI tests on iOS
+        run: ./scripts/ios-test.sh apps/apple/Packages/NoteTakerUI NoteTakerUI
       - name: macOS app tests
         run: >
           xcodebuild test -project apps/apple/NoteTaker.xcodeproj -scheme NoteTaker-macOS

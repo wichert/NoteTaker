@@ -1,13 +1,13 @@
 # Common tasks. Prerequisites: Rust (rustup), Xcode 27, Python 3 for eval scripts.
-.PHONY: apple-core test test-core test-apple app-test app-debug app-run release release-unsigned sparkle-tools appcast publish
+.PHONY: apple-core test test-core test-apple test-apple-ios app-test app-debug app-run release release-unsigned sparkle-tools appcast publish
 
 DEBUG_APP := build/DerivedData/Build/Products/Debug/Note Taker.app
 BINDINGS := stt/apple/SttKit/Sources/SttCoreBindings/stt_core.swift
 
-apple-core:            ## Build SttCoreFFI.xcframework and the Swift bindings
-	./scripts/build-apple-core.sh
+apple-core:            ## Build SttCoreFFI.xcframework (macOS and iOS) and the Swift bindings
+	REQUIRE_IOS=1 ./scripts/build-apple-core.sh
 
-test: test-core test-apple app-test
+test: test-core test-apple test-apple-ios app-test
 
 test-core:             ## Rust core tests
 	cd stt/core && cargo test --workspace --exclude stt-eval
@@ -15,6 +15,10 @@ test-core:             ## Rust core tests
 test-apple: apple-core ## Swift package tests
 	swift test --package-path stt/apple/SttKit
 	swift test --package-path apps/apple/Packages/NoteTakerUI
+
+test-apple-ios: apple-core ## Swift package tests on an iOS simulator (IOS_SIMULATOR=<udid> to pick one)
+	./scripts/ios-test.sh stt/apple/SttKit SttKit
+	./scripts/ios-test.sh apps/apple/Packages/NoteTakerUI NoteTakerUI
 
 app-test: apple-core   ## macOS app tests (hosted)
 	xcodebuild test -project apps/apple/NoteTaker.xcodeproj -scheme NoteTaker-macOS \

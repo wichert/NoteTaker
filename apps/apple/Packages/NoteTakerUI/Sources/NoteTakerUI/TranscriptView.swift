@@ -275,7 +275,7 @@ private struct SpeakerName<MenuContent: View>: View {
                     .fixedSize()
                 if !speaker.named {
                     Button { rename(speaker.id) } label: { Text("Naam geven", bundle: .module) }
-                        .buttonStyle(.link)
+                        .linkButtonStyle()
                         .font(.caption)
                 }
             } else {
