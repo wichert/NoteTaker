@@ -124,6 +124,9 @@ public final class AppModel {
     }
 
     public private(set) var setup: Setup = .needed
+    /// Whether ``start()`` has read the recordings and contexts: files opened before then wait.
+    private var libraryLoaded = false
+    private var openedEarly: [URL] = []
     public internal(set) var recordings: [Recording] = []
     /// Progress of the recording being imported, 0...1.
     public private(set) var importProgress: [UUID: Double] = [:]
@@ -279,9 +282,43 @@ public final class AppModel {
             setup = .needed
         }
         for r in recordings where r.state == .importing { enqueue(r.id) }
-        // An interrupted recording: show it, with the choice to continue or finish it.
-        if let r = recordings.first(where: { $0.state == .recording }) { selection = r.id }
+        libraryLoaded = true
+        let early = openedEarly
+        openedEarly = []
+        if !early.isEmpty {
+            // Opened with the app: into the context used last, and shown.
+            await open(early)
+        } else if let r = recordings.first(where: { $0.state == .recording }) {
+            // An interrupted recording: show it, with the choice to continue or finish it.
+            selection = r.id
+        }
     }
+
+    /// Files the system opens in the app (the Finder's "Open With", the Share sheet or Files on
+    /// iOS): imported into the current context. Those opened while the app starts wait until
+    /// the library and its contexts are read, so they go into the context used last.
+    public func open(_ urls: [URL]) async {
+        guard libraryLoaded else {
+            openedEarly += urls
+            return
+        }
+        await importFiles(urls)
+        #if os(iOS)
+        // iOS hands the app its own copy (in its Inbox), which is the app's to delete: the
+        // library has its own copy now, and one that could not be added is opened again.
+        for url in urls where Self.isInbox(url) { try? FileManager.default.removeItem(at: url) }
+        #endif
+    }
+
+    #if os(iOS)
+    /// Whether `url` is a copy iOS put in the app's Inbox (`Documents/Inbox`, or
+    /// `tmp/<bundle id>-Inbox`) when a file was opened in the app.
+    static func isInbox(_ url: URL, home: URL = .homeDirectory) -> Bool {
+        let folder = url.deletingLastPathComponent().resolvingSymlinksInPath()
+        let home = home.resolvingSymlinksInPath().path + "/"
+        return folder.path.hasPrefix(home) && folder.lastPathComponent.hasSuffix("Inbox")
+    }
+    #endif
 
     /// Reads the contexts (migrating the word lists of before, once), and gives recordings
     /// without a context the first one (D18).
@@ -326,6 +363,8 @@ public final class AppModel {
             do {
                 _ = try await engineLoad?.value
                 setup = .ready
+                // Files opened before the models were there.
+                for r in recordings where r.state == .importing { enqueue(r.id) }
             } catch {
                 setup = .failed(Self.describe(error))
             }
@@ -351,7 +390,13 @@ public final class AppModel {
 
     func readyEngines() async throws -> Engines {
         if let engines { return engines }
-        if engineLoad == nil { loadEngines(progress: { _ in }) }
+        if engineLoad == nil {
+            // Never download behind the setup screen: a file opened before setup stays
+            // "importing", and ``downloadModels()`` queues it again. After setup, a load that
+            // failed is tried again, also when the models were removed meanwhile.
+            guard setup == .ready || models.isDownloaded() else { throw ModelsNotDownloaded() }
+            loadEngines(progress: { _ in })
+        }
         guard let engineLoad else { throw CancellationError() }
         return try await engineLoad.value
     }
@@ -1014,6 +1059,8 @@ public final class AppModel {
             }
         } catch is CancellationError {
             // Deleted, or the app is quitting: it stays "importing" and resumes next launch.
+        } catch is ModelsNotDownloaded {
+            // Opened before setup: it stays "importing" until the models are there.
         } catch {
             if let stored = await store.all().first(where: { $0.id == id }) { replace(stored) }
         }
@@ -1120,3 +1167,6 @@ final class FilePlaybackCapture: AudioCapture, @unchecked Sendable {
     }
 }
 #endif
+
+/// The speech models are not downloaded yet, and setup has not been started.
+struct ModelsNotDownloaded: Error {}

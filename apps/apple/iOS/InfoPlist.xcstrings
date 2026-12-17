@@ -1,0 +1,126 @@
+{
+  "sourceLanguage": "nl",
+  "version": "1.0",
+  "strings": {
+    "CFBundleDisplayName": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notulist"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note Taker"
+          }
+        }
+      }
+    },
+    "NSMicrophoneUsageDescription": {
+      "localizations": {
+        "nl": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Notulist gebruikt de microfoon om je gesprekken op te nemen en uit te schrijven. Alles blijft op deze iPhone."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Notulist gebruikt de microfoon om je gesprekken op te nemen en uit te schrijven. Alles blijft op deze iPad."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Notulist gebruikt de microfoon om je gesprekken op te nemen en uit te schrijven. Alles blijft op dit apparaat."
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Note Taker uses the microphone to record and transcribe your conversations. Everything stays on this iPhone."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Note Taker uses the microphone to record and transcribe your conversations. Everything stays on this iPad."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Note Taker uses the microphone to record and transcribe your conversations. Everything stays on this device."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "NSCalendarsFullAccessUsageDescription": {
+      "localizations": {
+        "nl": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Notulist leest de titel, de beschrijving en de deelnemers van de afspraak die nu bezig is, zodat hun namen goed worden geschreven. Alleen als je dit aanzet bij Instellingen. Alles blijft op deze iPhone."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Notulist leest de titel, de beschrijving en de deelnemers van de afspraak die nu bezig is, zodat hun namen goed worden geschreven. Alleen als je dit aanzet bij Instellingen. Alles blijft op deze iPad."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Notulist leest de titel, de beschrijving en de deelnemers van de afspraak die nu bezig is, zodat hun namen goed worden geschreven. Alleen als je dit aanzet bij Instellingen. Alles blijft op dit apparaat."
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Note Taker reads the title, description and attendees of the meeting happening now, so their names are written right. Only when you turn this on in Settings. Everything stays on this iPhone."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Note Taker reads the title, description and attendees of the meeting happening now, so their names are written right. Only when you turn this on in Settings. Everything stays on this iPad."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Note Taker reads the title, description and attendees of the meeting happening now, so their names are written right. Only when you turn this on in Settings. Everything stays on this device."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

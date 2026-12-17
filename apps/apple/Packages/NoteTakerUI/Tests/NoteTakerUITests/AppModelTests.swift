@@ -76,6 +76,105 @@ struct AppModelTests {
         #expect(model.setup == .ready)
     }
 
+    @Test func aFileOpenedWhileTheAppStartsGoesIntoTheContextUsedLast() async throws {
+        let defaults = UserDefaults(suiteName: "NoteTakerUIOpen-\(UUID().uuidString)")!
+        let before = AppModel(store: RecordingStore(baseDirectory: base), models: .fake, defaults: defaults)
+        await before.start()
+        let zuidrand = before.newContext()
+        before.setLanguage(.en, of: zuidrand)
+        defaults.set(zuidrand.uuidString, forKey: AppModel.lastContextKey)
+        await before.saved()
+
+        // Opened before the library is read: the contexts are not known yet.
+        let model = AppModel(store: RecordingStore(baseDirectory: base), models: .fake, defaults: defaults)
+        await model.open([try wav("Gedeeld.wav", seconds: 4)])
+        #expect(model.recordings.isEmpty)
+        await model.start()
+        let opened = try #require(model.recordings.first)
+        #expect(opened.title == "Gedeeld" && opened.contextId == zuidrand && opened.language == .en)
+        #expect(model.selection == opened.id)
+        try await waitUntil { model.recording(opened.id)?.state == .ready }
+        // Opened later: imported at once.
+        await model.open([try wav("Later.wav", seconds: 4)])
+        #expect(model.recordings.map(\.title).contains("Later"))
+    }
+
+    @Test func aFileOpenedBeforeSetupWaitsForTheModels() async throws {
+        let downloads = FakeDownloads()
+        let models = ModelProvider(isDownloaded: { downloads.done }, load: { _ in downloads.load() })
+        let model = AppModel(store: RecordingStore(baseDirectory: base), models: models)
+        await model.start()
+        #expect(model.setup == .needed)
+        await model.open([try wav("Gedeeld.wav", seconds: 4)])
+        let id = try #require(model.recordings.first?.id)
+        // Its import gives up at once, without downloading behind the setup screen.
+        try await waitUntil { model.queue.isEmpty }
+        #expect(downloads.loads == 0 && model.recording(id)?.state == .importing && model.setup == .needed)
+
+        model.downloadModels()
+        try await waitUntil { model.setup == .ready && model.recording(id)?.state == .ready }
+        #expect(downloads.loads == 1)
+    }
+
+    @Test func afterSetupAFailedLoadIsTriedAgain() async throws {
+        // Downloaded at start, then gone (FluidAudio removes models it cannot load or that are
+        // out of date) and the download failed: the next import downloads them again.
+        let attempts = FakeDownloads()
+        let models = ModelProvider(isDownloaded: { attempts.loads == 0 }, load: { _ in
+            if attempts.attempt() == 1 { throw URLError(.notConnectedToInternet) }
+            return .fake
+        })
+        let model = AppModel(store: RecordingStore(baseDirectory: base), models: models)
+        await model.start()
+        #expect(model.setup == .ready)
+        try await waitUntil { attempts.loads == 1 }
+        let id = try #require(await model.importFiles([try wav("Later.wav", seconds: 4)]).first)
+        try await waitUntil { model.recording(id)?.state == .ready }
+        #expect(attempts.loads == 2)
+    }
+
+    @Test func aFileOpenedWithTheAppIsShownInsteadOfAnInterruptedRecording() async throws {
+        let defaults = UserDefaults(suiteName: "NoteTakerUIOpen-\(UUID().uuidString)")!
+        let store = RecordingStore(baseDirectory: base)
+        let before = AppModel(store: store, models: .fake, defaults: defaults)
+        await before.start()
+        let a = before.contexts[0].id
+        let b = before.newContext()
+        await before.saved()
+        // Interrupted in A; B used last.
+        let interrupted = try await store.add(copying: try wav("Onderbroken.wav", seconds: 4), context: a)
+        _ = try await store.update(interrupted.id) { $0.state = .recording }
+        defaults.set(b.uuidString, forKey: AppModel.lastContextKey)
+
+        let model = AppModel(store: RecordingStore(baseDirectory: base), models: .fake, defaults: defaults)
+        await model.open([try wav("Gedeeld.wav", seconds: 4)])
+        await model.start()
+        let opened = try #require(model.recordings.first { $0.title == "Gedeeld" })
+        #expect(opened.contextId == b && model.selection == opened.id)
+        try await waitUntil { model.recording(opened.id)?.state == .ready }
+    }
+
+    #if os(iOS)
+    @Test func theInboxCopyOfAnOpenedFileIsRemoved() async throws {
+        let inbox = URL.documentsDirectory.appendingPathComponent("Inbox", isDirectory: true)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let copy = inbox.appendingPathComponent("Gedeeld-\(UUID().uuidString).wav")
+        try FileManager.default.moveItem(at: try wav("Gedeeld.wav", seconds: 4), to: copy)
+        let elsewhere = try wav("Elders.wav", seconds: 4)
+        #expect(AppModel.isInbox(copy) && !AppModel.isInbox(elsewhere))
+        #expect(AppModel.isInbox(URL.temporaryDirectory.appendingPathComponent("biz.simplon.notetaker-Inbox/a.m4a")))
+        #expect(!AppModel.isInbox(URL(filePath: "/private/var/mobile/Inbox/a.m4a")))
+
+        let model = AppModel(store: RecordingStore(baseDirectory: base), models: .fake)
+        await model.start()
+        await model.open([copy, elsewhere])
+        #expect(model.recordings.count == 2)
+        #expect(!FileManager.default.fileExists(atPath: copy.path))
+        #expect(FileManager.default.fileExists(atPath: elsewhere.path)) // not ours to delete
+        try await waitUntil { model.recordings.allSatisfy { $0.state == .ready } }
+    }
+    #endif
+
     @Test func formatting() {
         #expect(Formatting.clock(3845) == "1:04:05")
         #expect(Formatting.clock(65) == "1:05")
@@ -378,5 +477,22 @@ struct SpeakerTests {
         #expect(try await model.store.transcript(for: id) == changed)
         undo.undo()
         #expect(model.transcripts[id] == t)
+    }
+}
+
+/// Models that are downloaded by their first load.
+final class FakeDownloads: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var done: Bool { lock.withLock { count > 0 } }
+    var loads: Int { lock.withLock { count } }
+
+    /// Counts a load; its number, from 1.
+    func attempt() -> Int { lock.withLock { count += 1; return count } }
+
+    func load() -> Engines {
+        lock.withLock { count += 1 }
+        return .fake
     }
 }

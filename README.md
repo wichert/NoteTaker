@@ -2,28 +2,29 @@
 
 On-device speech-to-text for Dutch meetings and interviews: record or import audio, get a transcript with speakers and timestamps, fix mistakes once and have them fixed everywhere. Nothing leaves the device.
 
-This monorepo holds the speech-to-text library and the apps built on it. The **macOS app** comes first; iOS and web follow.
+This monorepo holds the speech-to-text library and the apps built on it. The **macOS app** ships; the **iPhone and iPad app** is under way (ADR 0011); the web follows.
 
 | Path | What |
 |---|---|
 | `stt/core/` | The STT core in Rust: a sans-IO pipeline that runs unchanged on every platform (Cargo workspace). |
 | `stt/apple/SttKit/` | Swift package for macOS and iOS: Rust core bindings, engines (Parakeet on Core ML via FluidAudio), session host. |
-| `apps/apple/` | `NoteTaker.xcodeproj` (macOS target now, iOS later) and the shared SwiftUI package `NoteTakerUI`. |
+| `apps/apple/` | `NoteTaker.xcodeproj` (`NoteTaker-macOS`, and `NoteTaker-iOS` for iPhone and iPad) and the shared SwiftUI package `NoteTakerUI`. |
 | `eval/` | Accuracy and speed evaluation: WER scorer, FLEURS fetch script, our recordings (local only). |
 | `docs/` | Research and design, spike report, ADRs, UI mockups. |
 | `research/spike/` | The original spike (code and results), for reference. |
 
 ## Getting started
 
-Requirements: macOS 27, Xcode 27, Rust via rustup.
+Requirements: macOS 27, Xcode 27 with the iOS platform (`xcodebuild -downloadPlatform iOS`), Rust via rustup with the iOS targets (`rustup target add aarch64-apple-ios aarch64-apple-ios-sim`).
 
 ```sh
 make apple-core      # build the Rust core into SttCoreFFI.xcframework + Swift bindings (needed once, and after core changes)
 open apps/apple/NoteTaker.xcodeproj
-make test            # Rust, Swift package and app tests
+make test            # Rust, Swift package and app tests, on the Mac and an iPhone simulator
+make ios-run         # the iOS app in the simulator (make app-run: the Mac app)
 ```
 
-The app downloads its speech models on first use (about 0.5 GB) and keeps them in `~/Library/Application Support/Note Taker/Models`.
+The app downloads its speech models on first use (about 0.5 GB) and keeps them in `~/Library/Application Support/Note Taker/Models` (on iOS, in the app's own Application Support).
 
 ## Design in one paragraph
 

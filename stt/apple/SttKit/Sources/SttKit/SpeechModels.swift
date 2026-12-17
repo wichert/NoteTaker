@@ -82,6 +82,14 @@ public actor SpeechModels {
         let base = baseDirectory, asrDir = asrDirectory, modelsDir = modelsDirectory
         let task = Task<Engines, Error> {
             try FileManager.default.createDirectory(at: base.appendingPathComponent("Models"), withIntermediateDirectories: true)
+            #if os(iOS)
+            // They can be downloaded again, so they stay out of the iPhone's backups (Apple's
+            // storage rules); the recordings next to them are backed up.
+            var models = base.appendingPathComponent("Models", isDirectory: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? models.setResourceValues(values)
+            #endif
             // VAD is ~2 MB, speakers ~22 MB, the recognizer ~0.5 GB: weigh the progress accordingly.
             let vad = try await SileroVoiceActivityDetector.load(baseDirectory: base) { p in
                 progress(Progress(fraction: 0.005 * p.fractionCompleted, stage: .downloading))
