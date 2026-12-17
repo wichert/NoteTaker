@@ -1,6 +1,9 @@
 import SttKit
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(iOS)
+import UIKit
+#endif
 
 /// Recordings in the sidebar, grouped by context; the selected recording or context on the right
 /// (mockups 1 and 6).
@@ -73,7 +76,7 @@ struct LibraryView: View {
             }
             .searchable(text: $search, placement: .sidebar, prompt: Text("Zoeken", bundle: .module))
             .navigationSplitViewColumnWidth(min: 210, ideal: 250)
-            .onDeleteCommand {
+            .onDeleteKey {
                 guard let id = model.selection else { return }
                 if model.context(id) != nil {
                     if model.canDeleteContext(id) { model.confirmDeleteContext = id }
@@ -106,10 +109,12 @@ struct LibraryView: View {
                     Button { Task { await model.startRecording() } } label: { Text("Opnemen", bundle: .module) }
                         .buttonStyle(.borderedProminent)
                         .disabled(!model.canRecord)
-                    Button { Task { await model.startRecording(meeting: true) } } label: {
-                        Text("Vergadering opnemen", bundle: .module)
+                    if model.canRecordMeetings {
+                        Button { Task { await model.startRecording(meeting: true) } } label: {
+                            Text("Vergadering opnemen", bundle: .module)
+                        }
+                        .disabled(!model.canRecord)
                     }
-                    .disabled(!model.canRecord)
                     Button { model.importRequest = .now } label: { Text("Importeren…", bundle: .module) }
                 }
             } else {
@@ -146,7 +151,7 @@ struct LibraryView: View {
                 }
             }
             ToolbarItem(placement: .primaryAction) {
-                if model.active == nil {
+                if model.active == nil, model.canRecordMeetings {
                     Menu {
                         Button { Task { await model.startRecording(meeting: true) } } label: {
                             Text("Vergadering opnemen in \(contextName)", bundle: .module)
@@ -308,6 +313,11 @@ struct LibraryView: View {
         #if os(macOS)
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
             NSWorkspace.shared.open(url)
+        }
+        #elseif os(iOS)
+        // The app's own page in Settings, where the microphone switch is.
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
         }
         #endif
     }

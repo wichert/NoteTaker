@@ -18,10 +18,17 @@ public final class MeetingCapture: AudioCapture, @unchecked Sendable {
     private let system: any AudioCapture
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
 
-    public init(microphone: any AudioCapture = MicrophoneCapture(), system: any AudioCapture = SystemAudioCapture()) {
+    public init(microphone: any AudioCapture = MicrophoneCapture(), system: any AudioCapture) {
         self.microphone = microphone
         self.system = system
     }
+
+    #if os(macOS)
+    /// The Mac's sound through a Core Audio tap (``SystemAudioCapture``, macOS only).
+    public convenience init(microphone: any AudioCapture = MicrophoneCapture()) {
+        self.init(microphone: microphone, system: SystemAudioCapture())
+    }
+    #endif
 
     public var macSoundHeard: Bool? { state.withLockUnchecked { $0.heard } }
 

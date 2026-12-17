@@ -127,10 +127,12 @@ struct PrepareTests {
         // Prepared: the invitation is the sheet's first document.
         model.prepareRecording(meeting: true)
         let d = try draft(model)
-        model.addDocuments([try docs.write("agenda.txt", DocumentIntakeTests.agenda)], to: .draft(d.id))
         let name = try #require(model.documents.first?.name)
         #expect(isInvitation(name) && name.hasSuffix("Stuurgroep Zuidrand"))
+        // The agenda also says "Rijkswaterstaat", and the document read first gives a word its
+        // source: add it once the invitation is read, or under load it can win.
         try await fix.waitUntil { model.document(named: name, for: .draft(d.id))?.state == .found }
+        model.addDocuments([try docs.write("agenda.txt", DocumentIntakeTests.agenda)], to: .draft(d.id))
         try await fix.waitUntil { model.document(named: "agenda.txt", for: .draft(d.id))?.state == .found }
         #expect(model.documentNames(of: .draft(d.id)).first?.name == name)
         #expect(model.words(of: .draft(d.id)).contains { $0.text == "Rijkswaterstaat" && $0.source == name })

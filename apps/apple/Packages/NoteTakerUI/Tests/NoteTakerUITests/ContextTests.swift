@@ -20,7 +20,8 @@ struct ContextTests {
     }
 
     func waitUntil(_ condition: () -> Bool) async throws {
-        for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
+        // Up to 30 s: the iOS simulator under the whole suite is much slower than a Mac.
+        for _ in 0..<600 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
         #expect(condition())
     }
 

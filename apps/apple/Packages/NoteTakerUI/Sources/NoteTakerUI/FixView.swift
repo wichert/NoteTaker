@@ -132,7 +132,7 @@ struct FixView: View {
                                 all
                                     ? Text("Niets aanvinken", bundle: .module) : Text("Alles aanvinken", bundle: .module)
                             }
-                            .buttonStyle(.link)
+                            .linkButtonStyle()
                         }
                     }
                     let rows = showAll ? current.proposals : Array(current.proposals.prefix(Self.shown))
@@ -141,7 +141,7 @@ struct FixView: View {
                         Button { showAll = true } label: {
                             Text("en nog \(current.proposals.count - Self.shown)", bundle: .module)
                         }
-                        .buttonStyle(.link)
+                        .linkButtonStyle()
                     }
                 }
             }
@@ -156,7 +156,7 @@ struct FixView: View {
             )) { EmptyView() }
             .labelsHidden()
             #if os(macOS)
-            .toggleStyle(.checkbox)
+            .checkboxToggleStyle()
             #endif
             Text(verbatim: Formatting.clock(p.start))
                 .monospacedDigit()

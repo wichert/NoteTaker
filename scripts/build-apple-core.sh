@@ -4,6 +4,8 @@
 #   stt/apple/SttKit/Sources/SttCoreBindings/stt_core.swift (generated Swift bindings)
 # Both are build outputs (git-ignored). iOS slices are added when the Rust targets are installed:
 #   rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+# With REQUIRE_IOS=1 (make apple-core, CI) their absence is an error, so a build without the iOS
+# slices can't go unnoticed (ADR 0011).
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CORE="$ROOT/stt/core"
@@ -15,7 +17,12 @@ cd "$CORE"
 cargo build --profile "$PROFILE" -p uniffi-bindgen
 targets="aarch64-apple-darwin"
 for t in aarch64-apple-ios aarch64-apple-ios-sim; do
-  rustup target list --installed 2>/dev/null | grep -qx "$t" && targets="$targets $t"
+  if rustup target list --installed 2>/dev/null | grep -qx "$t"; then
+    targets="$targets $t"
+  elif [ "${REQUIRE_IOS:-0}" = 1 ]; then
+    echo "error: the Rust target $t is missing: rustup target add aarch64-apple-ios aarch64-apple-ios-sim" >&2
+    exit 1
+  fi
 done
 for t in $targets; do
   cargo build --profile "$PROFILE" -p stt-ffi --target "$t"

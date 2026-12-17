@@ -30,7 +30,7 @@ struct SuggestionsView: View {
                         } label: {
                             Text("Alles overnemen uit woordenlijsten", bundle: .module)
                         }
-                        .buttonStyle(.link)
+                        .linkButtonStyle()
                         .font(.callout)
                     }
                 }
