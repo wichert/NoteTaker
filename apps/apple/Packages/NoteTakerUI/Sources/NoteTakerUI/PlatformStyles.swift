@@ -34,3 +34,15 @@ extension View {
         #endif
     }
 }
+
+extension Visibility {
+    /// A question's title (a `confirmationDialog`'s `titleVisibility`): shown on iOS too, which
+    /// leaves it out by default; the Mac's default.
+    static var questionTitle: Visibility {
+        #if os(iOS)
+        .visible
+        #else
+        .automatic
+        #endif
+    }
+}

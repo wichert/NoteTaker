@@ -84,7 +84,7 @@ extension AppModel {
     /// recordings waiting: the one opened, or whose own words just changed. Without the
     /// language model (D13).
     public func bringUpToDate(_ id: UUID) {
-        guard let r = recording(id), r.state == .ready, r.isDamaged != true else { return }
+        guard showsSuggestions, let r = recording(id), r.state == .ready, r.isDamaged != true else { return }
         if suggesting == id {
             // Being searched: again after, if it misses words (D41).
             if let snapshot = searchSnapshot, snapshot.id == id,
@@ -149,7 +149,7 @@ extension AppModel {
     /// with, one after another behind the work already waiting (D38). Those up to date count as
     /// done at once.
     public func searchAll(in context: UUID) {
-        guard self.context(context) != nil else { return }
+        guard showsSuggestions, self.context(context) != nil else { return }
         let ready = recordings(in: context).filter { $0.state == .ready && $0.isDamaged != true }
         let stale = ready.filter { !isUpToDate($0) }.map(\.id)
         contextSearch = ContextSearch(

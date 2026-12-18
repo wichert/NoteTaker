@@ -5,7 +5,8 @@ import Network
 import UIKit
 #endif
 
-/// First launch: download speech recognition once (mockup 5).
+/// First launch: download speech recognition once (mockup 5; on iOS mockups-ios 4a–4c, the button
+/// pinned at the bottom).
 struct SetupView: View {
     let model: AppModel
     #if os(iOS)
@@ -19,21 +20,7 @@ struct SetupView: View {
     #endif
 
     var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "waveform")
-                .font(.system(size: 34))
-                .foregroundStyle(.tint)
-            Text("Notulist klaarmaken", bundle: .module)
-                .font(.title2.weight(.medium))
-            Text("Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten je Mac nooit.", bundle: .module)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 380)
-                .padding(.bottom, 8)
-            content
-        }
-        .padding(40)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        page
         #if os(iOS)
         // Mockups 4b and 4c: ask before mobile data, and keep the screen on while it downloads.
         .task { if network == nil { network = NetworkWatch() } }
@@ -75,6 +62,28 @@ struct SetupView: View {
         .onChange(of: model.setup) { _, setup in
             if setup == .ready { model.downloadLeftBehind = false }
         }
+        #endif
+    }
+
+    @ViewBuilder private var page: some View {
+        #if os(macOS)
+        VStack(spacing: 10) {
+            Image(systemName: "waveform")
+                .font(.system(size: 34))
+                .foregroundStyle(.tint)
+            Text("Notulist klaarmaken", bundle: .module)
+                .font(.title2.weight(.medium))
+            Text("Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten je Mac nooit.", bundle: .module)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 380)
+                .padding(.bottom, 8)
+            content
+        }
+        .padding(40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #else
+        phone
         #endif
     }
 
@@ -126,6 +135,100 @@ struct SetupView: View {
         model.downloadModels()
     }
 
+    #if os(iOS)
+    /// Mockups 4a–4c: what it is in the middle (with the progress, while it downloads), and what to
+    /// do pinned at the bottom.
+    private var phone: some View {
+        VStack(spacing: 16) {
+            // Large text that doesn't fit scrolls; otherwise it stays in the middle.
+            ViewThatFits(in: .vertical) {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 16)
+                    header
+                    Spacer(minLength: 16)
+                }
+                ScrollView { header.padding(.vertical, 16) }
+            }
+            // The button is wider than the text above it.
+            bottom.frame(maxWidth: Self.maxWidth)
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// An iPad's full screen is wide: the text and the button keep to a phone's width.
+    private static let maxWidth: CGFloat = 420
+
+    private var header: some View {
+        VStack(spacing: 0) {
+            Image(systemName: "waveform")
+                .font(.system(size: 40))
+                .foregroundStyle(.tint)
+                .accessibilityHidden(true)
+            Text("Notulist klaarmaken", bundle: .module)
+                .font(.title2.weight(.semibold))
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+                .accessibilityAddTraits(.isHeader)
+            Text("Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten je Mac nooit.", bundle: .module)
+                .foregroundStyle(.secondary)
+            if case .downloading(let p, let started) = model.setup {
+                VStack(spacing: 8) {
+                    ProgressView(value: p.fraction)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(status(p, started: started, now: context.date))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                }
+                .padding(.top, 22)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: Self.maxWidth)
+        .frame(maxWidth: .infinity)
+    }
+
+    /// The button and its size (4a, 4b); while it downloads, to keep the app open (4c); after a
+    /// failure, what went wrong and "Opnieuw proberen".
+    @ViewBuilder private var bottom: some View {
+        switch model.setup {
+        case .downloading:
+            Text("Laat Notulist open tot het klaar is. Het scherm blijft zolang aan.", bundle: .module)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 12)
+        case .failed(let message):
+            VStack(spacing: 12) {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button { download() } label: {
+                    Text("Opnieuw proberen", bundle: .module).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+            }
+        default:
+            VStack(spacing: 8) {
+                Button { download() } label: {
+                    Text("Spraakherkenning downloaden", bundle: .module).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                size
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+    #endif
+
+    #if os(macOS)
     @ViewBuilder private var content: some View {
         switch model.setup {
         case .downloading(let p, let started):
@@ -137,13 +240,6 @@ struct SetupView: View {
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
-                #if os(iOS)
-                Text("Laat Notulist open tot het klaar is. Het scherm blijft zolang aan.", bundle: .module)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 12)
-                #endif
             }
         case .failed(let message):
             VStack(spacing: 10) {
@@ -165,6 +261,7 @@ struct SetupView: View {
             }
         }
     }
+    #endif
 
     /// Always the size; on an iPhone also whether it goes through wifi (mockups 4a, 4b).
     @ViewBuilder private var size: some View {

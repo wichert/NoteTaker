@@ -40,11 +40,14 @@ struct ContextView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                ForEach(model.wordSuggestions(for: context.id)) { word in
-                    WordSuggestionCard(
-                        suggestion: word, contextName: context.name,
-                        dismiss: { model.dismissWordSuggestion(word, undo: undo) },
-                        add: { model.addWordSuggestion(word, undo: undo) })
+                // Suggestions are not in version 1 on iOS (ADR 0011).
+                if model.showsSuggestions {
+                    ForEach(model.wordSuggestions(for: context.id)) { word in
+                        WordSuggestionCard(
+                            suggestion: word, contextName: context.name,
+                            dismiss: { model.dismissWordSuggestion(word, undo: undo) },
+                            add: { model.addWordSuggestion(word, undo: undo) })
+                    }
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("Woordenlijst", bundle: .module).font(.headline)
@@ -62,6 +65,11 @@ struct ContextView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .navigationTitle(context.name)
+        #if os(iOS)
+        // The name is the page's own heading; the bar keeps it for the system.
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(removing: .title)
+        #endif
     }
 
     /// "Zoeken in alle opnames", standing out while some recordings miss the list's words; while
@@ -93,13 +101,16 @@ struct ContextView: View {
                 Button { model.addDocumentsRequest = .context(context.id) } label: {
                     Label { Text("Stukken toevoegen…", bundle: .module) } icon: { Image(systemName: "doc.badge.plus") }
                 }
-                if new > 0 {
-                    searchButton.buttonStyle(.borderedProminent)
-                    Text("\(new) nieuwe woorden. Opnames worden nagekeken als je ze opent.", bundle: .module)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    searchButton
+                // What it finds are suggestions: not in version 1 on iOS (ADR 0011).
+                if model.showsSuggestions {
+                    if new > 0 {
+                        searchButton.buttonStyle(.borderedProminent)
+                        Text("\(new) nieuwe woorden. Opnames worden nagekeken als je ze opent.", bundle: .module)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        searchButton
+                    }
                 }
             }
         }

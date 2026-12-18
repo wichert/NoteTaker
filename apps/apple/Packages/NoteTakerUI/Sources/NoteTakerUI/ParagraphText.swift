@@ -56,16 +56,8 @@ struct ParagraphText: NSViewRepresentable {
         view.clicked = { [weak coordinator = context.coordinator] i in coordinator?.clicked(at: i) }
         // The word without punctuation around it: "Wils," selects "Wils".
         view.wordRange = { [weak view, weak coordinator = context.coordinator] i in
-            guard let word = coordinator?.wordRanges.first(where: { NSLocationInRange(i, $0) }),
-                let text = view?.string as NSString?
-            else { return nil }
-            let letters = text.substring(with: word).rangeOfCharacter(from: .alphanumerics)
-            let last = text.substring(with: word).rangeOfCharacter(from: .alphanumerics, options: .backwards)
-            guard let letters, let last else { return word }
-            let s = text.substring(with: word)
-            let start = s.utf16.distance(from: s.startIndex, to: letters.lowerBound)
-            let end = s.utf16.distance(from: s.startIndex, to: last.upperBound)
-            return NSRange(location: word.location + start, length: end - start)
+            guard let words = coordinator?.wordRanges, let text = view?.string as NSString? else { return nil }
+            return Self.wordRange(at: i, in: text, words: words)
         }
         context.coordinator.view = view
         return view
@@ -74,7 +66,7 @@ struct ParagraphText: NSViewRepresentable {
     func updateNSView(_ view: NSTextView, context: Context) {
         let c = context.coordinator
         c.parent = self
-        let (text, ranges, sentences) = content()
+        let (text, ranges, sentences) = Self.content(of: paragraph, suggested: suggested)
         c.wordRanges = ranges
         c.sentenceRanges = sentences
         if view.textStorage?.isEqual(to: text) != true {
@@ -87,23 +79,6 @@ struct ParagraphText: NSViewRepresentable {
             c.shown = nil
         }
         c.show(Self.marks(words: ranges, sentences: sentences, active: active, focused: focused), in: view)
-    }
-
-    /// A highlighted part of the text.
-    struct Mark: Equatable {
-        let range: NSRange
-        let kind: TextHighlight
-    }
-
-    /// The highlights, from bottom to top: a suggestion's words over the sentence being played.
-    static func marks(words: [NSRange], sentences: [NSRange], active: Int?, focused: Range<Int>?) -> [Mark] {
-        var out: [Mark] = []
-        if let active, let range = sentences[safe: active] { out.append(Mark(range: range, kind: .playing)) }
-        if let focused, let first = words[safe: focused.lowerBound], let last = words[safe: focused.upperBound - 1] {
-            out.append(Mark(
-                range: NSRange(location: first.location, length: NSMaxRange(last) - first.location), kind: .suggestion))
-        }
-        return out.sorted { $0.kind < $1.kind }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: NSTextView, context: Context) -> CGSize? {
@@ -119,43 +94,6 @@ struct ParagraphText: NSViewRepresentable {
             container.containerSize = NSSize(width: view.bounds.width, height: shown.height)
         }
         return CGSize(width: width, height: height)
-    }
-
-    /// The text, and where each word and sentence is in it.
-    private func content() -> (NSAttributedString, [NSRange], [NSRange]) {
-        let style = NSMutableParagraphStyle()
-        style.lineSpacing = 3
-        let base: [NSAttributedString.Key: Any] = [
-            .font: NSFont.preferredFont(forTextStyle: .body),
-            .foregroundColor: NSColor.labelColor,
-            .paragraphStyle: style,
-        ]
-        let out = NSMutableAttributedString()
-        var ranges: [NSRange] = []
-        var sentences: [NSRange] = []
-        for (i, sentence) in paragraph.sentences.enumerated() {
-            if i > 0 { out.append(NSAttributedString(string: " ", attributes: base)) }
-            let start = out.length
-            for (k, word) in sentence.words.enumerated() {
-                if k > 0 { out.append(NSAttributedString(string: " ", attributes: base)) }
-                let at = out.length
-                out.append(NSAttributedString(string: word.text, attributes: base))
-                ranges.append(NSRange(location: at, length: out.length - at))
-                if suggested.contains(ranges.count - 1) {
-                    out.addAttributes(
-                        [
-                            .underlineStyle: NSUnderlineStyle([.single, .patternDot]).rawValue,
-                            .underlineColor: NSColor.controlAccentColor,
-                        ], range: ranges[ranges.count - 1])
-                }
-            }
-            let range = NSRange(location: start, length: out.length - start)
-            sentences.append(range)
-            out.addAttributes(
-                [.cursor: NSCursor.pointingHand, .toolTip: String(localized: "Beluisteren", bundle: .module)],
-                range: range)
-        }
-        return (out, ranges, sentences)
     }
 
     /// A click plays the sentence under the pointer; a drag selects, also one that starts in the
@@ -231,7 +169,7 @@ struct ParagraphText: NSViewRepresentable {
 
         /// Plays the sentence a click was on.
         func clicked(at i: Int) {
-            guard let sentence = sentenceRanges.firstIndex(where: { NSLocationInRange(i, $0) }) else { return }
+            guard let sentence = ParagraphText.sentence(at: i, in: sentenceRanges) else { return }
             parent?.play?(sentence)
         }
 
@@ -284,20 +222,8 @@ struct ParagraphText: NSViewRepresentable {
 
         /// The words a selection touches.
         func request(for selection: NSRange) -> FixRequest? {
-            guard selection.length > 0, let parent, let text = view?.string as NSString? else { return nil }
-            let touched = wordRanges.indices.filter { NSIntersectionRange(wordRanges[$0], selection).length > 0 }
-            guard let first = touched.first, let last = touched.last else { return nil }
-            let firstRange = wordRanges[first], lastRange = wordRanges[last]
-            let start = max(selection.location, firstRange.location)
-            let end = min(NSMaxRange(selection), NSMaxRange(lastRange))
-            let wrong = text.substring(with: NSRange(location: start, length: end - start))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !wrong.isEmpty else { return nil }
-            return FixRequest(
-                first: UInt32(parent.firstWord + first), count: UInt32(last - first + 1),
-                prefix: text.substring(with: NSRange(location: firstRange.location, length: start - firstRange.location)),
-                suffix: text.substring(with: NSRange(location: end, length: NSMaxRange(lastRange) - end)),
-                wrong: wrong)
+            guard let parent, let text = view?.string as NSString? else { return nil }
+            return ParagraphText.request(for: selection, text: text, words: wordRanges, firstWord: parent.firstWord)
         }
 
         @objc func fixSelection() {
@@ -316,21 +242,5 @@ struct ParagraphText: NSViewRepresentable {
             self.popover = popover
         }
     }
-}
-extension TextHighlight {
-    /// Both follow the appearance (and the accent colour) when drawn.
-    private static let playingColor = NSColor.controlAccentColor.withAlphaComponent(0.12)
-    private static let suggestionNSColor = NSColor(suggestionColor)
-
-    var color: NSColor {
-        switch self {
-        case .playing: Self.playingColor
-        case .suggestion: Self.suggestionNSColor
-        }
-    }
-}
-
-private extension Array {
-    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }
 #endif
