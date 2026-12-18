@@ -62,7 +62,7 @@ The core is sans-IO (ADR 0001), so none of this reaches it: it is all host work 
 - **The settings** are a sheet from the gear: "Agenda gebruiken", a self-test (not during a recording) and "Over Notulist", with the measured size of the downloaded speech recognition.
 
 ### Distribution: TestFlight first, the App Store later
-- **TestFlight** for v1: an internal group first, signed for team RW4C3Y8FJF and uploaded with an App Store Connect API key in the release Mac's keychain, named by the scripts only, as for the Mac (ADR 0008).
+- **TestFlight** for v1: an internal group first, signed for team RW4C3Y8FJF and uploaded with an App Store Connect API key. The key is a file on the release Mac, outside the repository (`~/.appstoreconnect/private_keys`, where `altool` looks); the scripts only name it, as for the Mac (ADR 0008). `scripts/release-ios.sh` builds, checks and, after a question, uploads (`docs/release.md`).
 - **The App Store** once the on-device numbers and the crash tests below hold.
 - **No Sparkle:** iOS updates through TestFlight or the App Store (ADR 0008). Sparkle stays in the Mac app target only.
 - Version numbers follow the Mac's: the same `MARKETING_VERSION`, and the commit count as `CFBundleVersion`.
@@ -134,14 +134,25 @@ The core is sans-IO (ADR 0001), so none of this reaches it: it is all host work 
 - **Known limit:** only the start is checked. A phone that leaves wifi halfway goes on over mobile data, because FluidAudio's download session can't be told otherwise.
 
 ## Evidence
-None yet: the spike ran on a Mac only. Before TestFlight, on an A17 Pro or A18 iPhone, with the results in `docs/release/base-iphone.md` (like `base-m1.md`):
-- speed (× real time) and peak memory of importing the FLEURS-nl hour, on the Neural Engine and on the GPU;
+`docs/release/base-iphone.md` (like `base-m1.md`) has the commands, the result tables and the checklist for what a person does by hand. Measured so far, on an iPhone 17 Pro, with files and the app in front:
+- **an hour's import** takes 50 s (77× real time) on the Neural Engine, with the Mac's accuracy (7.87% WER), and peaks at 1.2 GB of memory; three hours take 199 s and peak at 1.4 GB;
+- **an hour's recording** at real time never ran more than 0.4 s behind, and stayed at 600 to 650 MB; it was ready 76 s after Stop, with a peak of 1.1 GB;
+- **killed** five times, during a recording and while finishing it: the text is identical;
+- **the GPU** can't be judged yet: the import failed there for lack of address space, and the fix has not run on a phone yet. The Neural Engine stays the only one used.
+
+Still to measure before TestFlight, and the first two also on an A17 Pro or A18 iPhone:
+- speed and peak memory of importing the FLEURS-nl hour on the GPU, and on an older phone on the Neural Engine;
 - a one-hour live recording with the screen locked: battery, thermal state, peak memory, and WER against the Mac on the same audio, in both audio session modes;
-- the crash tests of `docs/release/crash-safety.md`: killed during a recording, a call during a recording, a full disk;
+- the crash tests of `docs/release/crash-safety.md` that are left: a call during a recording, a full disk;
 - the `BGContinuedProcessingTask`: that it is accepted with only `audio` in `UIBackgroundModes` (otherwise `processing` is added), its progress on the Lock Screen, and a queue of three shared files with the phone locked;
 - the Live Activity: Pause, Stop and "Verder opnemen" from the Lock Screen after a call, with the app in the background; and whether the system shows the `BGContinuedProcessingTask`'s progress next to it.
 
-`apple-eval` is a Mac command-line tool, so these run from `SelfTest` with a measuring mode (Debug builds only) that writes a JSON report. The parity reference (88 segments, 907 words) also runs on the iOS simulator, as SttKit's `roundTripMatchesRustHost`: a third host.
+`apple-eval` is a Mac command-line tool, so the app measures itself, in Debug builds only (`MeasurementProbe`, `MeasuringRun`), through its own import and recording:
+- `eval/ios/measure.sh` runs an import or a recording of a file and brings back a JSON report;
+- `eval/ios/pull.sh` brings back a recording made by hand with `-Measure YES`;
+- `eval/crash/ios-kill-runs.sh` does the kill runs. On an iPhone and the simulator they pass, as does the full-disk run on the simulator (`docs/release/crash-safety.md`, "Runs on iOS").
+
+The parity reference (88 segments, 907 words) also runs on the iOS simulator, as SttKit's `roundTripMatchesRustHost`: a third host.
 
 ## Consequences
 - **Nothing on the Mac changes,** but for two decisions above: the calendar applies to every recording, and a Stop while the recording starts is honoured. The macOS-only code is gated, not changed. The Mac app, its tests and `release.sh --unsigned` stay as they are.

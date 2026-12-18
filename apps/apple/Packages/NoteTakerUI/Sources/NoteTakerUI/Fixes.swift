@@ -41,7 +41,7 @@ extension AppModel {
     public func searchFix(_ id: UUID, edit: Edit) async throws -> CorrectionSearch {
         guard let transcript = await transcript(for: id) else { throw CancellationError() }
         let engines = try await readyEngines()
-        let audio = try MappedAudioFile(url: store.analysisURL(for: id))
+        let audio = try RawAudioFile(url: store.analysisURL(for: id))
         return try await Corrections.search(
             transcript, edit: edit, audio: audio, asr: engines.asr, language: recording(id)?.spokenLanguage ?? .nl)
     }

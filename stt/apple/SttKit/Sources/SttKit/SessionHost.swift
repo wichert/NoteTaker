@@ -34,8 +34,13 @@ public actor SessionHost {
         /// Voice embeddings for live speaker labels.
         public var embedJobs = 0
         public var embedSeconds = 0.0
-        /// Telling speakers apart in the whole recording, at the end.
+        /// Telling speakers apart in the whole recording, at the end: for a file whose speakers
+        /// were told apart alongside transcription (``SessionHost/startDiarization()``), only the
+        /// wait for them after the transcription was done.
         public var diarizationSeconds = 0.0
+        /// The speaker pass's own time, from its start to its end (alongside transcription, or
+        /// at the end).
+        public var speakerPassSeconds = 0.0
         /// Scoring word-list candidates against the audio.
         public var scoringJobs = 0
         public var scoringSeconds = 0.0
@@ -55,7 +60,7 @@ public actor SessionHost {
     private let speakers: (any SpeakerEngine)?
     private var speakerProgress: (@Sendable (Double) -> Void)?
     /// A diarization of the whole source started early (see ``startDiarization()``).
-    private var earlyDiarization: Task<[SpeakerTurn], Error>?
+    private var earlyDiarization: Task<(turns: [SpeakerTurn], seconds: Double), Error>?
     private var vadStream: (any VadStream)?
     /// The detector's state to go on from (a resumed recording).
     private let restoredDetector: [Float]?
@@ -147,7 +152,11 @@ public actor SessionHost {
     public func startDiarization() {
         guard let speakers, let source, earlyDiarization == nil else { return }
         let progress = speakerProgress ?? { _ in }
-        earlyDiarization = Task { try await speakers.diarize(source, upTo: source.sampleCount, progress: progress) }
+        earlyDiarization = Task {
+            let clock = ContinuousClock.now
+            let turns = try await speakers.diarize(source, upTo: source.sampleCount, progress: progress)
+            return (turns, (ContinuousClock.now - clock).seconds)
+        }
     }
 
     /// Feeds 16 kHz mono samples (any chunk size) and returns the events they caused.
@@ -222,13 +231,16 @@ public actor SessionHost {
                 let clock = ContinuousClock.now
                 let turns: [SpeakerTurn]
                 if let earlyDiarization, Int(job.endSample) == source?.sampleCount {
-                    turns = try await earlyDiarization.value
+                    let early = try await earlyDiarization.value
+                    turns = early.turns
+                    stats.speakerPassSeconds += early.seconds
                 } else if let speakers {
                     // Say at once that speakers are being recognized: the engine's first report
                     // can take a while.
                     speakerProgress?(0)
                     turns = try await speakers.diarize(
                         audio, upTo: Int(job.endSample), progress: speakerProgress ?? { _ in })
+                    stats.speakerPassSeconds += (ContinuousClock.now - clock).seconds
                 } else {
                     turns = []
                 }

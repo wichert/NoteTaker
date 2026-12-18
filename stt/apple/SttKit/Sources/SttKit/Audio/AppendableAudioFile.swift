@@ -72,19 +72,6 @@ public final class AppendableAudioFile: AudioSource, @unchecked Sendable {
     }
 
     public func read(_ range: Range<Int>) throws -> [Float] {
-        let r = range.clamped(to: 0..<sampleCount)
-        guard !r.isEmpty else { return [] }
-        var out = [Float](repeating: 0, count: r.count)
-        let wanted = r.count * 4
-        var done = 0
-        try out.withUnsafeMutableBytes { buffer in
-            while done < wanted {
-                let n = pread(reader.fileDescriptor, buffer.baseAddress! + done, wanted - done, off_t(r.lowerBound * 4 + done))
-                if n < 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-                if n == 0 { break }
-                done += n
-            }
-        }
-        return done == wanted ? out : Array(out[..<(done / 4)])
+        try reader.samples(in: range.clamped(to: 0..<sampleCount))
     }
 }
