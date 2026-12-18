@@ -35,13 +35,34 @@ struct FileTranscriptionTests {
         let progress = Locked<[Double]>([])
         let n = try await AudioDecoder.decode(wav, to: raw) { p in progress.mutate { $0.append(p) } }
         #expect(abs(n - 64_000) < 200)
-        let audio = try MappedAudioFile(url: raw)
+        let audio = try RawAudioFile(url: raw)
         #expect(audio.sampleCount == n)
-        let silent = audio.read(1_000..<15_000), loud = audio.read(17_000..<31_000)
+        let silent = try audio.read(1_000..<15_000), loud = try audio.read(17_000..<31_000)
         #expect(silent.map(abs).max()! < 0.01)
         #expect(loud.map(abs).max()! > 0.2)
         #expect(progress.value.last == 1)
         #expect(try await AudioDecoder.duration(of: wav) == 4)
+    }
+
+    /// Pieces of a raw file, also from several threads at once, are what was written; a range past
+    /// the end is clamped, and half a last sample left out.
+    @Test func readsARawFilePieceByPiece() async throws {
+        let samples = (0..<100_000).map { Float($0) }
+        let raw = dir.appendingPathComponent("raw.f32")
+        try (samples.withUnsafeBytes { Data($0) } + Data([1, 2])).write(to: raw)
+        let audio = try RawAudioFile(url: raw)
+        #expect(audio.sampleCount == samples.count)
+        try await withThrowingTaskGroup(of: Bool.self) { group in
+            for start in stride(from: 0, to: samples.count, by: 1_237) {
+                group.addTask {
+                    let range = start..<(start + 5_000)
+                    return try audio.read(range) == Array(samples[range.clamped(to: 0..<samples.count)])
+                }
+            }
+            for try await same in group { #expect(same) }
+        }
+        #expect(try audio.read(samples.count..<(samples.count + 10)).isEmpty)
+        #expect(throws: (any Error).self) { try RawAudioFile(url: dir.appendingPathComponent("none.f32")) }
     }
 
     /// More decodes at once than the Mac has cores: reading must not block Swift's shared threads,

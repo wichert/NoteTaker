@@ -64,4 +64,4 @@ Signed builds are made on the release Mac. CI holds no signing secrets in v1.
 - **Not sandboxed.** If v2 adopts the sandbox, Sparkle needs its XPC installer services and the `SUEnableInstallerLauncherService` settings.
 - **Pinned.** Updating Sparkle is a deliberate change: bump the pin, and check that `check-release.sh` still passes, since Sparkle's helpers are re-signed at export.
 - **iOS** has no Sparkle; it will update through TestFlight or the App Store.
-- **iOS distribution** (TestFlight first, then the App Store) is decided in ADR 0011.
+- **iOS distribution** (TestFlight first, then the App Store) is decided in ADR 0011. `scripts/release-ios.sh` builds, checks and, when asked, uploads it (`docs/release.md`).

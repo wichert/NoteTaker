@@ -247,6 +247,29 @@ public final class AppModel {
     /// The recording's status outside the app (iOS: its Live Activity on the Lock Screen and in
     /// the Dynamic Island, ADR 0011). None on the Mac.
     public var statusDisplay: (any RecordingStatusDisplay)?
+    /// The measuring mode's probe (Debug builds launched with `-Measure YES`, ADR 0011); nil
+    /// otherwise, and then nothing is measured.
+    var probe: MeasurementProbe?
+    #if DEBUG
+    /// An unattended measuring run (`-MeasureRun`), started once the library is read.
+    var measuringRun: MeasuringRun?
+    /// `-FinishInterrupted YES`: interrupted recordings are finished at launch, as "Afronden" does.
+    var finishesInterruptedAtStart = false
+    /// An unattended measuring run goes on (``MeasuringRun``).
+    var isMeasuringUnattended = false
+    #endif
+    /// iOS: the screen stays on while the models download (mockup 4c), and in a Debug build while
+    /// a run nobody touches the phone for goes on (a measuring run, or the kill runs'
+    /// `-FinishInterrupted`): locked, the app would be in the background. Not for a recording
+    /// made by hand with `-Measure YES`, which is meant to be locked.
+    public var keepsScreenOn: Bool {
+        #if DEBUG
+        if isMeasuringUnattended || (finishesInterruptedAtStart && !queue.isEmpty) { return true }
+        #endif
+        return setup.isDownloading
+    }
+    /// How long loading the engines took, from the start of their load (for measurements).
+    private(set) var engineLoadSeconds: Double?
     /// What ``statusDisplay`` shows now: it is told only of changes.
     private var shownStatus: ShownStatus?
     /// It was told the recording is over.
@@ -336,17 +359,50 @@ public final class AppModel {
 
     /// The app's own folders and the real models. Debug builds launched with
     /// `-FakeMicrophoneFile /path/to/audio` record that file instead of the microphone, and with
-    /// `-LibraryFolder /path` keep recordings and contexts there (the models stay where they are).
+    /// `-LibraryFolder /path` keep recordings and contexts there (the models stay where they are;
+    /// on iOS a relative path is in the app's Documents, as a device's paths aren't known outside),
+    /// with the choices made last (``defaults``) kept apart from the person's. On iOS,
+    /// `-EmptyLibrary YES` with it empties that folder first (``MeasureLibrary/empty(_:in:except:)``).
+    /// The measuring mode's arguments (`-Measure YES`, `-MeasureRun`, `-FinishInterrupted`, …)
+    /// are ``MeasureOptions``'.
     public static func live() -> AppModel {
         #if DEBUG
         let defaults = UserDefaults.standard
-        let store = defaults.string(forKey: "LibraryFolder").map { RecordingStore(baseDirectory: URL(fileURLWithPath: $0)) }
-            ?? RecordingStore()
-        if let path = defaults.string(forKey: "FakeMicrophoneFile") {
-            return AppModel(
-                store: store, models: .real(SpeechModels()), input: .playing(URL(fileURLWithPath: path)), exclusive: true)
+        let options = MeasureOptions(defaults)
+        let folder = defaults.string(forKey: "LibraryFolder")
+        #if os(iOS)
+        if defaults.bool(forKey: "EmptyLibrary") {
+            do {
+                try MeasureLibrary.empty(folder ?? "", in: .documentsDirectory, except: RecordingStore().root.deletingLastPathComponent())
+            } catch {
+                print("library not emptied: \(error)")
+            }
         }
-        return AppModel(store: store, models: .real(SpeechModels()), exclusive: true)
+        #endif
+        let store = folder.map { path in
+            #if os(iOS)
+            RecordingStore(baseDirectory: MeasureOptions.resolve(path, in: .documentsDirectory))
+            #else
+            RecordingStore(baseDirectory: URL(fileURLWithPath: path))
+            #endif
+        } ?? RecordingStore()
+        // The context used last, and the calendar setting: another library's aren't the person's.
+        let own = folder != nil || options.run != nil ? UserDefaults(suiteName: "biz.simplon.notetaker.measuring") : nil
+        let speech = SpeechModels(encoderComputeUnits: options.computeUnits?.computeUnits)
+        var input = AudioInput.microphone
+        if let path = defaults.string(forKey: "FakeMicrophoneFile") { input = .playing(URL(fileURLWithPath: path)) }
+        if options.run == .live, let audio = options.audio {
+            input = .playing(MeasureOptions.resolve(audio, in: .documentsDirectory), speed: options.speed)
+        }
+        #if os(iOS)
+        if let mode = options.audioSessionMode {
+            AudioSession.shared.mode = mode == "measurement" ? .measurement : .default
+        }
+        #endif
+        let model = AppModel(
+            store: store, models: .real(speech), input: input, exclusive: true, defaults: own ?? defaults)
+        model.measure(options, computeUnits: speech.computeUnits)
+        return model
         #else
         return AppModel(store: RecordingStore(), models: .real(SpeechModels()), exclusive: true)
         #endif
@@ -372,6 +428,12 @@ public final class AppModel {
             setup = .needed
         }
         for r in recordings where r.state == .importing { enqueue(r.id) }
+        #if DEBUG
+        // `-FinishInterrupted YES`: "Afronden" without a tap (the kill runs, eval/crash/ios-kill-runs.sh).
+        if finishesInterruptedAtStart {
+            for r in recordings where r.state == .recording { enqueue(r.id) }
+        }
+        #endif
         libraryLoaded = true
         let early = openedEarly
         openedEarly = []
@@ -386,7 +448,30 @@ public final class AppModel {
             linkedEarly = nil
             show(recording: id)
         }
+        #if DEBUG
+        if let run = measuringRun {
+            measuringRun = nil
+            Task {
+                await run.run(self)
+                isMeasuringUnattended = false
+            }
+        }
+        #endif
     }
+
+    #if DEBUG
+    /// Turns the measuring mode on as `options` ask (nothing when they are off); a run starts
+    /// with ``start()``. `documents`: where relative paths start and the report goes.
+    func measure(_ options: MeasureOptions, computeUnits: [String: String], documents: URL = .documentsDirectory) {
+        finishesInterruptedAtStart = options.finishInterrupted
+        guard options.isOn else { return }
+        probe = MeasurementProbe(model: self)
+        if options.run != nil {
+            measuringRun = MeasuringRun(options: options, documents: documents, computeUnits: computeUnits)
+            isMeasuringUnattended = true
+        }
+    }
+    #endif
 
     /// Files the system opens in the app (the Finder's "Open With", the Share sheet or Files on
     /// iOS): imported into the current context. Those opened while the app starts wait until
@@ -494,7 +579,14 @@ public final class AppModel {
     private func loadEngines(progress: @escaping @Sendable (SpeechModels.Progress) -> Void) {
         guard engineLoad == nil else { return }
         let models = models
-        let task = Task { try await models.load(progress) }
+        let began = ContinuousClock.now
+        let task = Task {
+            let loaded = try await models.load(progress)
+            // Before anyone awaiting the load goes on.
+            let took = ContinuousClock.now - began
+            engineLoadSeconds = Double(took.components.seconds) + Double(took.components.attoseconds) / 1e18
+            return loaded
+        }
         engineLoad = task
         Task {
             do {
@@ -957,6 +1049,7 @@ public final class AppModel {
         capture?.pause()
         active?.pause = .person
         showStatus()
+        probe?.note("pause", for: active?.id)
     }
 
     public func resumeRecording() {
@@ -965,6 +1058,7 @@ public final class AppModel {
             try capture?.resume()
             active?.pause = nil
             showStatus()
+            probe?.note("resume", for: active?.id)
         } catch {
             recordingError = String(localized: "De microfoon kan niet verder opnemen.", bundle: .module)
         }
@@ -977,6 +1071,7 @@ public final class AppModel {
         guard (try? capture?.resume()) != nil else { return false }
         active?.pause = nil
         showStatus()
+        probe?.note("resume", for: active?.id)
         return true
     }
 
@@ -1025,7 +1120,9 @@ public final class AppModel {
             }
             active?.pause = pause
             showStatus()
+            probe?.note("interruption", for: current.id)
         case .ended(let shouldResume):
+            probe?.note("interruption_end", for: current.id)
             guard shouldResume, current.pause?.byTheSystem == true else { return }
             _ = resumeQuietly()
         }
@@ -1048,6 +1145,7 @@ public final class AppModel {
             return
         }
         active?.isStopping = true
+        probe?.note("stop", for: id)
         #if os(iOS)
         // The record screen closes and the transcript opens (ADR 0011), also after something
         // else was shown meanwhile (a file opened in the app) or a Stop on the Lock Screen. While
@@ -1082,6 +1180,7 @@ public final class AppModel {
         var finished = false
         do {
             let done = try await session.finish()
+            if let probe { probe.record(stats: await session.stats(), for: id) }
             replace(done)
             transcripts[id] = nil
             findSuggestionsAfterwards(id)
@@ -1093,6 +1192,7 @@ public final class AppModel {
             recordingError = String(localized: "De opname is bewaard, maar nog niet helemaal uitgeschreven.", bundle: .module)
         }
         await eventTask?.value
+        probe?.end(id, finished ? "ready" : "failed")
         finishJob?.end(success: finished)
         finishJob = nil
         clearRecording()
@@ -1145,6 +1245,7 @@ public final class AppModel {
         let stream = try capture.start()
         self.capture = capture
         active?.isStarting = false
+        probe?.begin(id, kind: .recording)
         eventTask = Task {
             for await event in session.events { apply(event) }
         }
@@ -1167,6 +1268,7 @@ public final class AppModel {
     private func cancelStart(_ id: UUID, new: Bool) async {
         // Nothing more is written to it: a crash's state, which is where it was.
         await session?.abandon()
+        probe?.end(id, "stopped")
         finishJob?.end(success: true)
         finishJob = nil
         // Not in the Trash: nothing was recorded. Gone from disk before a Quit waiting for it goes on.
@@ -1181,6 +1283,7 @@ public final class AppModel {
         case .status(let status):
             active?.status = status
             statusKnown = true
+            if let probe, let id = active?.id { probe.status(status, for: id) }
             if active?.isMeeting == true { active?.macSoundHeard = capture?.macSoundHeard }
             if active?.isStopping == true {
                 // After Stop: what was left when it stopped, transcribed.
@@ -1193,7 +1296,9 @@ public final class AppModel {
             // The first one, with the time recorded before (an interrupted recording continued).
             showStatus()
         case .speakers(let p):
+            let first = active?.speakerProgress == nil
             active?.speakerProgress = p
+            if first { probe?.note("speakers", for: active?.id) }
             finishJob?.update(
                 subtitle: String(localized: "Sprekers herkennen…", bundle: .module),
                 progress: active?.overallFinishingProgress)
@@ -1209,6 +1314,7 @@ public final class AppModel {
 
     private func fail(_ error: Error) {
         capture?.stop()
+        if let id = active?.id { probe?.end(id, "failed") }
         if let id = active?.id, shownStatus != nil { endStatus(nil, for: id, dismissAfter: 0) }
         clearRecording()
         recordingError = String(localized: "Opnemen is niet gelukt.", bundle: .module)
@@ -1422,7 +1528,7 @@ public final class AppModel {
                 // Nothing to look for (words added midway and taken away again): no engines.
                 if !terms.isEmpty || withModel {
                     let engines = try await readyEngines()
-                    let audio = try MappedAudioFile(url: store.analysisURL(for: id))
+                    let audio = try RawAudioFile(url: store.analysisURL(for: id))
                     if !terms.isEmpty {
                         let result = try await WordListSearches.find(
                             old, terms: terms, language: r.spokenLanguage, audio: audio, asr: engines.asr)
@@ -1478,11 +1584,16 @@ public final class AppModel {
         // The one before ends once this one keeps the app running.
         await job?.started()
         passHandedOver(to: job)
+        let timing = probe.map { _ in ImportTimingBox() }
+        var onTiming: (@Sendable (RecordingImport.Timing) -> Void)?
+        if let timing { onTiming = { @Sendable times in timing.value = times } }
         do {
             let engines = try await readyEngines()
+            probe?.begin(id, kind: .importing)
             importProgress[id] = 0
             liveSegments[id] = []
-            for try await event in RecordingImport.run(recording, store: store, engines: engines, vocabulary: feed) {
+            for try await event in RecordingImport.run(
+                recording, store: store, engines: engines, vocabulary: feed, timing: onTiming) {
                 switch event {
                 case .progress(let p):
                     importProgress[id] = p
@@ -1499,10 +1610,24 @@ public final class AppModel {
         } catch is ModelsNotDownloaded {
             // Opened before setup: it stays "importing" until the models are there.
         } catch {
+            probe?.record(error: error, for: id)
             if let stored = await store.all().first(where: { $0.id == id }) { replace(stored) }
+        }
+        if let probe {
+            if let times = timing?.value { probe.record(timing: times, for: id) }
+            probe.end(id, Self.outcome(of: self.recording(id)))
         }
         importProgress[id] = nil
         liveSegments[id] = nil
+    }
+
+    /// How a measured job ended (``MeasurementProbe``).
+    private static func outcome(of recording: Recording?) -> String {
+        switch recording?.state {
+        case .ready: "ready"
+        case .failed: "failed"
+        default: "stopped"
+        }
     }
 
     /// Finishes an interrupted recording, with progress like an import.
@@ -1523,6 +1648,7 @@ public final class AppModel {
             let words = merged(for: self.recording(id) ?? recording)
             let session = try await LiveRecording.open(
                 recording, store: store, engines: engines, mode: .finish, vocabulary: words)
+            probe?.begin(id, kind: .finishing)
             finishing[id] = session
             defer { finishing[id] = nil }
             if let now = self.recording(id), merged(for: now) != words { pushVocabulary(id) }
@@ -1537,6 +1663,7 @@ public final class AppModel {
                         importProgress[id] = p
                         progressJob?.update(subtitle: working, progress: p)
                     case .speakers(let p):
+                        if probe?.track(id)?.phase == nil { probe?.note("speakers", for: id) }
                         let total = Self.transcribingShare + (1 - Self.transcribingShare) * p
                         importProgress[id] = total
                         progressJob?.update(subtitle: String(localized: "Sprekers herkennen…", bundle: .module), progress: total)
@@ -1546,6 +1673,7 @@ public final class AppModel {
                 }
             }
             replace(try await session.finish())
+            if let probe { probe.record(stats: await session.stats(), for: id) }
             await events.value
             findSuggestionsAfterwards(id)
         } catch is CancellationError {
@@ -1553,6 +1681,7 @@ public final class AppModel {
         } catch {
             recordingError = String(localized: "Het afronden is niet gelukt. Probeer het later opnieuw.", bundle: .module)
         }
+        probe?.end(id, Self.outcome(of: self.recording(id)))
         importProgress[id] = nil
         liveSegments[id] = nil
     }
@@ -1578,33 +1707,41 @@ public final class AppModel {
 
 #if DEBUG
 extension AudioInput {
-    /// Plays `file` at real time as the "microphone" (Debug builds: checking the recording screens
-    /// without speaking). Launch with `-FakeMicrophoneFile /path/to/audio`.
-    public static func playing(_ file: URL) -> AudioInput {
+    /// Plays `file` at `speed` × real time as the "microphone" (Debug builds: checking the
+    /// recording screens without speaking, and measuring runs). Launch with
+    /// `-FakeMicrophoneFile /path/to/audio`, or `-MeasureRun live` (``MeasureOptions``).
+    public static func playing(_ file: URL, speed: Double = 1) -> AudioInput {
         AudioInput(
-            permission: { .granted }, requestPermission: { true }, makeCapture: { FilePlaybackCapture(file: file) },
+            permission: { .granted }, requestPermission: { true },
+            makeCapture: { FilePlaybackCapture(file: file, speed: speed) },
             canRecordMeetings: AudioInput.microphone.canRecordMeetings)
     }
 }
 
-/// Decodes a file, then delivers it like ``FakeAudioCapture`` at real time.
+/// Decodes a file, then delivers it like ``FakeAudioCapture`` at `speed` × real time.
 final class FilePlaybackCapture: AudioCapture, @unchecked Sendable {
     private let file: URL
+    private let speed: Double
     private let lock = NSLock()
     private var inner: FakeAudioCapture?
     private var task: Task<Void, Never>?
 
-    init(file: URL) { self.file = file }
+    init(file: URL, speed: Double = 1) {
+        self.file = file
+        self.speed = speed
+    }
 
     func start() throws -> AsyncThrowingStream<[Float], Error> {
         let (stream, continuation) = AsyncThrowingStream<[Float], Error>.makeStream()
-        let file = file
+        let file = file, speed = speed
         let task = Task { [weak self] in
             do {
                 let raw = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".f32")
                 defer { try? FileManager.default.removeItem(at: raw) }
                 try await AudioDecoder.decode(file, to: raw)
-                let inner = FakeAudioCapture(samples: try MappedAudioFile(url: raw).read(0..<Int.max), speed: 1)
+                // Read from the file as it is played: a real microphone holds no audio in
+                // memory, and a measuring run counts the app's memory.
+                let inner = FakeAudioCapture(audio: try RawAudioFile(url: raw), speed: speed)
                 self?.lock.withLock { self?.inner = inner }
                 for try await chunk in try inner.start() { continuation.yield(chunk) }
                 continuation.finish()
@@ -1629,6 +1766,16 @@ final class FilePlaybackCapture: AudioCapture, @unchecked Sendable {
 
 /// The speech models are not downloaded yet, and setup has not been started.
 struct ModelsNotDownloaded: Error {}
+
+/// An import's timing, handed over from the import's own task (measurements).
+final class ImportTimingBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: RecordingImport.Timing?
+    var value: RecordingImport.Timing? {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
+}
 
 #if os(iOS)
 extension AppModel {

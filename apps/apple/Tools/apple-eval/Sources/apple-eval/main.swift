@@ -3,6 +3,9 @@
 //   apple-eval concat --tsv T --audio-dir D --out O.json [--gap 1.0] [--limit N] [--models DIR]
 //       All utterances, joined with `gap` s of silence, written as one WAV file and imported like a
 //       user's file (decode → VAD → final pass). Output: {ref, hyp, audio_s, wall_s, rtfx, ...}.
+//   apple-eval join --tsv T --audio-dir D --out O.wav --ref R.json [--gap 1.0] [--limit N]
+//       Only concat's joined audio, as a WAV file, and its reference ({ref, audio_s, utterances,
+//       bounds}), without transcribing it: the FLEURS hour for eval/ios/measure.sh.
 //   apple-eval fleurs --tsv T --audio-dir D --out O.jsonl [--limit N] [--models DIR]
 //       Each utterance as its own file. Output: one {id, ref, hyp, ...} line per utterance.
 //   apple-eval live --tsv T --audio-dir D --out O.json [--speed 1] [--store DIR] [--kill-after S]
@@ -162,7 +165,7 @@ func decode16k(_ url: URL, scratch: URL) async throws -> [Float] {
     let raw = scratch.appendingPathComponent(UUID().uuidString + ".f32")
     defer { try? FileManager.default.removeItem(at: raw) }
     try await AudioDecoder.decode(url, to: raw)
-    return try MappedAudioFile(url: raw).read(0..<Int.max)
+    return try RawAudioFile(url: raw).read(0..<Int.max)
 }
 
 func writeWav(_ samples: [Float], to url: URL) throws {
@@ -329,19 +332,9 @@ func residentMB() -> Double {
 }
 
 /// The process's physical footprint and its peak so far (MB): what Activity Monitor shows as
-/// Memory and what macOS weighs under memory pressure. Mapped model files count only as far as
-/// they are resident and dirty.
-func footprintMB() -> (now: Double, peak: Double) {
-    var info = task_vm_info_data_t()
-    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
-    let result = withUnsafeMutablePointer(to: &info) {
-        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-            task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
-        }
-    }
-    guard result == KERN_SUCCESS else { return (0, 0) }
-    return (Double(info.phys_footprint) / 1_048_576, Double(info.ledger_phys_footprint_peak) / 1_048_576)
-}
+/// Memory and what macOS weighs under memory pressure (SttKit's ``ProcessMemory``, which the app's
+/// measuring mode uses too).
+func footprintMB() -> (now: Double, peak: Double) { ProcessMemory.footprintMB() }
 
 /// CPU time used by this process so far (user + system, seconds).
 func cpuSeconds() -> Double {
@@ -481,7 +474,7 @@ func record(
             }
             return peak
         }
-        let audio = try MappedAudioFile(url: store.analysisURL(for: done.id))
+        let audio = try RawAudioFile(url: store.analysisURL(for: done.id))
         let t0 = Date(), c0 = cpuSeconds()
         let found = try await Suggestions.find(
             transcript, terms: [], audio: audio, asr: engines.asr, model: FoundationLanguageModel(),
@@ -517,7 +510,7 @@ func lookForChangedWords(
     let clock = Date()
     let found = try await WordListSearches.find(
         transcript, terms: terms, language: recording.spokenLanguage,
-        audio: try MappedAudioFile(url: store.analysisURL(for: recording.id)), asr: asr,
+        audio: try RawAudioFile(url: store.analysisURL(for: recording.id)), asr: asr,
         boost: boost ?? defaultConfig().vocabularyBoost)
     let searchS = Date().timeIntervalSince(clock)
     var out: [String: Any] = [
@@ -611,6 +604,28 @@ struct AppleEval {
                 modelOnly: modelOnly,
                 pieces: engines.asr.tokenPieces, out: arg("--out"), summary: arg("--json"),
                 textDir: arg("--text").map { URL(fileURLWithPath: $0) })
+            return
+        }
+        if mode == "join" {
+            // Only the joined audio, as concat makes it, without transcribing (eval/ios/measure.sh).
+            guard let tsv = arg("--tsv"), let dir = arg("--audio-dir"), let out = arg("--out"), let refOut = arg("--ref") else {
+                log("usage: apple-eval join --tsv T --audio-dir D --out O.wav --ref R.json [--gap 1.0] [--limit N]")
+                exit(2)
+            }
+            let rows = try readTsv(tsv, limit: Int(arg("--limit") ?? "") ?? .max)
+            let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("apple-eval-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: scratch) }
+            let (audio, bounds) = try await concatenateWithBounds(
+                rows, dir: dir, gap: Double(arg("--gap") ?? "1.0") ?? 1.0, scratch: scratch)
+            try writeWav(audio, to: URL(fileURLWithPath: out))
+            let reference: [String: Any] = [
+                "audio_s": Double(audio.count) / 16_000, "utterances": rows.count,
+                "ref": rows.map(\.ref).joined(separator: " "),
+                "bounds": zip(rows, bounds).map { row, b in ["start": b.0, "end": b.1, "file": row.file] as [String: Any] },
+            ]
+            try json(reference).write(toFile: refOut, atomically: true, encoding: .utf8)
+            log(String(format: "wrote %@ (%.1f min) and %@", out, Double(audio.count) / 16_000 / 60, refOut))
             return
         }
         if mode == "macsound" {
@@ -837,7 +852,7 @@ func correct(
 ) async throws {
     let transcript = try transcriptFromJson(
         json: String(contentsOf: dir.appendingPathComponent("transcript.json"), encoding: .utf8))
-    let audio = try MappedAudioFile(url: dir.appendingPathComponent("audio-16k.f32"))
+    let audio = try RawAudioFile(url: dir.appendingPathComponent("audio-16k.f32"))
     guard let list = try JSONSerialization.jsonObject(with: Data(contentsOf: tasks)) as? [[String: Any]] else {
         log("tasks: expected a JSON list")
         exit(2)
@@ -883,7 +898,7 @@ func suggest(
             return n < limitWords
         })
     }
-    let audio = try MappedAudioFile(url: dir.appendingPathComponent("audio-16k.f32"))
+    let audio = try RawAudioFile(url: dir.appendingPathComponent("audio-16k.f32"))
     let model = FoundationLanguageModel()
     guard model.isAvailable(for: language) else {
         log("Apple Intelligence is not available here, or does not support \(name(of: language))")

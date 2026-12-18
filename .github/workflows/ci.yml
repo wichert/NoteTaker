@@ -90,9 +90,6 @@ jobs:
           -derivedDataPath build/DerivedData-iosapp
           -test-timeouts-enabled YES -default-test-execution-time-allowance 300
           -maximum-test-execution-time-allowance 1200
-      # The iPhone and iPad app for devices, as for TestFlight, without signing.
-      - name: iOS app build, unsigned
-        run: >
-          xcodebuild build -project apps/apple/NoteTaker.xcodeproj -scheme NoteTaker-iOS
-          -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData-iosapp
-          CODE_SIGNING_ALLOWED=NO
+      # The iPhone and iPad app for devices, as for TestFlight, without signing, and its checks.
+      - name: iOS release build, up to signing
+        run: ./scripts/release-ios.sh --unsigned

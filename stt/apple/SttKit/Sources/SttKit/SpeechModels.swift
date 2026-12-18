@@ -1,3 +1,4 @@
+import CoreML
 import FluidAudio
 import Foundation
 
@@ -41,6 +42,10 @@ public actor SpeechModels {
     }
 
     public nonisolated let baseDirectory: URL
+    /// Where the recognizer's encoder runs: nil is the Neural Engine (`.cpuAndNeuralEngine`, as
+    /// everything else). `.cpuAndGPU` is for measurements only (ADR 0011): an app in the
+    /// background may not use the GPU.
+    public nonisolated let encoderComputeUnits: MLComputeUnits?
     private var loaded: Engines?
     private var loading: Task<Engines, Error>?
 
@@ -49,8 +54,38 @@ public actor SpeechModels {
         URL.applicationSupportDirectory.appendingPathComponent("Note Taker", isDirectory: true)
     }
 
-    public init(baseDirectory: URL = SpeechModels.defaultBaseDirectory) {
+    public init(baseDirectory: URL = SpeechModels.defaultBaseDirectory, encoderComputeUnits: MLComputeUnits? = nil) {
         self.baseDirectory = baseDirectory
+        self.encoderComputeUnits = encoderComputeUnits
+    }
+
+    /// What each model runs on, as these engines ask Core ML for it (for measurement reports).
+    public nonisolated var computeUnits: [String: String] {
+        #if os(iOS)
+        let speakers: MLComputeUnits = .cpuAndNeuralEngine
+        #else
+        let speakers: MLComputeUnits = .all // FluidAudio's default
+        #endif
+        return [
+            "asr_preprocessor": Self.name(.cpuOnly),
+            "asr_encoder": Self.name(encoderComputeUnits ?? .cpuAndNeuralEngine),
+            "asr_decoder_joint": Self.name(.cpuAndNeuralEngine),
+            "vad": Self.name(.cpuAndNeuralEngine),
+            "speakers": Self.name(speakers),
+            // ParakeetScorer: Accelerate on the compiled models' weights, Core ML if they can't be read.
+            "word_list_scorer": "accelerate",
+        ]
+    }
+
+    /// `cpuAndNeuralEngine`, as the Swift name.
+    public static func name(_ units: MLComputeUnits) -> String {
+        switch units {
+        case .cpuOnly: "cpuOnly"
+        case .cpuAndGPU: "cpuAndGPU"
+        case .cpuAndNeuralEngine: "cpuAndNeuralEngine"
+        case .all: "all"
+        @unknown default: "unknown(\(units.rawValue))"
+        }
     }
 
     public nonisolated var modelsDirectory: URL { baseDirectory.appendingPathComponent("Models", isDirectory: true) }
@@ -79,7 +114,7 @@ public actor SpeechModels {
     public func load(progress: @escaping @Sendable (Progress) -> Void = { _ in }) async throws -> Engines {
         if let loaded { return loaded }
         if let loading { return try await loading.value }
-        let base = baseDirectory, asrDir = asrDirectory, modelsDir = modelsDirectory
+        let base = baseDirectory, asrDir = asrDirectory, modelsDir = modelsDirectory, encoder = encoderComputeUnits
         let task = Task<Engines, Error> {
             try FileManager.default.createDirectory(at: base.appendingPathComponent("Models"), withIntermediateDirectories: true)
             #if os(iOS)
@@ -98,7 +133,7 @@ public actor SpeechModels {
                 let stage: Stage = if case .compiling = p.phase { .preparing } else { .downloading }
                 progress(Progress(fraction: 0.005 + 0.045 * p.fractionCompleted, stage: stage))
             }
-            let asr = try await ParakeetAsrEngine.load(modelsDirectory: asrDir) { p in
+            let asr = try await ParakeetAsrEngine.load(modelsDirectory: asrDir, encoderComputeUnits: encoder) { p in
                 let stage: Stage = if case .compiling = p.phase { .preparing } else { .downloading }
                 progress(Progress(fraction: 0.05 + 0.95 * p.fractionCompleted, stage: stage))
             }
