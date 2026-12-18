@@ -4332,18 +4332,18 @@
         }
       }
     },
-    "Agenda gebruiken bij vergaderingen": {
+    "Agenda gebruiken": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agenda gebruiken bij vergaderingen"
+            "value": "Agenda gebruiken"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use Calendar for Meetings"
+            "value": "Use Calendar"
           }
         }
       }

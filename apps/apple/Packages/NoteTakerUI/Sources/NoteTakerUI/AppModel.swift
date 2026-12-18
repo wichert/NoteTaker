@@ -279,8 +279,8 @@ public final class AppModel {
     public var importRequest: ImportRequest?
     /// The context to delete, once the person confirms (mockup 10): from the sidebar or the menu.
     public var confirmDeleteContext: UUID?
-    /// Whether the calendar's current event gives words to meetings (Settings, mockup 12; off
-    /// until turned on). Kept in `defaults` under "UseCalendar".
+    /// Whether the calendar's current event gives words to new recordings and meetings
+    /// (Settings, mockup 12; off until turned on). Kept in `defaults` under "UseCalendar".
     public internal(set) var useCalendar: Bool
     /// The calendar was turned on, but the Mac did not allow it: Settings says where to allow it.
     public internal(set) var calendarDenied = false
@@ -755,7 +755,7 @@ public final class AppModel {
         }
     }
 
-    /// Settings' "Agenda gebruiken bij vergaderingen". Turning it on asks the Mac for access to
+    /// Settings' "Agenda gebruiken". Turning it on asks the Mac for access to
     /// the calendar (the system asks the person once); without it the setting stays off and
     /// ``calendarDenied`` says where to allow it.
     public func setUseCalendar(_ on: Bool) async {
@@ -805,8 +805,9 @@ public final class AppModel {
     /// (the microphone and the Mac's sound), in `context` (else the current one) with its language
     /// and words, plus `words` of its own. With little room left on the Mac it asks first
     /// (``lowSpaceWarning``); `anyway` is the answer, which starts a prepared recording the
-    /// question interrupted (D34). A meeting gets the words of the calendar's current event, if
-    /// that is on (D29). Returns the new recording's id.
+    /// question interrupted (D34). Every recording, a meeting or not, gets the words of the
+    /// calendar's current event, if that is on (D29, widened by ADR 0011: a phone on the table
+    /// records meetings too). Returns the new recording's id.
     @discardableResult
     public func startRecording(
         meeting: Bool = false, context: UUID? = nil, words: [WordListTerm] = [], now: Date = .now,
@@ -817,7 +818,7 @@ public final class AppModel {
         }
         cancelPendingStart()
         return await makeRecording(meeting: meeting, context: context, words: words, now: now, anyway: anyway) { id in
-            if meeting { addInvitation(to: .recording(id)) }
+            addInvitation(to: .recording(id))
         }
     }
 

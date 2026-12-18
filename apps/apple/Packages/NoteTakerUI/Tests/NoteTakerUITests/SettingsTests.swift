@@ -54,10 +54,12 @@ struct SettingsTests {
         model.checkCalendarAccess()
         #expect(!model.useCalendar && model.calendarDenied)
 
-        // A meeting gets no invitation.
-        _ = await model.startRecording(meeting: true)
-        #expect(model.documents.isEmpty)
-        await model.stopRecording()
+        // No recording gets an invitation, a meeting or not.
+        for meeting in [true, false] {
+            _ = await model.startRecording(meeting: meeting)
+            #expect(model.documents.isEmpty)
+            await model.stopRecording()
+        }
 
         // Allowed later in System Settings: turning it on works, and the note goes.
         let allowed = ChangingCalendar(.denied)
