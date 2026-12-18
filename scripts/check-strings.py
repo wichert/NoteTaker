@@ -19,13 +19,20 @@ TARGETS = [
      "apps/apple/Packages/NoteTakerUI/Sources/NoteTakerUI/Resources/Localizable.xcstrings", True),
     ("apps/apple/macOS/*.swift", "apps/apple/macOS/Localizable.xcstrings", True),
     ("stt/apple/SttKit/Sources/SttKit/**/*.swift", "stt/apple/SttKit/Sources/SttKit/Resources/Localizable.xcstrings", True),
+    # The iOS recording's Live Activity (ADR 0011).
+    ("apps/apple/Packages/NoteTakerUI/Sources/RecordingActivity/**/*.swift",
+     "apps/apple/Packages/NoteTakerUI/Sources/RecordingActivity/Resources/Localizable.xcstrings", False),
 ]
 # (An app's Info.plist, as its INFOPLIST_FILE names it, its catalog, whether it is the Mac's.)
 PROJECT = "apps/apple/NoteTaker.xcodeproj/project.pbxproj"
 INFO_PLISTS = [
     ("macOS/Info.plist", "apps/apple/macOS/InfoPlist.xcstrings", True),
     ("iOS/Info.plist", "apps/apple/iOS/InfoPlist.xcstrings", False),
+    ("iOSActivity/Info.plist", "apps/apple/iOSActivity/InfoPlist.xcstrings", False),
 ]
+# The App Intents' titles are looked up in the app's own bundle, not the package's.
+INTENT_TITLES = ("apps/apple/Packages/NoteTakerUI/Sources/RecordingActivity/**/*.swift", "apps/apple/iOS/Localizable.xcstrings")
+TITLE = re.compile(r'static (?:let|var) title: LocalizedStringResource = "((?:[^"\\]|\\.)*)"')
 SHOWN = re.compile(r"^(NS\w+UsageDescription|CFBundleDisplayName|CFBundleName)$")
 
 
@@ -65,7 +72,7 @@ def where(path):
 
 
 problems = []
-catalogs = [(catalog, mac) for _, catalog, mac in TARGETS + INFO_PLISTS]
+catalogs = [(catalog, mac) for _, catalog, mac in TARGETS + INFO_PLISTS] + [(INTENT_TITLES[1], False)]
 for catalog, mac in catalogs:
     strings = json.load(open(catalog))["strings"]
     for key, value in strings.items():
@@ -97,6 +104,11 @@ for sources, catalog, _ in TARGETS:
             key = key.replace('\\"', '"')
             if key not in strings:
                 problems.append(f"{path}: not in {catalog}: {key!r}")
+titles = json.load(open(INTENT_TITLES[1]))["strings"]
+for path in glob.glob(INTENT_TITLES[0], recursive=True):
+    for m in TITLE.finditer(open(path).read()):
+        if m.group(1) not in titles:
+            problems.append(f"{path}: intent title not in {INTENT_TITLES[1]}: {m.group(1)!r}")
 for info_plist, catalog, _ in INFO_PLISTS:
     strings = json.load(open(catalog))["strings"]
     for key in sorted(plist_keys(info_plist) - strings.keys()):

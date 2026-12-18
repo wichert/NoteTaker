@@ -1,3 +1,4 @@
+import CoreML
 import FluidAudio
 import Foundation
 
@@ -29,7 +30,16 @@ public final class FluidSpeakerEngine: SpeakerEngine, @unchecked Sendable {
     public static func load(
         modelsDirectory: URL, progress: ProgressHandler? = nil
     ) async throws -> FluidSpeakerEngine {
-        let models = try await OfflineDiarizerModels.load(from: modelsDirectory, progressHandler: progress)
+        #if os(iOS)
+        // The Neural Engine, not the GPU (FluidAudio's default is `.all`): an app in the
+        // background may not use the GPU, and the final pass may run there (ADR 0011).
+        let configuration = MLModelConfiguration()
+        configuration.computeUnits = .cpuAndNeuralEngine
+        #else
+        let configuration: MLModelConfiguration? = nil
+        #endif
+        let models = try await OfflineDiarizerModels.load(
+            from: modelsDirectory, configuration: configuration, progressHandler: progress)
         let manager = OfflineDiarizerManager(config: .default)
         manager.initialize(models: models)
         return FluidSpeakerEngine(manager: manager)

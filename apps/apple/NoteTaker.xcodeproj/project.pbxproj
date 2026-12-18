@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		1A050000000000000000000A /* NoteTakerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0500000000000000000001 /* NoteTakerApp.swift */; };
 		1A050000000000000000000B /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 1A0500000000000000000003 /* InfoPlist.xcstrings */; };
+		1A050000000000000000003D /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 1A050000000000000000003C /* Localizable.xcstrings */; };
 		1A050000000000000000000C /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 1A0500000000000000000004 /* PrivacyInfo.xcprivacy */; };
 		1A050000000000000000000D /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 9C1E5A0B3F7D4E2A8B6C1D01 /* AppIcon.icon */; };
 		1A050000000000000000000E /* NoteTakerUI in Frameworks */ = {isa = PBXBuildFile; productRef = 1A0500000000000000000021 /* NoteTakerUI */; };
@@ -25,6 +26,10 @@
 		D1390058C9818590020E6754 /* NoteTakerUI in Frameworks */ = {isa = PBXBuildFile; productRef = 3A52DED455AFD625E147D8DC /* NoteTakerUI */; };
 		5A4C0E11A7F24B6E9D3C2B03 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 5A4C0E11A7F24B6E9D3C2B02 /* Sparkle */; };
 		D91A0264B3C9BE240C3C3025 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 84B84558878AF0FDC0F44793 /* Localizable.xcstrings */; };
+		1A050000000000000000002A /* RecordingActivityBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0500000000000000000024 /* RecordingActivityBundle.swift */; };
+		1A050000000000000000002B /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 1A0500000000000000000026 /* InfoPlist.xcstrings */; };
+		1A050000000000000000002C /* RecordingActivity in Frameworks */ = {isa = PBXBuildFile; productRef = 1A0500000000000000000034 /* RecordingActivity */; };
+		1A050000000000000000002D /* NoteTaker-iOSActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 1A0500000000000000000027 /* NoteTaker-iOSActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -42,7 +47,28 @@
 			remoteGlobalIDString = 1A0500000000000000000017;
 			remoteInfo = "NoteTaker-iOS";
 		};
+		1A0500000000000000000037 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 57CC81B9D9D7A54FD1452E93 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1A0500000000000000000036;
+			remoteInfo = "NoteTaker-iOSActivity";
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		1A0500000000000000000033 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				1A050000000000000000002D /* NoteTaker-iOSActivity.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		00C4F8558597F39E18696713 /* NoteTaker-macOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "NoteTaker-macOSTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -59,10 +85,15 @@
 		1A0500000000000000000001 /* NoteTakerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteTakerApp.swift; sourceTree = "<group>"; };
 		1A0500000000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		1A0500000000000000000003 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
+		1A050000000000000000003C /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		1A0500000000000000000004 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		1A0500000000000000000005 /* NoteTakerAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteTakerAppTests.swift; sourceTree = "<group>"; };
 		1A0500000000000000000006 /* NoteTaker-iOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "NoteTaker-iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		1A0500000000000000000007 /* NoteTaker-iOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "NoteTaker-iOSTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+		1A0500000000000000000024 /* RecordingActivityBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingActivityBundle.swift; sourceTree = "<group>"; };
+		1A0500000000000000000025 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		1A0500000000000000000026 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
+		1A0500000000000000000027 /* NoteTaker-iOSActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "NoteTaker-iOSActivity.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -101,6 +132,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		1A0500000000000000000032 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1A050000000000000000002C /* RecordingActivity in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -120,6 +159,7 @@
 				98A45520C60AF05482765C3D /* macOSTests */,
 				1A0500000000000000000008 /* iOS */,
 				1A0500000000000000000009 /* iOSTests */,
+				1A0500000000000000000029 /* iOSActivity */,
 				3AA64E30B0287EE0AAE4927C /* Packages */,
 				86A9DC7E127A5961A48169A8 /* Products */,
 			);
@@ -132,6 +172,7 @@
 				00C4F8558597F39E18696713 /* NoteTaker-macOSTests.xctest */,
 				1A0500000000000000000006 /* NoteTaker-iOS.app */,
 				1A0500000000000000000007 /* NoteTaker-iOSTests.xctest */,
+				1A0500000000000000000027 /* NoteTaker-iOSActivity.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -162,6 +203,7 @@
 			children = (
 				1A0500000000000000000002 /* Info.plist */,
 				1A0500000000000000000003 /* InfoPlist.xcstrings */,
+				1A050000000000000000003C /* Localizable.xcstrings */,
 				1A0500000000000000000001 /* NoteTakerApp.swift */,
 				1A0500000000000000000004 /* PrivacyInfo.xcprivacy */,
 			);
@@ -174,6 +216,16 @@
 				1A0500000000000000000005 /* NoteTakerAppTests.swift */,
 			);
 			path = iOSTests;
+			sourceTree = "<group>";
+		};
+		1A0500000000000000000029 /* iOSActivity */ = {
+			isa = PBXGroup;
+			children = (
+				1A0500000000000000000025 /* Info.plist */,
+				1A0500000000000000000026 /* InfoPlist.xcstrings */,
+				1A0500000000000000000024 /* RecordingActivityBundle.swift */,
+			);
+			path = iOSActivity;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -228,10 +280,12 @@
 				1A0500000000000000000012 /* Sources */,
 				1A0500000000000000000013 /* Resources */,
 				1A0500000000000000000014 /* Frameworks */,
+				1A0500000000000000000033 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				1A0500000000000000000038 /* PBXTargetDependency */,
 			);
 			name = "NoteTaker-iOS";
 			packageProductDependencies = (
@@ -262,6 +316,26 @@
 			productReference = 1A0500000000000000000007 /* NoteTaker-iOSTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		1A0500000000000000000036 /* NoteTaker-iOSActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1A0500000000000000000039 /* Build configuration list for PBXNativeTarget "NoteTaker-iOSActivity" */;
+			buildPhases = (
+				1A0500000000000000000030 /* Sources */,
+				1A0500000000000000000031 /* Resources */,
+				1A0500000000000000000032 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "NoteTaker-iOSActivity";
+			packageProductDependencies = (
+				1A0500000000000000000034 /* RecordingActivity */,
+			);
+			productName = "NoteTaker-iOSActivity";
+			productReference = 1A0500000000000000000027 /* NoteTaker-iOSActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -281,6 +355,9 @@
 						DevelopmentTeam = RW4C3Y8FJF;
 					};
 					1A0500000000000000000018 = {
+						DevelopmentTeam = RW4C3Y8FJF;
+					};
+					1A0500000000000000000036 = {
 						DevelopmentTeam = RW4C3Y8FJF;
 					};
 				};
@@ -309,6 +386,7 @@
 				A6736533A5AE5D1579421AFB /* NoteTaker-macOSTests */,
 				1A0500000000000000000017 /* NoteTaker-iOS */,
 				1A0500000000000000000018 /* NoteTaker-iOSTests */,
+				1A0500000000000000000036 /* NoteTaker-iOSActivity */,
 			);
 		};
 /* End PBXProject section */
@@ -331,7 +409,16 @@
 			files = (
 				1A050000000000000000000D /* AppIcon.icon in Resources */,
 				1A050000000000000000000B /* InfoPlist.xcstrings in Resources */,
+				1A050000000000000000003D /* Localizable.xcstrings in Resources */,
 				1A050000000000000000000C /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1A0500000000000000000031 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1A050000000000000000002B /* InfoPlist.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -370,6 +457,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		1A0500000000000000000030 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1A050000000000000000002A /* RecordingActivityBundle.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -382,6 +477,11 @@
 			isa = PBXTargetDependency;
 			target = 1A0500000000000000000017 /* NoteTaker-iOS */;
 			targetProxy = 1A0500000000000000000019 /* PBXContainerItemProxy */;
+		};
+		1A0500000000000000000038 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1A0500000000000000000036 /* NoteTaker-iOSActivity */;
+			targetProxy = 1A0500000000000000000037 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -611,6 +711,7 @@
 				INFOPLIST_FILE = iOS/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Note Taker";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Note Taker uses the microphone to record and transcribe your conversations. Everything stays on this iPhone.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -644,6 +745,7 @@
 				INFOPLIST_FILE = iOS/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Note Taker";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Note Taker uses the microphone to record and transcribe your conversations. Everything stays on this iPhone.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -709,6 +811,60 @@
 			};
 			name = Release;
 		};
+		1A050000000000000000003A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = iOSActivity/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Note Taker";
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = biz.simplon.notetaker.activity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		1A050000000000000000003B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = iOSActivity/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Note Taker";
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = biz.simplon.notetaker.activity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -753,6 +909,15 @@
 			buildConfigurations = (
 				1A050000000000000000001F /* Debug */,
 				1A0500000000000000000020 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		1A0500000000000000000039 /* Build configuration list for PBXNativeTarget "NoteTaker-iOSActivity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1A050000000000000000003A /* Debug */,
+				1A050000000000000000003B /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
@@ -810,6 +975,10 @@
 		1A0500000000000000000023 /* NoteTakerUI */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = NoteTakerUI;
+		};
+		1A0500000000000000000034 /* RecordingActivity */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RecordingActivity;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

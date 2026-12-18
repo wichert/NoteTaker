@@ -1,0 +1,403 @@
+import AVFoundation
+import Foundation
+import SttKit
+import Testing
+@testable import NoteTakerUI
+import RecordingActivity
+
+/// Recording on an iPhone (ADR 0011): the system taking the microphone, and work that goes on in
+/// the background. With fakes, so they run on the Mac too.
+@MainActor
+struct BackgroundTests {
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent("NoteTakerUIBg-\(UUID().uuidString)")
+    let speech = syntheticAudio(seconds: 30, seed: 3)
+
+    func waitUntil(_ condition: () -> Bool) async throws {
+        // Up to 30 s: the iOS simulator under the whole suite is much slower than a Mac.
+        for _ in 0..<600 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(condition())
+    }
+
+    /// A recording at 5× real time, and the system's interruptions to send it.
+    func recording() async throws -> (AppModel, AsyncStream<AudioInterruption>.Continuation) {
+        let (stream, system) = AsyncStream<AudioInterruption>.makeStream()
+        let input = AudioInput.fake(speech, speed: 5, interruptions: { stream })
+        let model = AppModel(store: RecordingStore(baseDirectory: base), models: .fake, input: input)
+        await model.start()
+        await model.startRecording()
+        try await waitUntil { (model.active?.status.duration ?? 0) >= 2 }
+        return (model, system)
+    }
+
+    /// Waits until the recorded duration stops growing, and returns it. Sound captured before the
+    /// pause is still being processed; on a slow simulator that lags far behind the capture, and
+    /// comes in bursts, so it must stand still for a while.
+    func standsStill(_ model: AppModel) async throws -> Double {
+        var last = model.active?.status.duration ?? 0
+        var still = 0
+        for _ in 0..<600 where still < 15 {
+            try await Task.sleep(for: .milliseconds(100))
+            let now = model.active?.status.duration ?? 0
+            still = now == last ? still + 1 : 0
+            last = now
+        }
+        #expect(still >= 15, "the recording should stand still while paused")
+        return last
+    }
+
+    @Test func aCallPausesAndTheRecordingGoesOnAfterIt() async throws {
+        let (model, system) = try await recording()
+        system.yield(.began(.call))
+        try await waitUntil { model.active?.pause == .call }
+        let paused = try await standsStill(model)
+        system.yield(.ended(shouldResume: true))
+        try await waitUntil { model.active?.pause == nil }
+        try await waitUntil { (model.active?.status.duration ?? 0) > paused + 1 }
+        await model.stopRecording()
+        #expect(model.recordings.first?.state == .ready)
+    }
+
+    @Test func withoutTheSystemsAdviceItWaitsForThePerson() async throws {
+        let (model, system) = try await recording()
+        system.yield(.began(.otherApp))
+        try await waitUntil { model.active?.pause == .otherApp }
+        let paused = try await standsStill(model)
+        system.yield(.ended(shouldResume: false))
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(model.active?.pause == .otherApp)
+        #expect(abs((model.active?.status.duration ?? 0) - paused) < 0.2)
+        // "Verder opnemen".
+        model.resumeRecording()
+        #expect(model.active?.pause == nil)
+        try await waitUntil { (model.active?.status.duration ?? 0) > paused + 1 }
+        await model.stopRecording()
+    }
+
+    @Test func aPauseOfThePersonsOwnStaysTheirs() async throws {
+        let (model, system) = try await recording()
+        model.pauseRecording()
+        #expect(model.active?.pause == .person)
+        // A call during the pause neither changes why it is paused nor resumes after.
+        let paused = try await standsStill(model)
+        system.yield(.began(.call))
+        system.yield(.ended(shouldResume: true))
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(model.active?.pause == .person)
+        #expect(abs((model.active?.status.duration ?? 0) - paused) < 0.2)
+        // The interruptions were read, not missed: once going on, a call pauses it.
+        model.resumeRecording()
+        system.yield(.began(.call))
+        try await waitUntil { model.active?.pause == .call }
+        await model.stopRecording()
+    }
+
+    @Test func aCallLearntOfLateSaysWhyItPaused() async throws {
+        let (model, system) = try await recording()
+        system.yield(.began(.otherApp))
+        try await waitUntil { model.active?.pause == .otherApp }
+        // CallKit tells of the ringing call a moment after the microphone was taken.
+        system.yield(.began(.call))
+        try await waitUntil { model.active?.pause == .call }
+        // Nothing says better than a call.
+        system.yield(.began(.otherApp))
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(model.active?.pause == .call)
+        system.yield(.ended(shouldResume: true))
+        try await waitUntil { model.active?.pause == nil }
+        await model.stopRecording()
+    }
+
+    @Test func aMicrophoneGoneByNoAppIsNotBlamedOnOne() async throws {
+        let (model, system) = try await recording()
+        system.yield(.began(.unavailable))
+        try await waitUntil { model.active?.pause == .unavailable }
+        #expect(model.active?.pause?.byTheSystem == true)
+        system.yield(.ended(shouldResume: true))
+        try await waitUntil { model.active?.pause == nil }
+        await model.stopRecording()
+    }
+
+    @Test func aFailedFinishEndsEverything() async throws {
+        let (model, _) = try await recording()
+        let work = FakeBackgroundWork()
+        model.backgroundWork = work
+        let display = FakeStatusDisplay()
+        model.statusDisplay = display
+        let id = try #require(model.active?.id)
+        // The transcript can't be saved (a failing disk): the final pass throws.
+        let folder = model.store.folder(for: id)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        await model.stopRecording()
+        #expect(model.active == nil)
+        #expect(model.recordingError != nil)
+        #expect(work.jobs.first?.ended == true)
+        #expect(work.jobs.first?.success == false)
+        #expect(display.ended.count == 1)
+        #expect(display.ended.first?.status == nil)
+    }
+
+    /// A smoke test: syncing doesn't disturb the recording. (That the audio is synced before the
+    /// journal is in `LiveRecording.sync`; a file's size can't show it.)
+    @Test func syncingWhileRecordingKeepsWhatWasRecorded() async throws {
+        let (model, _) = try await recording()
+        await model.syncRecording()
+        let id = try #require(model.active?.id)
+        let audio = RecordingStore(baseDirectory: base).analysisURL(for: id)
+        let size = try #require(try FileManager.default.attributesOfItem(atPath: audio.path)[.size] as? Int)
+        #expect(size > 16_000 * 4) // more than a second of 16 kHz floats
+        await model.stopRecording()
+        #expect(model.recordings.first?.state == .ready)
+    }
+
+    @Test func finishingARecordingIsBackgroundWork() async throws {
+        let (model, _) = try await recording()
+        let work = FakeBackgroundWork()
+        model.backgroundWork = work
+        await model.stopRecording()
+        #expect(work.jobs.count == 1)
+        #expect(work.jobs.first?.title.isEmpty == false)
+        #expect(work.jobs.first?.ended == true)
+        #expect(work.jobs.first?.success == true)
+        // Progress all the way, the last words first, then the speakers: never seems stalled.
+        let progress = work.jobs.first?.progress ?? []
+        #expect(!progress.isEmpty)
+        #expect(progress.allSatisfy { (0...1).contains($0) })
+        #expect(progress.contains { $0 > AppModel.lastWordsShare })
+    }
+
+    @Test func anImportIsBackgroundWorkWithProgress() async throws {
+        let model = AppModel(store: RecordingStore(baseDirectory: base), models: .fake)
+        let work = FakeBackgroundWork()
+        model.backgroundWork = work
+        await model.start()
+        let url = try wav(seconds: 8)
+        let id = try #require(await model.importFiles([url]).first)
+        try await waitUntil { model.recording(id)?.state == .ready && model.queue.isEmpty }
+        try await waitUntil { work.jobs.first?.ended == true }
+        let job = try #require(work.jobs.first)
+        #expect(work.jobs.count == 1)
+        #expect(!job.title.isEmpty)
+        #expect(job.success == true)
+        #expect(!job.progress.isEmpty)
+        #expect(job.progress == job.progress.sorted())
+    }
+
+    @Test func aQueueOfImportsIsHeldAllTheWay() async throws {
+        let model = AppModel(store: RecordingStore(baseDirectory: base), models: .fake)
+        let work = FakeBackgroundWork()
+        model.backgroundWork = work
+        await model.start()
+        let urls = try (1...3).map { try wav(seconds: 4, name: "Bestand \($0).wav") }
+        let ids = await model.importFiles(urls)
+        #expect(ids.count == 3)
+        try await waitUntil { ids.allSatisfy { model.recording($0)?.state == .ready } && model.queue.isEmpty }
+        try await waitUntil { work.jobs.count == 3 && work.jobs.allSatisfy { $0.ended } }
+        // Each job ended only after the next one's task had started: never a moment without one.
+        for n in 0..<2 {
+            let end = try #require(work.events.firstIndex(of: "end \(n)"))
+            let next = try #require(work.events.firstIndex(of: "start \(n + 1)"))
+            #expect(next < end, "\(work.events)")
+        }
+        #expect(work.jobs.allSatisfy { $0.success == true })
+        #expect(work.holds.count >= 1)
+        // The hold goes on while the queue does (the suggestion search after the imports, on a Mac).
+        try await waitUntil { work.holds.allSatisfy { $0.ended } }
+    }
+
+    @Test func comingBackShowsTheStatusAgain() async throws {
+        let (stream, _) = AsyncStream<AudioInterruption>.makeStream()
+        let input = AudioInput.fake(speech, speed: 5, interruptions: { stream })
+        let model = AppModel(store: RecordingStore(baseDirectory: base), models: .fake, input: input)
+        let display = FakeStatusDisplay()
+        model.statusDisplay = display
+        await model.start()
+        // Nothing recorded: nothing to show.
+        model.refreshRecordingStatus()
+        #expect(display.shown.isEmpty)
+        await model.startRecording()
+        try await waitUntil { !display.shown.isEmpty }
+        let before = display.shown.count
+        // The same status again (a Live Activity that couldn't be made in the background can be now).
+        model.refreshRecordingStatus()
+        #expect(display.shown.count == before + 1)
+        #expect(display.shown.last?.phase == .recording)
+        await model.stopRecording()
+    }
+
+    @Test func aContinuedRecordingNeverCountsFromZero() async throws {
+        // Left behind by a crash: 20 s on disk.
+        let store = RecordingStore(baseDirectory: base)
+        let left = try await store.addRecording(title: "Onderbroken")
+        try AppendableAudioFile(url: store.analysisURL(for: left.id)).append(Array(speech[..<(20 * 16_000)]))
+        let (stream, system) = AsyncStream<AudioInterruption>.makeStream()
+        let input = AudioInput.fake(speech, speed: 5, interruptions: { stream })
+        let model = AppModel(store: store, models: .fake, input: input)
+        let display = FakeStatusDisplay()
+        model.statusDisplay = display
+        await model.start()
+        // A call takes the microphone the moment it starts, before the first status.
+        system.yield(.began(.call))
+        await model.continueRecording(left.id)
+        try await waitUntil { display.shown.contains { $0.phase == .paused } }
+        // Shown only once the time recorded before is known: never from 0:00.
+        #expect(display.shown.allSatisfy { $0.elapsed() >= 19.5 }, "\(display.shown.map { $0.elapsed() })")
+        #expect(display.shown.last { $0.phase == .paused }?.pausedByCall == true)
+        await model.stopRecording()
+    }
+
+    @Test func theLockScreenFollowsTheRecording() async throws {
+        let (stream, system) = AsyncStream<AudioInterruption>.makeStream()
+        let input = AudioInput.fake(speech, speed: 5, interruptions: { stream })
+        let model = AppModel(store: RecordingStore(baseDirectory: base), models: .fake, input: input)
+        let display = FakeStatusDisplay()
+        model.statusDisplay = display
+        await model.start()
+        let id = try #require(await model.startRecording())
+        try await waitUntil { display.phases == [.recording] }
+        try await waitUntil { (model.active?.status.duration ?? 0) >= 2 }
+
+        model.pauseRecording()
+        let paused = try #require(display.shown.last)
+        #expect(paused.phase == .paused && !paused.pausedByCall)
+        #expect(abs(paused.elapsed() - (model.active?.status.duration ?? 0)) < 0.5)
+        model.resumeRecording()
+        system.yield(.began(.call))
+        try await waitUntil { display.shown.last?.pausedByCall == true }
+        system.yield(.ended(shouldResume: true))
+        try await waitUntil { display.shown.last?.phase == .recording }
+        // Only changes: the time is a timer, not updated every second.
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(display.phases == [.recording, .paused, .recording, .paused, .recording])
+
+        await model.stopRecording()
+        #expect(display.shown.last?.phase == .finishing)
+        #expect(display.ids == [id])
+        let end = try #require(display.ended.first)
+        #expect(display.ended.count == 1)
+        #expect(end.id == id && end.status?.phase == .done)
+        #expect(end.after == AppModel.doneShownFor)
+        let duration = try #require(model.recording(id)?.duration)
+        #expect(end.status?.duration == duration)
+    }
+
+    @Test func theLockScreensButtonsWork() async throws {
+        let (model, _) = try await recording()
+        #expect(await model.perform(.pause))
+        #expect(model.active?.pause == .person)
+        #expect(await model.perform(.resume))
+        #expect(model.active?.pause == nil)
+        // A card that was behind: it goes on already, so the intent needn't open the app.
+        #expect(await model.perform(.resume))
+        #expect(await model.perform(.resumeInApp))
+        #expect(await model.perform(.stop))
+        try await waitUntil { model.active == nil }
+        #expect(model.recordings.first?.state == .ready)
+        #expect(await model.perform(.pause) == false) // nothing being recorded
+    }
+
+    @Test func aTapOnTheLockScreenShowsTheRecording() async throws {
+        let model = AppModel(store: RecordingStore(baseDirectory: base), models: .fake)
+        await model.start()
+        let id = try #require(await model.importFiles([try wav(seconds: 2)]).first)
+        model.selection = nil
+        await model.open([RecordingLink.url(for: id)])
+        #expect(model.selection == id)
+        #expect(model.recordings.count == 1) // not imported as a file
+        await model.open([RecordingLink.url(for: UUID())])
+        #expect(model.selection == id) // a recording that is gone: nothing changes
+        try await waitUntil { model.queue.isEmpty }
+
+        // Tapped while the app starts: shown once the library is read.
+        let next = AppModel(store: RecordingStore(baseDirectory: base), models: .fake)
+        await next.open([RecordingLink.url(for: id)])
+        #expect(next.selection == nil)
+        await next.start()
+        #expect(next.selection == id)
+    }
+
+    /// `seconds` of tone and silence, alternating per second, as a 48 kHz WAV.
+    func wav(seconds: Int, name: String = "Bestand.wav") throws -> URL {
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let url = base.appendingPathComponent(name)
+        let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        let n = AVAudioFrameCount(48_000 * seconds)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: n)!
+        buffer.frameLength = n
+        for i in 0..<Int(n) {
+            buffer.floatChannelData![0][i] = (i / 48_000) % 2 == 1 ? 0.3 * sin(Float(i) * 0.06) : 0
+        }
+        try file.write(from: buffer)
+        return url
+    }
+}
+
+@MainActor
+final class FakeBackgroundWork: BackgroundWork {
+    final class Job: BackgroundJob {
+        let title: String
+        let number: Int
+        weak var work: FakeBackgroundWork?
+        var progress: [Double] = []
+        var ended = false
+        var success: Bool?
+
+        init(title: String, number: Int, work: FakeBackgroundWork?) {
+            self.title = title
+            self.number = number
+            self.work = work
+        }
+
+        func update(subtitle: String, progress: Double?) {
+            if let progress { self.progress.append(progress) }
+        }
+
+        func end(success: Bool) {
+            #expect(!ended, "a job ends once")
+            ended = true
+            self.success = success
+            work?.events.append("end \(number)")
+        }
+
+        /// As the system's task: it starts a moment after it was asked for.
+        func started() async {
+            try? await Task.sleep(for: .milliseconds(30))
+            work?.events.append("start \(number)")
+        }
+    }
+
+    var jobs: [Job] = []
+    var holds: [Job] = []
+    /// "start N" and "end N", in order.
+    var events: [String] = []
+
+    func hold() -> any BackgroundJob {
+        let job = Job(title: "", number: -1, work: nil)
+        holds.append(job)
+        return job
+    }
+
+    func begin(title: String, subtitle: String) -> any BackgroundJob {
+        let job = Job(title: title, number: jobs.count, work: self)
+        jobs.append(job)
+        return job
+    }
+}
+
+@MainActor
+final class FakeStatusDisplay: RecordingStatusDisplay {
+    var shown: [RecordingStatus] = []
+    var ids: Set<UUID> = []
+    var ended: [(id: UUID, status: RecordingStatus?, after: TimeInterval)] = []
+    var phases: [RecordingStatus.Phase] { shown.map(\.phase).filter { $0 != .finishing } }
+
+    func show(_ status: RecordingStatus, for recording: UUID) {
+        shown.append(status)
+        ids.insert(recording)
+    }
+
+    func end(_ status: RecordingStatus?, for recording: UUID, dismissAfter: TimeInterval) {
+        ended.append((recording, status, dismissAfter))
+    }
+}
