@@ -70,11 +70,12 @@ extension AppModel {
 
     // MARK: Contexts
 
-    /// Adds an empty context, and selects it unless `select` is false. Undone by removing it, as
-    /// long as nothing was recorded in it.
+    /// Adds an empty context, named `name` (else "Nieuwe context"), and selects it unless `select`
+    /// is false. Undone by removing it, as long as nothing was recorded in it.
     @discardableResult
-    public func newContext(select: Bool = true, undo: UndoManager? = nil) -> UUID {
-        let context = RecordingContext(name: String(localized: "Nieuwe context", bundle: .module))
+    public func newContext(named name: String? = nil, select: Bool = true, undo: UndoManager? = nil) -> UUID {
+        let typed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let context = RecordingContext(name: typed.isEmpty ? String(localized: "Nieuwe context", bundle: .module) : typed)
         insertContext(context, at: contexts.count, undo: undo, action: String(localized: "Nieuwe context", bundle: .module))
         if select { selection = context.id }
         return context.id

@@ -333,15 +333,63 @@
     "De opname en het verslag gaan naar de prullenmand.": {
       "localizations": {
         "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "De opname en het verslag gaan naar de prullenmand."
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "De opname en het verslag worden verwijderd. Dit kan niet ongedaan worden gemaakt."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "De opname en het verslag worden verwijderd. Dit kan niet ongedaan worden gemaakt."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "De opname en het verslag gaan naar de prullenmand."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "De opname en het verslag worden verwijderd. Dit kan niet ongedaan worden gemaakt."
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The recording and its transcript go to the Trash."
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The recording and its transcript are deleted. This can't be undone."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The recording and its transcript are deleted. This can't be undone."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The recording and its transcript go to the Trash."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The recording and its transcript are deleted. This can't be undone."
+                }
+              }
+            }
           }
         }
       }
@@ -589,15 +637,63 @@
     "Exporteren": {
       "localizations": {
         "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Exporteren"
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Delen"
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Delen"
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Exporteren"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Delen"
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Export"
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Share"
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Share"
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Export"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Share"
+                }
+              }
+            }
           }
         }
       }
@@ -685,15 +781,63 @@
     "Het verslag bewaren als bestand": {
       "localizations": {
         "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Het verslag bewaren als bestand"
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Het verslag delen"
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Het verslag delen"
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Het verslag bewaren als bestand"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Het verslag delen"
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Save the transcript as a file"
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Share the transcript"
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Share the transcript"
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Save the transcript as a file"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Share the transcript"
+                }
+              }
+            }
           }
         }
       }
@@ -717,15 +861,63 @@
     "Importeren…": {
       "localizations": {
         "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Importeren…"
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Importeren"
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Importeren"
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Importeren…"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Importeren"
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Import…"
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Import"
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Import"
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Import…"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Import"
+                }
+              }
+            }
           }
         }
       }
@@ -2823,15 +3015,63 @@
     "Een bestand van deze opname is beschadigd. Als je de opname verwijdert, gaat die naar de prullenmand.": {
       "localizations": {
         "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Een bestand van deze opname is beschadigd. Als je de opname verwijdert, gaat die naar de prullenmand."
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Een bestand van deze opname is beschadigd. Als je de opname verwijdert, is die voorgoed weg."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Een bestand van deze opname is beschadigd. Als je de opname verwijdert, is die voorgoed weg."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Een bestand van deze opname is beschadigd. Als je de opname verwijdert, gaat die naar de prullenmand."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Een bestand van deze opname is beschadigd. Als je de opname verwijdert, is die voorgoed weg."
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A file of this recording is damaged. If you delete the recording, it goes to the Trash."
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A file of this recording is damaged. If you delete the recording, it is gone for good."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A file of this recording is damaged. If you delete the recording, it is gone for good."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A file of this recording is damaged. If you delete the recording, it goes to the Trash."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A file of this recording is damaged. If you delete the recording, it is gone for good."
+                }
+              }
+            }
           }
         }
       }
@@ -3064,17 +3304,65 @@
       "localizations": {
         "nl": {
           "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "De opname in deze context gaat naar de prullenmand."
+            "device": {
+              "iphone": {
+                "variations": {
+                  "plural": {
+                    "one": {
+                      "stringUnit": {
+                        "state": "translated",
+                        "value": "De opname in deze context wordt voorgoed verwijderd."
+                      }
+                    },
+                    "other": {
+                      "stringUnit": {
+                        "state": "translated",
+                        "value": "De %lld opnames in deze context worden voorgoed verwijderd."
+                      }
+                    }
+                  }
+                }
+              },
+              "ipad": {
+                "variations": {
+                  "plural": {
+                    "one": {
+                      "stringUnit": {
+                        "state": "translated",
+                        "value": "De opname in deze context wordt voorgoed verwijderd."
+                      }
+                    },
+                    "other": {
+                      "stringUnit": {
+                        "state": "translated",
+                        "value": "De %lld opnames in deze context worden voorgoed verwijderd."
+                      }
+                    }
+                  }
+                }
+              },
+              "mac": {
+                "variations": {
+                  "plural": {
+                    "one": {
+                      "stringUnit": {
+                        "state": "translated",
+                        "value": "De opname in deze context gaat naar de prullenmand."
+                      }
+                    },
+                    "other": {
+                      "stringUnit": {
+                        "state": "translated",
+                        "value": "De %lld opnames in deze context gaan naar de prullenmand."
+                      }
+                    }
+                  }
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "De %lld opnames in deze context gaan naar de prullenmand."
+                  "value": "De %lld opnames in deze context worden voorgoed verwijderd."
                 }
               }
             }
@@ -3082,17 +3370,65 @@
         },
         "en": {
           "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "The recording in this context goes to the Trash."
+            "device": {
+              "iphone": {
+                "variations": {
+                  "plural": {
+                    "one": {
+                      "stringUnit": {
+                        "state": "translated",
+                        "value": "The recording in this context is deleted for good."
+                      }
+                    },
+                    "other": {
+                      "stringUnit": {
+                        "state": "translated",
+                        "value": "The %lld recordings in this context are deleted for good."
+                      }
+                    }
+                  }
+                }
+              },
+              "ipad": {
+                "variations": {
+                  "plural": {
+                    "one": {
+                      "stringUnit": {
+                        "state": "translated",
+                        "value": "The recording in this context is deleted for good."
+                      }
+                    },
+                    "other": {
+                      "stringUnit": {
+                        "state": "translated",
+                        "value": "The %lld recordings in this context are deleted for good."
+                      }
+                    }
+                  }
+                }
+              },
+              "mac": {
+                "variations": {
+                  "plural": {
+                    "one": {
+                      "stringUnit": {
+                        "state": "translated",
+                        "value": "The recording in this context goes to the Trash."
+                      }
+                    },
+                    "other": {
+                      "stringUnit": {
+                        "state": "translated",
+                        "value": "The %lld recordings in this context go to the Trash."
+                      }
+                    }
+                  }
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "The %lld recordings in this context go to the Trash."
+                  "value": "The %lld recordings in this context are deleted for good."
                 }
               }
             }
@@ -4332,18 +4668,18 @@
         }
       }
     },
-    "Agenda gebruiken bij vergaderingen": {
+    "Agenda gebruiken": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agenda gebruiken bij vergaderingen"
+            "value": "Agenda gebruiken"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use Calendar for Meetings"
+            "value": "Use Calendar"
           }
         }
       }
@@ -4792,6 +5128,458 @@
           "stringUnit": {
             "state": "translated",
             "value": "Downloading uses about 0.5 GB. If this is a phone's hotspot, it comes out of that phone's data plan."
+          }
+        }
+      }
+    },
+    "Notulist": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notulist"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note Taker"
+          }
+        }
+      }
+    },
+    "Opnames": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opnames"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recordings"
+          }
+        }
+      }
+    },
+    "Meer": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meer"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More"
+          }
+        }
+      }
+    },
+    "Verplaatsen naar": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verplaatsen naar"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move To"
+          }
+        }
+      }
+    },
+    "Opname": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opname"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording"
+          }
+        }
+      }
+    },
+    "Gepauzeerd": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gepauzeerd"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused"
+          }
+        }
+      }
+    },
+    "Delen als": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delen als"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share As"
+          }
+        }
+      }
+    },
+    "Controle": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Controle"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checks"
+          }
+        }
+      }
+    },
+    "Zelftest uitvoeren": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zelftest uitvoeren"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run Self-Test"
+          }
+        }
+      }
+    },
+    "Kijkt of alles van Notulist goed samenwerkt. Dit duurt een paar seconden.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kijkt of alles van Notulist goed samenwerkt. Dit duurt een paar seconden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checks that all parts of Note Taker work together. This takes a few seconds."
+          }
+        }
+      }
+    },
+    "Over Notulist": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Over Notulist"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "About Note Taker"
+          }
+        }
+      }
+    },
+    "Versie": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Versie"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version"
+          }
+        }
+      }
+    },
+    "Spraakherkenning": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spraakherkenning"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech Recognition"
+          }
+        }
+      }
+    },
+    "Alles blijft op deze Mac. Notulist stuurt niets naar internet.": {
+      "localizations": {
+        "nl": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Alles blijft op deze iPhone. Notulist stuurt niets naar internet."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Alles blijft op deze iPad. Notulist stuurt niets naar internet."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Alles blijft op deze Mac. Notulist stuurt niets naar internet."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Alles blijft op dit apparaat. Notulist stuurt niets naar internet."
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Everything stays on this iPhone. Note Taker sends nothing to the internet."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Everything stays on this iPad. Note Taker sends nothing to the internet."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Everything stays on this Mac. Note Taker sends nothing to the internet."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Everything stays on this device. Note Taker sends nothing to the internet."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Ook gezegd als: %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ook gezegd als: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Also said as: %@"
+          }
+        }
+      }
+    },
+    "Hoe het woord verkeerd wordt geschreven, of anders wordt uitgesproken. Meer dan één: met een komma ertussen.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hoe het woord verkeerd wordt geschreven, of anders wordt uitgesproken. Meer dan één: met een komma ertussen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How the word gets written wrongly, or how else it is pronounced. More than one: put a comma between them."
+          }
+        }
+      }
+    },
+    "Uit %@.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uit %@."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From %@."
+          }
+        }
+      }
+    },
+    "Woorden uit %@ verwijderen?": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Woorden uit %@ verwijderen?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Words from %@?"
+          }
+        }
+      }
+    },
+    "%lld woorden verwijderen": {
+      "localizations": {
+        "nl": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "1 woord verwijderen"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld woorden verwijderen"
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Remove 1 Word"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Remove %lld Words"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Ze gaan uit de woordenlijst van %@. Het stuk zelf blijft waar het staat.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ze gaan uit de woordenlijst van %@. Het stuk zelf blijft waar het staat."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "They are taken off the word list of %@. The document itself stays where it is."
+          }
+        }
+      }
+    },
+    "%lld woorden uit %@ worden vanaf nu gebruikt.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@words@"
+          },
+          "substitutions": {
+            "words": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg woord uit %2$@ wordt vanaf nu gebruikt."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg woorden uit %2$@ worden vanaf nu gebruikt."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@words@"
+          },
+          "substitutions": {
+            "words": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg word from %2$@ is used from now on."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg words from %2$@ are used from now on."
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

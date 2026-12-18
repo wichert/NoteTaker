@@ -63,6 +63,12 @@ struct TranscriptView: View {
         }
     }
 
+    #if os(iOS)
+    /// The transcript follows the sentence being played (mockups-ios 3a), until the person
+    /// scrolls; playing (again) from a sentence or the button makes it follow again.
+    @State private var following = true
+    #endif
+
     /// Start times of every sentence, in order, with their (paragraph, sentence) position.
     private var starts: [(Double, Int, Int)] {
         paragraphs.enumerated().flatMap { p, para in
@@ -95,7 +101,14 @@ struct TranscriptView: View {
                             .map { ($0.id, speakers?.name($0.id) ?? "") },
                         rename: speakers?.rename,
                         move: speakers?.move.map { move in { move(paragraph, $0) } },
-                        play: player.map { player in { player.play(from: paragraph.sentences[$0].start) } },
+                        play: player.map { player in
+                            { sentence in
+                                #if os(iOS)
+                                following = true
+                                #endif
+                                player.play(from: paragraph.sentences[sentence].start)
+                            }
+                        },
                         fix: fix,
                         give: speakers?.give
                     )
@@ -115,13 +128,38 @@ struct TranscriptView: View {
                 proxy.scrollTo(p, anchor: UnitPoint(x: 0.5, y: Self.anchor(word - firstWords[p], of: count)))
             }
         }
+        #if os(iOS)
+        .onScrollPhaseChange { _, phase in
+            if phase == .interacting { following = false }
         }
-        .environment(\.openURL, OpenURLAction { url in
-            guard let (p, s) = ParagraphView.position(url), p < paragraphs.count, s < paragraphs[p].sentences.count
-            else { return .discarded }
-            player?.play(from: paragraphs[p].sentences[s].start)
-            return .handled
-        })
+        .onChange(of: active.map { [$0.0, $0.1] }) { follow(active, proxy) }
+        .onChange(of: player?.isPlaying) { _, playing in
+            guard playing == true else { return }
+            following = true
+            follow(active, proxy)
+        }
+        #endif
+        }
+    }
+
+    #if os(iOS)
+    /// Scrolls the sentence being played into view, while playing and following.
+    private func follow(_ active: (Int, Int)?, _ proxy: ScrollViewProxy) {
+        guard following, player?.isPlaying == true, let (p, s) = active, p < paragraphs.count else { return }
+        let paragraph = paragraphs[p]
+        guard let word = Self.middle(of: s, in: paragraph) else { return }
+        let count = paragraph.sentences.reduce(0) { $0 + $1.words.count }
+        withAnimation {
+            proxy.scrollTo(p, anchor: UnitPoint(x: 0.5, y: Self.anchor(word, of: count)))
+        }
+    }
+    #endif
+
+    /// The word in the middle of a paragraph's sentence, by place in the paragraph.
+    static func middle(of sentence: Int, in paragraph: Paragraph) -> Int? {
+        guard paragraph.sentences.indices.contains(sentence) else { return nil }
+        let before = paragraph.sentences[..<sentence].reduce(0) { $0 + $1.words.count }
+        return before + paragraph.sentences[sentence].words.count / 2
     }
 
     /// Where to put a paragraph so that its word `word` (of `count`) is in view: a short one in
@@ -186,15 +224,8 @@ struct ParagraphView: View, Equatable {
             && a.others.map(\.0) == b.others.map(\.0) && a.others.map(\.1) == b.others.map(\.1)
     }
 
-    static let scheme = "notulist-sentence"
-
-    static func position(_ url: URL) -> (Int, Int)? {
-        guard url.scheme == scheme, let host = url.host(), let s = Int(url.lastPathComponent), let p = Int(host)
-        else { return nil }
-        return (p, s)
-    }
-
     var body: some View {
+        #if os(macOS)
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if let speaker {
@@ -205,7 +236,6 @@ struct ParagraphView: View, Equatable {
                     .foregroundStyle(.tertiary)
                     .monospacedDigit()
             }
-            #if os(macOS)
             ParagraphText(
                 paragraph: paragraph, firstWord: firstWord, suggested: suggested, active: active,
                 focused: focused, play: play, fix: fix,
@@ -214,21 +244,44 @@ struct ParagraphView: View, Equatable {
                         speakers: ((speaker.map { [($0.id, $0.name)] } ?? []) + others).sorted { $0.0 < $1.0 },
                         current: speaker?.id, give: give)
                 })
-            #else
-            Text(attributed)
-                .font(.body)
-                .lineSpacing(3)
-                .textSelection(.enabled)
-                .tint(.primary)
-            #endif
         }
         // Selectable text has its own menu (Copy…), so this one shows on the speaker line; the
         // speaker's name opens the same menu.
         .contextMenu { speakerMenu }
+        #else
+        // The menu is on the speaker's line only (mockups-ios 3b): a long press on the text is
+        // kept for selecting, later.
+        VStack(alignment: .leading, spacing: 0) {
+            SpeakerLine(speaker: speaker, start: paragraph.start, rename: rename) { speakerMenu }
+            ParagraphText(
+                paragraph: paragraph, firstWord: firstWord, suggested: suggested, active: active,
+                focused: focused, play: play)
+        }
+        #endif
     }
 
-    /// "Naam geven…" and "Andere spreker ▸ Anna / Spreker 2 / Nieuwe spreker".
+    /// "Naam geven…" and "Andere spreker ▸ Anna / Spreker 2 / Nieuwe spreker"; on iOS the other
+    /// speakers are a section of the menu, not a menu of their own (mockups-ios 3b).
     @ViewBuilder private var speakerMenu: some View {
+        #if os(iOS)
+        if let speaker, let rename {
+            Button { rename(speaker.id) } label: {
+                Label { Text("Naam geven…", bundle: .module) } icon: { Image(systemName: "pencil") }
+            }
+        }
+        if let move, speaker != nil {
+            Section {
+                ForEach(others, id: \.0) { other in
+                    Button { move(other.0) } label: { Text(verbatim: other.1) }
+                }
+                Button { move(nil) } label: {
+                    Label { Text("Nieuwe spreker", bundle: .module) } icon: { Image(systemName: "person.badge.plus") }
+                }
+            } header: {
+                Text("Andere spreker", bundle: .module)
+            }
+        }
+        #else
         if let speaker, let rename {
             Button { rename(speaker.id) } label: { Text("Naam geven…", bundle: .module) }
         }
@@ -243,21 +296,67 @@ struct ParagraphView: View, Equatable {
                 Text("Andere spreker", bundle: .module)
             }
         }
-    }
-
-    private var attributed: AttributedString {
-        var out = AttributedString()
-        for (i, sentence) in paragraph.sentences.enumerated() {
-            var s = AttributedString(sentence.text)
-            s.link = URL(string: "\(Self.scheme)://\(index)/\(i)")
-            if i == active { s.backgroundColor = Color.accentColor.opacity(0.12) }
-            out += s
-            if i < paragraph.sentences.count - 1 { out += AttributedString(" ") }
-        }
-        return out
+        #endif
     }
 }
 
+#if os(iOS)
+/// A paragraph's line above its text (mockups-ios 3a): "Anna 00:12", or "Spreker 3 00:41 ·
+/// Naam geven". A tap anywhere on it opens `menu` (naming, another speaker), also on "Naam
+/// geven"; the Mac names at once there.
+private struct SpeakerLine<MenuContent: View>: View {
+    let speaker: ParagraphView.SpeakerInfo?
+    let start: Double
+    let rename: ((UInt32) -> Void)?
+    @ViewBuilder let menu: () -> MenuContent
+
+    var body: some View {
+        if let speaker, rename != nil {
+            Menu { menu() } label: {
+                line(speaker)
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            // As wide as its text, but no wider than the screen: at large sizes the line wraps.
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+            line(speaker)
+                .padding(.vertical, 6)
+        }
+    }
+
+    /// One text, not a row of them: at large sizes it wraps instead of running past the edge.
+    private func line(_ speaker: ParagraphView.SpeakerInfo?) -> Text {
+        Text(Self.line(speaker.map { ($0.name, !$0.named && rename != nil) }, start: start))
+    }
+
+    /// "Anna  00:12", or "Spreker 3  00:41 · Naam geven" when `naming`.
+    static func line(_ speaker: (name: String, naming: Bool)?, start: Double) -> AttributedString {
+        func part(_ text: AttributedString, _ font: Font, _ color: Color) -> AttributedString {
+            var text = text
+            text.font = font
+            text.foregroundColor = color
+            return text
+        }
+        let quiet = Color(uiColor: .tertiaryLabel)
+        let clock = part(AttributedString(Formatting.clock(start)), .caption.monospacedDigit(), quiet)
+        guard let speaker else { return clock }
+        var line = part(AttributedString(speaker.name), .footnote.weight(.semibold), .secondary)
+        line += part(AttributedString("  "), .footnote, quiet)
+        line += clock
+        if speaker.naming {
+            line += part(AttributedString(" · "), .footnote, quiet)
+            line += part(AttributedString(localized: "Naam geven", bundle: .module), .footnote, .accentColor)
+        }
+        return line
+    }
+}
+#endif
+
+#if os(macOS)
 /// A paragraph's speaker: "Anna", or "Spreker 3 · Naam geven". Clicking the name opens `menu`
 /// (naming, another speaker); "Naam geven" names them at once.
 private struct SpeakerName<MenuContent: View>: View {
@@ -286,3 +385,4 @@ private struct SpeakerName<MenuContent: View>: View {
         .foregroundStyle(.secondary)
     }
 }
+#endif
