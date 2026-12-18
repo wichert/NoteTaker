@@ -104,6 +104,68 @@ struct CrashSafetyTests {
         #expect(live.text(resumed.segments) == live.text(reference.segments))
     }
 
+    @Test func aRecordingInterruptedInTheMiddleOfSpeechIsFinishedTheSame() async throws {
+        // People who don't pause: utterances are cut in the middle of speech, and a checkpoint
+        // there has the detector's state and the cut utterance with it (crash-safety.md, 14).
+        let engines = Engines(asr: FakeAsrEngine(), vad: RememberingVoiceActivityDetector())
+        let speech = Self.speechWithoutPauses(seconds: 110)
+        let recording = try await store.addRecording(title: "Overleg")
+        let first = try await LiveRecording.open(recording, store: store, engines: engines, mode: .record)
+        for start in stride(from: 0, to: speech.count, by: 16_000) {
+            try await first.append(Array(speech[start..<min(start + 16_000, speech.count)]))
+            await first.drained()
+        }
+        await first.abandon()
+        let url = store.journalURL(for: recording.id)
+        let journal = try String(contentsOf: url, encoding: .utf8)
+        let interrupted = try #require(try await store.all().first)
+
+        // Killed after each checkpoint in turn, then finished; the first is the reference.
+        var lines: [Substring] = []
+        var texts: [[String]] = []
+        var starts: [[Double]] = []
+        for line in journal.split(separator: "\n") {
+            lines.append(line)
+            guard line.contains(#""type":"checkpoint""#) else { continue }
+            let left = lines.joined(separator: "\n") + "\n"
+            let checkpoint = try #require(readJournal(text: left).checkpoint)
+            #expect(
+                LiveRecording.detectorState(in: left, at: checkpoint) != nil,
+                "no detector state at \(checkpoint.resumeSample)")
+            try await store.save(interrupted)
+            try Data(left.utf8).write(to: url)
+            let finishing = try await LiveRecording.open(interrupted, store: store, engines: engines, mode: .finish)
+            _ = try await finishing.finish()
+            let saved = try #require(try await store.transcript(for: recording.id))
+            texts.append(live.text(saved.segments))
+            starts.append(saved.segments.map(\.start))
+        }
+        #expect(texts.count >= 4, "\(texts.count) checkpoints")
+        let whole = try await store.addRecording(title: "Heel")
+        let uninterrupted = try await LiveRecording.open(whole, store: store, engines: engines, mode: .finish)
+        try await uninterrupted.append(speech)
+        _ = try await uninterrupted.finish()
+        let reference = try #require(try await store.transcript(for: whole.id))
+        #expect(zip(reference.segments, reference.segments.dropFirst()).contains { $0.end == $1.start })
+        for (text, start) in zip(texts, starts) {
+            #expect(start == reference.segments.map(\.start))
+            #expect(text == live.text(reference.segments))
+        }
+    }
+
+    /// Loud and less loud, a quarter of a second each, with a short dip now and then.
+    static func speechWithoutPauses(seconds: Int) -> [Float] {
+        var random = UInt32(7)
+        var samples: [Float] = []
+        while samples.count < seconds * 16_000 {
+            random = random &* 1_664_525 &+ 1_013_904_223
+            let value = Float(random >> 16) / 65_536
+            let amplitude: Float = value < 0.15 ? 0.01 : 0.3 + 0.4 * value
+            samples += (0..<4_000).map { amplitude * sin(Float($0) * 0.07) }
+        }
+        return samples
+    }
+
     @Test func diskFullErrorsAreRecognized() {
         #expect(RecordingError.diskFull.isDiskFull)
         #expect(CocoaError(.fileWriteOutOfSpace).isDiskFull)
@@ -202,5 +264,27 @@ struct WarmingUpVoiceActivityDetector: VoiceActivityDetector {
         }
 
         func state() async -> [Float]? { [Float(seen)] }
+    }
+}
+
+/// A detector whose every answer depends on all it heard before, and on how the audio is cut into
+/// frames, like Silero.
+struct RememberingVoiceActivityDetector: VoiceActivityDetector {
+    func makeStream() async -> any VadStream { Stream(memory: 0) }
+    func makeStream(restoring state: [Float]) async -> any VadStream { Stream(memory: state[0]) }
+
+    actor Stream: VadStream {
+        var memory: Float
+        init(memory: Float) { self.memory = memory }
+
+        func probabilities(_ frames: [[Float]]) async throws -> [Float] {
+            frames.map { frame in
+                let energy = frame.reduce(0) { $0 + $1 * $1 } / Float(max(frame.count, 1))
+                memory = 0.4 * memory + 0.6 * min(energy.squareRoot() * 2.5, 1)
+                return memory
+            }
+        }
+
+        func state() async -> [Float]? { [memory] }
     }
 }

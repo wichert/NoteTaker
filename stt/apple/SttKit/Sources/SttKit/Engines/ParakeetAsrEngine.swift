@@ -1,3 +1,4 @@
+import CoreML
 import FluidAudio
 import Foundation
 
@@ -20,13 +21,17 @@ public actor ParakeetAsrEngine: AsrEngine {
     /// Downloads the models on first use and loads them.
     /// - Parameter modelsDirectory: the repo folder (`…/Models/parakeet-tdt-0.6b-v3-coreml`); FluidAudio
     ///   resolves it against its parent.
+    /// - Parameter encoderComputeUnits: where the encoder runs; nil is FluidAudio's default, the
+    ///   Neural Engine (`.cpuAndGPU` only for measurements, see ``SpeechModels/encoderComputeUnits``).
     public static func load(
-        modelsDirectory: URL, progress: ProgressHandler? = nil
+        modelsDirectory: URL, encoderComputeUnits: MLComputeUnits? = nil, progress: ProgressHandler? = nil
     ) async throws -> ParakeetAsrEngine {
         // What `AsrModels.downloadAndLoad` does, keeping the folder: the word-list scorer reads the
         // joint's weights from it.
-        let folder = try await AsrModels.download(to: modelsDirectory, version: .v3, progressHandler: progress)
-        let models = try await AsrModels.load(from: folder, version: .v3, progressHandler: progress)
+        let folder = try await AsrModels.download(
+            to: modelsDirectory, version: .v3, encoderComputeUnits: encoderComputeUnits, progressHandler: progress)
+        let models = try await AsrModels.load(
+            from: folder, version: .v3, encoderComputeUnits: encoderComputeUnits, progressHandler: progress)
         let asr = AsrManager(config: .default)
         try await asr.loadModels(models)
         let engine = ParakeetAsrEngine(

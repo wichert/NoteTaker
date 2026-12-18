@@ -40,8 +40,8 @@ struct NoteTakerApp: App {
             if phase == .active { model.refreshRecordingStatus() }
         }
         // The screen stays on while the models download (mockup 4c), whichever window shows it.
-        .onChange(of: model.setup.isDownloading, initial: true) { _, downloading in
-            UIApplication.shared.isIdleTimerDisabled = downloading
+        .onChange(of: model.keepsScreenOn, initial: true) { _, on in
+            UIApplication.shared.isIdleTimerDisabled = on
         }
     }
 }

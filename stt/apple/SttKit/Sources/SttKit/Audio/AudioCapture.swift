@@ -21,33 +21,44 @@ extension MicrophoneCapture: AudioCapture {}
 /// Plays samples as if they came from a microphone, in 100 ms chunks at `speed` times real time
 /// (`.infinity`: as fast as they are taken). Afterwards it stays open, silent, until stopped.
 public final class FakeAudioCapture: AudioCapture, @unchecked Sendable {
-    private let samples: [Float]
+    private let audio: any AudioSource
     private let speed: Double
     private let lock = NSLock()
     private var paused = false
     private var task: Task<Void, Never>?
     private var continuation: AsyncThrowingStream<[Float], Error>.Continuation?
 
-    public init(samples: [Float], speed: Double = .infinity) {
-        self.samples = samples
+    public convenience init(samples: [Float], speed: Double = .infinity) {
+        self.init(audio: InMemoryAudio(samples), speed: speed)
+    }
+
+    /// `audio` is read chunk by chunk: a file (``RawAudioFile``) takes no memory.
+    public init(audio: any AudioSource, speed: Double = .infinity) {
+        self.audio = audio
         self.speed = speed
     }
 
     public func start() throws -> AsyncThrowingStream<[Float], Error> {
         let (stream, continuation) = AsyncThrowingStream<[Float], Error>.makeStream()
-        let samples = samples, speed = speed
+        let audio = audio, speed = speed
         let task = Task { [weak self] in
             let clock = ContinuousClock()
             var next = clock.now
             var i = 0
-            while i < samples.count, !Task.isCancelled {
+            let count = audio.sampleCount
+            while i < count, !Task.isCancelled {
                 if self?.isPaused == true {
                     try? await Task.sleep(for: .milliseconds(20))
                     next = clock.now
                     continue
                 }
-                let end = min(i + 1_600, samples.count)
-                continuation.yield(Array(samples[i..<end]))
+                let end = min(i + 1_600, count)
+                do {
+                    continuation.yield(try audio.read(i..<end))
+                } catch {
+                    continuation.finish(throwing: error)
+                    return
+                }
                 i = end
                 if speed.isFinite {
                     next = next.advanced(by: .milliseconds(100) / speed)

@@ -341,6 +341,40 @@ eval/crash/full-runs.sh                                # recordings on a small d
 
 The results, and what they mean for a base M1 with 8 GB, are in `docs/release/base-m1.md` and `docs/release/crash-safety.md`.
 
+## On an iPhone or iPad (ADR 0011)
+
+The iOS app measures itself, in Debug builds only. The scripts run it on the connected device, or with `--simulator` on a simulator, whose numbers are the Mac's, not a phone's. `docs/release/base-iphone.md` has the launch arguments, how to get a phone ready, the results and what is done by hand.
+
+```bash
+make ios-device                                                   # a Debug build with the optimizer, on the connected iPhone
+eval/ios/measure.sh import --audio fleurs-hour --copy-models      # the FLEURS hour; --copy-models the first time
+eval/ios/measure.sh import --audio fleurs-hour --units gpu        # the encoder on the GPU
+eval/ios/measure.sh live --audio conversation-60m                 # recorded at real time, then Stop
+eval/ios/pull.sh latest                                           # a recording made by hand with -Measure YES
+eval/crash/ios-kill-runs.sh                                       # kills while recording and finishing
+eval/ios/measure.sh --simulator import --audio conversation-10m --install
+```
+
+**`measure.sh import|live`** copies the audio to the app, launches it, waits for the report, and prints the summary and the WER.
+
+| Option | |
+|---|---|
+| `--audio` | `conversation-60m` (default), `conversation-10m`, `fleurs-hour`, or a file |
+| `--reference REF.json` | the text of a file; without it `FILE.json` next to it, if there is one |
+| `--units ane\|gpu` | what the encoder runs on (default `ane`) |
+| `--speed X` | `live` only: X × real time |
+| `--mode default\|measurement` | the audio session's mode. No effect on a file played as the microphone: compare the modes by hand |
+| `--copy-models` | copies this Mac's speech models into the app |
+| `--install` | builds and installs a Debug build first |
+| `--force` | goes on when the app on the device is busy with a recording of its own, which is then cut off |
+| `--library NAME`, `--timeout S`, `--results DIR` | the library used in the app's Documents, the time allowed, where the report goes |
+
+- **Reports** go to `eval/results/ios/` (a device) or `build/ios-measure/results/` (the simulator). `python3 eval/wer.py REPORT.json` scores one, and `python3 eval/ios/summary.py --report REPORT.json` prints its summary.
+- **`pull.sh [ID|latest|list]`** copies a recording to `build/ios-pull/<ID>/` and prints its `measurements.jsonl` as a table row (an earlier copy is replaced only once the new file has arrived): battery per hour, thermal state, time in the background, memory, backlog. `--no-audio` leaves out `audio-16k.f32` (230 MB an hour); `--library NAME` reads another library than the app's own.
+- **The app is ended** when a script is done or fails.
+- **`ios-kill-runs.sh`** exits 1 if the killed recording's text is not identical to the reference, or if a kill didn't land where it was meant to. Each run has its own folder in `build/crash-runs-ios/`. On the simulator it also does the full-disk run (`--no-full-disk` leaves it out). Its results are in `docs/release/crash-safety.md`.
+- **`apple-eval join`** makes the FLEURS hour, as `concat` joins it, without transcribing: `$E join --tsv T --audio-dir D --out O.wav --ref REF.json`. `measure.sh` runs it once, into `build/ios-measure/`.
+
 ## Meetings (ADR 0009)
 
 `apple-eval live --echo MS,DB` "records" a meeting heard through the Mac's speakers: the audio as the Mac plays it, mixed through `AudioMixer` with the microphone hearing it again MS later and DB quieter (default 40 ms, −12 dB). Compare its WER with a plain run (headphones).
