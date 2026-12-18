@@ -21,7 +21,7 @@ test-apple: apple-core ## Swift package tests
 
 test-apple-ios: apple-core ## Swift package tests on an iOS simulator (IOS_SIMULATOR=<udid> to pick one)
 	./scripts/ios-test.sh stt/apple/SttKit SttKit
-	./scripts/ios-test.sh apps/apple/Packages/NoteTakerUI NoteTakerUI
+	./scripts/ios-test.sh apps/apple/Packages/NoteTakerUI NoteTakerUI-Package
 
 app-test: apple-core   ## macOS app tests (hosted)
 	xcodebuild test -project apps/apple/NoteTaker.xcodeproj -scheme NoteTaker-macOS \

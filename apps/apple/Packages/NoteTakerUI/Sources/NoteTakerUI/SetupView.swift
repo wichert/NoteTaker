@@ -1,9 +1,22 @@
 import SttKit
 import SwiftUI
+#if os(iOS)
+import Network
+import UIKit
+#endif
 
 /// First launch: download speech recognition once (mockup 5).
 struct SetupView: View {
     let model: AppModel
+    #if os(iOS)
+    /// Made once, in `.task`: a `@State` default would make (and start) one for every new value
+    /// of the view.
+    @State private var network: NetworkWatch?
+    @State private var askCellular = false
+    @State private var askLimited = false
+    @State private var waitingForWifi = false
+    @Environment(\.scenePhase) private var phase
+    #endif
 
     var body: some View {
         VStack(spacing: 10) {
@@ -21,6 +34,96 @@ struct SetupView: View {
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #if os(iOS)
+        // Mockups 4b and 4c: ask before mobile data, and keep the screen on while it downloads.
+        .task { if network == nil { network = NetworkWatch() } }
+        .alert(Text("Geen wifi", bundle: .module), isPresented: $askCellular) {
+            Button {
+                // Wifi may have come while this was asked.
+                if network?.kind == .wifi { model.downloadModels() } else { waitingForWifi = true }
+            } label: { Text("Wachten op wifi", bundle: .module) }
+                .keyboardShortcut(.defaultAction)
+            Button { model.downloadModels() } label: { Text("Toch downloaden", bundle: .module) }
+        } message: {
+            Text("Downloaden via mobiele data kost ongeveer 0,5 GB van je bundel.", bundle: .module)
+        }
+        // On wifi that saves data (Low Data Mode, or a phone's hotspot): waiting for wifi won't
+        // help there.
+        .alert(Text("Dit netwerk beperkt dataverbruik", bundle: .module), isPresented: $askLimited) {
+            Button(role: .cancel) {} label: { Text("Later", bundle: .module) }
+            Button { model.downloadModels() } label: { Text("Toch downloaden", bundle: .module) }
+        } message: {
+            Text("Downloaden kost ongeveer 0,5 GB. Is dit de hotspot van een telefoon, dan gaat dat van die bundel af.", bundle: .module)
+        }
+        .onChange(of: network?.kind) {
+            startIfWaiting()
+            restartAfterLeaving()
+        }
+        .onChange(of: phase) { _, phase in
+            if phase == .background, isDownloading { model.downloadLeftBehind = true }
+        }
+        // A moment after the return, or after a failure: the network seen before leaving may not be
+        // the network now (its update may come after the failure). Cancelled when the app leaves
+        // again or the screen goes, so it only acts in front.
+        .task(id: RestartCheck(phase: phase, failed: failed)) {
+            guard phase == .active else { return }
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            startIfWaiting()
+            restartAfterLeaving()
+        }
+        .onChange(of: model.setup) { _, setup in
+            if setup == .ready { model.downloadLeftBehind = false }
+        }
+        #endif
+    }
+
+    private var isDownloading: Bool { model.setup.isDownloading }
+
+    #if os(iOS)
+    private var failed: Bool {
+        if case .failed = model.setup { return true }
+        return false
+    }
+
+    private struct RestartCheck: Equatable {
+        let phase: ScenePhase
+        let failed: Bool
+    }
+    #endif
+
+    #if os(iOS)
+    /// "Wachten op wifi" was chosen and there is wifi now, with the app in front.
+    private func startIfWaiting() {
+        guard waitingForWifi, phase == .active, let kind = network?.kind, kind != .mobile else { return }
+        waitingForWifi = false
+        // Wifi that saves data: ask again, waiting won't help there.
+        model.downloadLeftBehind = false
+        if kind == .wifi { model.downloadModels() } else { askLimited = true }
+    }
+
+    /// The download that went on when the app went away has failed: start it again, once, with
+    /// the app in front and the network known (no network: wait for one, then ask as the button
+    /// does).
+    private func restartAfterLeaving() {
+        guard model.downloadLeftBehind, phase == .active, case .failed = model.setup, network?.kind != nil
+        else { return }
+        model.downloadLeftBehind = false
+        download()
+    }
+    #endif
+
+    private func download() {
+        #if os(iOS)
+        // Started (or asked about) now: a restart pending from before is done with.
+        model.downloadLeftBehind = false
+        switch network?.kind {
+        case .mobile: askCellular = true; return
+        case .limited: askLimited = true; return
+        default: break
+        }
+        #endif
+        model.downloadModels()
     }
 
     @ViewBuilder private var content: some View {
@@ -34,26 +137,48 @@ struct SetupView: View {
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
+                #if os(iOS)
+                Text("Laat Notulist open tot het klaar is. Het scherm blijft zolang aan.", bundle: .module)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 12)
+                #endif
             }
         case .failed(let message):
             VStack(spacing: 10) {
                 Label(message, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.secondary)
-                Button { model.downloadModels() } label: { Text("Opnieuw proberen", bundle: .module) }
+                Button { download() } label: { Text("Opnieuw proberen", bundle: .module) }
                     .buttonStyle(.borderedProminent)
             }
         default:
             VStack(spacing: 8) {
-                Button { model.downloadModels() } label: {
+                Button { download() } label: {
                     Text("Spraakherkenning downloaden", bundle: .module).padding(.horizontal, 8)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                Text("Ongeveer 0,5 GB", bundle: .module)
+                size
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
+    }
+
+    /// Always the size; on an iPhone also whether it goes through wifi (mockups 4a, 4b).
+    @ViewBuilder private var size: some View {
+        #if os(iOS)
+        if waitingForWifi {
+            Text("Ongeveer 0,5 GB · begint zodra er wifi is", bundle: .module)
+        } else if network?.kind == .wifi {
+            Text("Ongeveer 0,5 GB · via wifi", bundle: .module)
+        } else {
+            Text("Ongeveer 0,5 GB", bundle: .module)
+        }
+        #else
+        Text("Ongeveer 0,5 GB", bundle: .module)
+        #endif
     }
 
     private func status(_ p: SpeechModels.Progress, started: Date, now: Date) -> String {
@@ -72,6 +197,42 @@ struct SetupView: View {
         return String(localized: "Spraakherkenning downloaden · nog ongeveer \(minutes) min", bundle: .module)
     }
 }
+
+#if os(iOS)
+/// Whether the download would go through wifi or through mobile data.
+@MainActor @Observable
+final class NetworkWatch {
+    enum Kind: Equatable {
+        /// Wifi that doesn't count data.
+        case wifi
+        /// Mobile data (or another costly connection that isn't wifi): ask, or wait for wifi.
+        case mobile
+        /// Wifi that saves data: Low Data Mode, or a phone's hotspot. Ask; waiting won't help.
+        case limited
+    }
+
+    /// Nil: no connection (the download says so itself).
+    private(set) var kind: Kind?
+    @ObservationIgnored private let monitor = NWPathMonitor()
+
+    init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            let kind: Kind? = if path.status != .satisfied {
+                nil
+            } else if path.usesInterfaceType(.wifi) {
+                path.isExpensive || path.isConstrained ? .limited : .wifi
+            } else {
+                path.isExpensive || path.isConstrained ? .mobile : .wifi // wired, as good as wifi
+            }
+            // The queue is .main.
+            MainActor.assumeIsolated { self?.kind = kind }
+        }
+        monitor.start(queue: .main)
+    }
+
+    isolated deinit { monitor.cancel() }
+}
+#endif
 
 #Preview {
     SetupView(model: AppModel(store: RecordingStore(), models: .fake))

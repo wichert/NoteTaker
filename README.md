@@ -8,7 +8,7 @@ This monorepo holds the speech-to-text library and the apps built on it. The **m
 |---|---|
 | `stt/core/` | The STT core in Rust: a sans-IO pipeline that runs unchanged on every platform (Cargo workspace). |
 | `stt/apple/SttKit/` | Swift package for macOS and iOS: Rust core bindings, engines (Parakeet on Core ML via FluidAudio), session host. |
-| `apps/apple/` | `NoteTaker.xcodeproj` (`NoteTaker-macOS`, and `NoteTaker-iOS` for iPhone and iPad) and the shared SwiftUI package `NoteTakerUI`. |
+| `apps/apple/` | `NoteTaker.xcodeproj` (`NoteTaker-macOS`, and `NoteTaker-iOS` for iPhone and iPad with its Live Activity extension `NoteTaker-iOSActivity`) and the shared SwiftUI package `NoteTakerUI` (with `RecordingActivity`, the Live Activity's library). |
 | `eval/` | Accuracy and speed evaluation: WER scorer, FLEURS fetch script, our recordings (local only). |
 | `docs/` | Research and design, spike report, ADRs, UI mockups. |
 | `research/spike/` | The original spike (code and results), for reference. |

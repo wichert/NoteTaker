@@ -16,6 +16,17 @@ struct RecordingView: View {
             controls
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
+            if !active.isStopping, let pause = active.pause, pause.byTheSystem { interruptionNote(pause) }
+            #if os(iOS)
+            if active.isStopping {
+                Text("Je kunt Notulist gerust verlaten; het afronden gaat door.", bundle: .module)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 10)
+            }
+            #endif
             Divider()
             wordsRow
             if active.isMeeting { meetingNote }
@@ -144,6 +155,35 @@ struct RecordingView: View {
             NSWorkspace.shared.open(url)
         }
         #endif
+    }
+
+    /// Paused by the system (mockup 2b): a call, or another app that took the microphone.
+    private func interruptionNote(_ pause: ActiveRecording.Pause) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: pause == .call ? "phone.fill" : "mic.slash.fill")
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                if pause == .call {
+                    Text("Gepauzeerd tijdens een gesprek", bundle: .module).fontWeight(.medium)
+                    Text("Wat al is opgenomen, is bewaard. Neem verder op als het gesprek voorbij is.", bundle: .module)
+                        .foregroundStyle(.secondary)
+                } else if pause == .unavailable {
+                    Text("Gepauzeerd: de microfoon is even niet beschikbaar", bundle: .module).fontWeight(.medium)
+                    Text("Wat al is opgenomen, is bewaard.", bundle: .module)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Gepauzeerd: een andere app had de microfoon nodig", bundle: .module).fontWeight(.medium)
+                    Text("Wat al is opgenomen, is bewaard.", bundle: .module)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.callout)
+        .padding(12)
+        .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 20)
+        .padding(.bottom, 12)
     }
 
     private var controls: some View {

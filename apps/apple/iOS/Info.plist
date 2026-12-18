@@ -22,6 +22,24 @@
 	</array>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
+	<!-- A tap on the recording's Live Activity: notetaker://recording/<id> (RecordingLink). -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>biz.simplon.notetaker.recording</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>notetaker</string>
+			</array>
+		</dict>
+	</array>
+	<!-- Finishing a recording or an import in the background (ADR 0011): one
+	     BGContinuedProcessingTask per job, as ContinuedProcessing.prefix + ".<uuid>". -->
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>biz.simplon.notetaker.finish.*</string>
+	</array>
 	<!-- Recording goes on with the screen locked (ADR 0011). -->
 	<key>UIBackgroundModes</key>
 	<array>
