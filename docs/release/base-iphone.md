@@ -62,7 +62,7 @@ Then close the app on the phone: it has that empty library open.
 ```bash
 # Import: the FLEURS hour, on the Neural Engine and on the GPU
 eval/ios/measure.sh import --audio fleurs-hour --units ane --copy-models   # --copy-models: the first time
-eval/ios/measure.sh import --audio fleurs-hour --units gpu
+eval/ios/measure.sh import --audio fleurs-hour --units gpu                 # ends the app (The GPU, below)
 
 # An hour recorded at real time, from a file
 eval/ios/measure.sh live --audio conversation-60m
@@ -100,16 +100,21 @@ On an iPhone 17 Pro (12 GB of memory) with iOS 27.3, 18 December 2026. Files onl
 
 - The three hours are `conversation-60m` three times over.
 - **A second run of the FLEURS hour,** on a phone already warm ("fair"), took 57.7 s (66.7×), with the same text and a peak of 1,174 MB.
-- **Loading the models** took 16.3 s and 15.0 s the first time after an install, and 11.7 s, 9.6 s and 3.8 s with the encoder on the GPU. Otherwise 0.3 to 0.5 s.
+- **Loading the models** took 13.8 to 16.3 s the first time after an install, and 11.7 s, 9.6 s and 3.8 s with the encoder on the GPU. Otherwise 0.3 to 0.5 s.
 - **Most of the memory is for telling speakers apart.** It drops to about 630 MB once that is done, and grows with the length: the peak is 270 MB higher for three hours than for one.
 
 To compare: `apple-eval concat` transcribes the FLEURS hour on an M1 Max at 59.6× real time, with 7.86% WER (`eval/README.md`).
 
 ### The GPU
 
-**Not measured yet: the import failed, three times out of three.** With the encoder on the GPU, the app couldn't open its own converted sound: `ENOMEM`, for 38 MB as for 246 MB, while it used less than 300 MB of memory. It wasn't memory that ran out, but room in the app's address space. The app mapped the whole file into it at once.
+**Speech recognition doesn't run on the GPU in this app: six imports out of six failed**, of 10 and of 64 minutes. On the Neural Engine every import worked.
 
-The app now reads that file piece by piece (`RawAudioFile`), as it always read a recording's. That also takes away a limit on the length of an import on the Neural Engine, on phones that give an app less room. Whether an import on the GPU works now, and is worth it, still has to be measured. Until then the app uses the Neural Engine only (ADR 0011).
+- **The first three** couldn't open the app's own converted sound: `ENOMEM`, for 38 MB as for 246 MB, while the app used less than 300 MB. The app mapped that file into memory whole. It now reads it piece by piece (`RawAudioFile`), as it always read a recording's.
+- **The other three, with that change,** got as far as transcribing, and then the app was ended (`SIGABRT`). Twice Metal couldn't get a heap for the model (`MPSGraph`, `createMemrefHeap`); once the Rust core couldn't get memory.
+
+So with the model on the GPU there is hardly any memory, or room in the app's address space, left to hand out. We didn't find out which, or whether an entitlement for more (`com.apple.developer.kernel.extended-virtual-addressing`) would help. It isn't worth it: the Neural Engine does an hour in 50 s, uses less power, and works in the background. The app uses only that (ADR 0011).
+
+Reading piece by piece costs nothing on the Neural Engine: the FLEURS hour took 50.6 s (76.1×) after the change, with the same text and a peak of 1,174 MB.
 
 ### Recording an hour from a file, at real time
 
@@ -160,7 +165,7 @@ Launch with `-Measure YES` (above), and copy each recording back with `eval/ios/
    - the system accepts the background task and shows its progress ("Opname afronden"). If not, `processing` may be needed in `UIBackgroundModes`;
    - whether that progress is on the Lock Screen next to our Live Activity. If so, ours ends at Stop instead (ADR 0011);
    - "De opname is klaar" comes by itself.
-5. **Three shared files with the phone locked.** Share three sound files with Notulist, then lock the phone. All three are done without opening the app again.
+5. **Three shared files with the phone locked.** Share three sound files with Notulist, then lock the phone. All three are done without opening the app again. Use long ones, and look in the phone's crash logs for `Note Taker.cpu_resource`: iOS notes an app that uses more than half a processor core for three minutes. With the app in front it did nothing about it (seen once, in a recording at 20× speed). Whether it ends the app in the background isn't known.
 6. **A second background task while one runs.** In the same test: whether the system takes the second file's request, with the app in front and in the background. If it refuses, the running task is renamed and goes on with the next file.
 7. **Audio session mode.** Record the same ten minutes twice, with `-AudioSessionMode default` and `-AudioSessionMode measurement` after `-Measure YES`. `measure.sh --mode` doesn't answer this: it plays a file, not the microphone. Score each with the WER commands below, and fill in the table.
 8. **Memory.** If the system ends the app during a run, `measure.sh` says "the app ended without a report"; the phone's crash logs say why. Only if an hour's recording or import runs out of memory does the app ask for more (`com.apple.developer.kernel.increased-memory-limit`). Judge this on the phone with the least memory.
