@@ -91,7 +91,7 @@ The core is sans-IO (ADR 0001), so none of this reaches it: it is all host work 
   - An app in the background may use the Neural Engine, but not the GPU.
   - FluidAudio's Parakeet encoder and Silero VAD already default to `.cpuAndNeuralEngine` (its preprocessor runs on the CPU). `ParakeetScorer` runs the decoder and joint with Accelerate on the CPU, from the compiled models' weights, and otherwise uses the ASR models as loaded.
   - **The gap:** FluidAudio's diarizer models default to `.all`, which may pick the GPU, so the final `RunDiarization` could fail or slow down in the background. `FluidSpeakerEngine` pins them to `.cpuAndNeuralEngine` on iOS.
-- **The GPU never runs during a recording.** Whether it is worth using for an import in the foreground (faster, for more battery) is decided by measurements only, and an import falls back to the Neural Engine when the app goes to the background.
+- **The GPU isn't used for an import either.** An import in the foreground might have been faster on it, for more battery, so that was measured: on an iPhone 17 Pro every import on the GPU failed (`docs/release/base-iphone.md`, "The GPU"), and the Neural Engine does an hour in 50 s.
 
 ### The recording on the Lock Screen and in the Dynamic Island
 - **A Live Activity** shows a running recording while the phone is locked or another app is in front (mockups 2e–2h in `docs/design/mockups-ios.html`). A recorder that is put away needs a way to see that it still runs, and to pause or stop it without unlocking.
@@ -138,11 +138,11 @@ The core is sans-IO (ADR 0001), so none of this reaches it: it is all host work 
 - **an hour's import** takes 50 s (77× real time) on the Neural Engine, with the Mac's accuracy (7.87% WER), and peaks at 1.2 GB of memory; three hours take 199 s and peak at 1.4 GB;
 - **an hour's recording** at real time never ran more than 0.4 s behind, and stayed at 600 to 650 MB; it was ready 76 s after Stop, with a peak of 1.1 GB;
 - **killed** five times, during a recording and while finishing it: the text is identical;
-- **the GPU** can't be judged yet: the import failed there for lack of address space, and the fix has not run on a phone yet. The Neural Engine stays the only one used.
+- **the GPU** is out: with speech recognition on it, all six imports failed for lack of memory or address space, three of them ending the app.
 
-Still to measure before TestFlight, and the first two also on an A17 Pro or A18 iPhone:
-- speed and peak memory of importing the FLEURS-nl hour on the GPU, and on an older phone on the Neural Engine;
-- a one-hour live recording with the screen locked: battery, thermal state, peak memory, and WER against the Mac on the same audio, in both audio session modes;
+Still to measure before TestFlight:
+- speed and peak memory of importing the FLEURS-nl hour on an older phone (an A17 Pro or A18 iPhone);
+- a one-hour live recording with the screen locked, on the older phone too: battery, thermal state, peak memory, and WER against the Mac on the same audio, in both audio session modes;
 - the crash tests of `docs/release/crash-safety.md` that are left: a call during a recording, a full disk;
 - the `BGContinuedProcessingTask`: that it is accepted with only `audio` in `UIBackgroundModes` (otherwise `processing` is added), its progress on the Lock Screen, and a queue of three shared files with the phone locked;
 - the Live Activity: Pause, Stop and "Verder opnemen" from the Lock Screen after a call, with the app in the background; and whether the system shows the `BGContinuedProcessingTask`'s progress next to it.
