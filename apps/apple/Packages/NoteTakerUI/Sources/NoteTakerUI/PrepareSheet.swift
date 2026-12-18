@@ -12,6 +12,10 @@ struct PrepareSheet: View {
     @State private var open: Set<String> = []
     @State private var showsContextWords = false
     @State private var dropTargeted = false
+    #if os(iOS)
+    /// A compact width (an iPhone, the iPad's form sheet) gets a list (mockups-ios 1d and 6).
+    @Environment(\.libraryLayout) private var layout
+    #endif
 
     private var target: AppModel.WordTarget { request.target }
 
@@ -32,6 +36,25 @@ struct PrepareSheet: View {
     }
 
     var body: some View {
+        #if os(iOS)
+        Group {
+            if layout == .stack {
+                list
+            } else {
+                // A sheet may be lower than the Mac's.
+                ScrollView { form }
+            }
+        }
+        // A draft closes only through Annuleren or Opnemen, as on the Mac: pulling the sheet down
+        // would lose its words and documents without asking.
+        .interactiveDismissDisabled(draft != nil)
+        #else
+        form
+        #endif
+    }
+
+    /// The Mac's sheet (mockup 7); the iPad's in a regular width.
+    private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
             title.font(.title3.weight(.semibold))
             contextRow
@@ -52,7 +75,11 @@ struct PrepareSheet: View {
             }
         }
         .padding(20)
+        #if os(macOS)
         .frame(width: 580)
+        #else
+        .frame(maxWidth: .infinity)
+        #endif
         .dropDestination(for: URL.self) { urls, _ in
             // Links are not taken: a document is read on this Mac.
             let files = urls.filter(\.isFileURL)
@@ -63,7 +90,7 @@ struct PrepareSheet: View {
         .modifier(DocumentImporter(model: model))
     }
 
-    @ViewBuilder private var title: some View {
+    private var title: Text {
         switch draft?.kind {
         case .record: Text("Opname voorbereiden", bundle: .module)
         case .meeting: Text("Vergadering voorbereiden", bundle: .module)
@@ -106,6 +133,165 @@ struct PrepareSheet: View {
             model.moveRecording(recording.id, to: id, undo: undo)
         }
     }
+
+    #if os(iOS)
+    // MARK: The list (iOS, compact)
+
+    /// The sheet from below (mockups-ios 1d): the context, the words in the list of 6a, the
+    /// documents, with the buttons at the top. A word opens its own screen in the sheet.
+    private var list: some View {
+        NavigationStack {
+            List {
+                if let context {
+                    Section {
+                        Picker(selection: Binding(get: { context.id }, set: setContext)) {
+                            ForEach(model.sidebarContexts) { c in Text(verbatim: c.name).tag(c.id) }
+                        } label: {
+                            Label { Text("Context", bundle: .module) } icon: { Image(systemName: "folder") }
+                        }
+                        .pickerStyle(.menu)
+                        LabeledContent {
+                            // A recording keeps the language it was made in; a new one gets its
+                            // context's.
+                            switch recording?.spokenLanguage ?? context.language {
+                            case .nl: Text("Nederlands", bundle: .module)
+                            case .en: Text("Engels", bundle: .module)
+                            }
+                        } label: {
+                            Label { Text("Taal", bundle: .module) } icon: { Image(systemName: "character.bubble") }
+                        }
+                    }
+                }
+                WordList(
+                    model: model, target: target, showsOrigin: true, title: Text("Woorden van deze opname", bundle: .module)
+                ) { SheetWord(id: $0) }
+                Section {
+                    ForEach(model.documentNames(of: target), id: \.name) { item in
+                        documentRows(item.name, count: item.count)
+                    }
+                    // Files in Files; dragging one here works on an iPad.
+                    Button { model.addDocumentsRequest = target } label: {
+                        Label { Text("Stukken toevoegen…", bundle: .module) } icon: { Image(systemName: "doc.badge.plus") }
+                    }
+                } header: {
+                    Text("Stukken", bundle: .module)
+                } footer: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label { Text("Alleen de woorden worden bewaard. De stukken blijven waar ze staan.", bundle: .module) } icon: {
+                            Image(systemName: "lock")
+                        }
+                        if recording != nil { Text(wordsNote) }
+                    }
+                }
+                if let context, !context.terms.isEmpty {
+                    Section {
+                        DisclosureGroup(isExpanded: $showsContextWords) {
+                            Text(verbatim: context.terms.map(\.text).joined(separator: ", "))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        } label: {
+                            Label {
+                                Text("Ook gebruikt: \(context.terms.count) woorden van de woordenlijst van \(context.name).", bundle: .module)
+                            } icon: {
+                                Image(systemName: "book")
+                            }
+                        }
+                    }
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { listButtons }
+            .navigationDestination(for: SheetWord.self) { word in
+                WordEditor(model: model, target: target, termId: word.id)
+            }
+            .dropDestination(for: URL.self) { urls, _ in
+                let files = urls.filter(\.isFileURL)
+                model.addDocuments(files, to: target)
+                return !files.isEmpty
+            }
+        }
+        // Only what can be pulled down shows the handle.
+        .presentationDragIndicator(draft == nil ? .visible : .hidden)
+        .modifier(DocumentImporter(model: model))
+    }
+
+    @ToolbarContentBuilder private var listButtons: some ToolbarContent {
+        if let draft {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(role: .cancel) { model.cancelPrepared() } label: { Text("Annuleren", bundle: .module) }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button { Task { await model.startPrepared() } } label: {
+                    switch draft.kind {
+                    case .record: Text("Opnemen", bundle: .module)
+                    case .meeting: Text("Vergadering opnemen", bundle: .module)
+                    case .importing: Text("Importeren", bundle: .module)
+                    }
+                }
+                .disabled(!isImport(draft) && !model.canRecord)
+            }
+        } else {
+            ToolbarItem(placement: .confirmationAction) {
+                Button { model.prepare = nil } label: { Text("Klaar", bundle: .module) }
+            }
+        }
+    }
+
+    /// A document's row, and while it is open the words found in it, each with a switch.
+    @ViewBuilder private func documentRows(_ name: String, count: Int) -> some View {
+        let entry = model.document(named: name, for: target)
+        let isOpen = open.contains(name) && !(entry?.found.isEmpty ?? true)
+        HStack(spacing: 10) {
+            Image(systemName: Self.icon(for: name))
+                .foregroundStyle(.secondary)
+                .frame(width: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                status(entry, name: name, count: count)
+            }
+            Spacer(minLength: 8)
+            if let entry, !entry.found.isEmpty {
+                Button {
+                    if isOpen { open.remove(name) } else { open.insert(name) }
+                } label: {
+                    if isOpen { Text("Verbergen", bundle: .module) } else { Text("Bekijken", bundle: .module) }
+                }
+                .buttonStyle(.borderless)
+            }
+            Button { model.removeDocument(named: name, from: target, undo: undo) } label: {
+                Image(systemName: "xmark")
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel(Text("Stuk verwijderen", bundle: .module))
+        }
+        if isOpen, let entry {
+            ForEach(entry.found) { term in
+                let listing = model.contextListing(term.text, in: entry)
+                Toggle(isOn: Binding(
+                    get: { model.isIncluded(term.text, in: entry) },
+                    set: { model.setWord(term.text, included: $0, in: entry.id) }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: term.text).lineLimit(1)
+                        // On the context's list already: used from there, not taken off here.
+                        if let listing {
+                            Text("staat in de woordenlijst van \(listing.name)", bundle: .module)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .disabled(listing != nil)
+                .padding(.leading, 32)
+            }
+        }
+    }
+    #endif
 
     // MARK: Documents
 
@@ -315,3 +501,10 @@ struct DocumentImporter: ViewModifier {
         }
     }
 }
+
+#if os(iOS)
+/// A word of the sheet's list, as its screen is pushed in the sheet.
+private struct SheetWord: Hashable {
+    let id: UUID
+}
+#endif
