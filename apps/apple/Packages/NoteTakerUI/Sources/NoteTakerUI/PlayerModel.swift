@@ -1,4 +1,5 @@
 import AVFoundation
+import SttKit
 import Observation
 
 /// Plays a recording's original audio and reports the time for highlighting.
@@ -6,6 +7,8 @@ import Observation
 final class PlayerModel {
     private(set) var time: Double = 0
     private(set) var isPlaying = false
+    /// Playing has begun a use of the audio session, not yet ended.
+    private var holdsSession = false
     /// Whether playback has been started at least once (only then is a sentence highlighted).
     private(set) var hasStarted = false
     /// The snippet being listened to (a suggestion's words), until it ends or playback stops.
@@ -42,7 +45,7 @@ final class PlayerModel {
             forName: AVPlayerItem.didPlayToEndTimeNotification, object: player.currentItem, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.isPlaying = false
+                self?.stopped()
                 self?.endSnippet()
             }
         }
@@ -55,6 +58,7 @@ final class PlayerModel {
     }
 
     isolated deinit {
+        if holdsSession { AudioSession.shared.end(.playback) }
         if let observer { player.removeTimeObserver(observer) }
         if let snippetObserver { player.removeTimeObserver(snippetObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
@@ -63,14 +67,16 @@ final class PlayerModel {
     private func tick(_ seconds: Double) {
         guard seconds.isFinite else { return }
         time = seconds
-        isPlaying = player.timeControlStatus != .paused
+        // The player stopped by itself (a call, headphones taken out, the end): let go of the
+        // session too. Only `play()` starts it.
+        if isPlaying, player.timeControlStatus == .paused { stopped() }
     }
 
     func toggle() {
         endSnippet()
         if isPlaying {
             player.pause()
-            isPlaying = false
+            stopped()
         } else {
             if duration > 0 && time >= duration - 0.05 { move(to: 0) }
             play()
@@ -91,7 +97,7 @@ final class PlayerModel {
     func pause() {
         endSnippet()
         player.pause()
-        isPlaying = false
+        stopped()
     }
 
     /// Whether this snippet is being listened to.
@@ -135,7 +141,15 @@ final class PlayerModel {
 
     private func play() {
         hasStarted = true
+        // iOS: the app's audio session, through the loudspeaker (ADR 0011).
+        if !holdsSession { holdsSession = (try? AudioSession.shared.begin(.playback)) != nil }
         player.play()
         isPlaying = true
+    }
+
+    private func stopped() {
+        if holdsSession { AudioSession.shared.end(.playback) }
+        holdsSession = false
+        isPlaying = false
     }
 }

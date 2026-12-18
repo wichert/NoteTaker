@@ -477,15 +477,63 @@
     "Doorgaan": {
       "localizations": {
         "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Doorgaan"
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Verder opnemen"
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Verder opnemen"
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Doorgaan"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Verder opnemen"
+                }
+              }
+            }
           }
         },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Continue"
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Resume recording"
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Resume recording"
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Continue"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Resume recording"
+                }
+              }
+            }
           }
         }
       }
@@ -4440,6 +4488,310 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "Downloaden via mobiele data kost ongeveer 0,5 GB van je bundel.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloaden via mobiele data kost ongeveer 0,5 GB van je bundel."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading over mobile data uses about 0.5 GB of your data plan."
+          }
+        }
+      }
+    },
+    "Geen wifi": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geen wifi"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Wi-Fi"
+          }
+        }
+      }
+    },
+    "Geluidsbestand uitschrijven": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geluidsbestand uitschrijven"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcribing a sound file"
+          }
+        }
+      }
+    },
+    "Gepauzeerd tijdens een gesprek": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gepauzeerd tijdens een gesprek"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused during a call"
+          }
+        }
+      }
+    },
+    "Gepauzeerd: een andere app had de microfoon nodig": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gepauzeerd: een andere app had de microfoon nodig"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused: another app needed the microphone"
+          }
+        }
+      }
+    },
+    "Je kunt Notulist gerust verlaten; het afronden gaat door.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je kunt Notulist gerust verlaten; het afronden gaat door."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can leave Note Taker; finishing goes on."
+          }
+        }
+      }
+    },
+    "Laat Notulist open tot het klaar is. Het scherm blijft zolang aan.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laat Notulist open tot het klaar is. Het scherm blijft zolang aan."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Note Taker open until it is done. The screen stays on until then."
+          }
+        }
+      }
+    },
+    "Laatste woorden uitschrijven…": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laatste woorden uitschrijven…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcribing the last words…"
+          }
+        }
+      }
+    },
+    "Ongeveer 0,5 GB · begint zodra er wifi is": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ongeveer 0,5 GB · begint zodra er wifi is"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "About 0.5 GB · starts once there is Wi-Fi"
+          }
+        }
+      }
+    },
+    "Ongeveer 0,5 GB · via wifi": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ongeveer 0,5 GB · via wifi"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "About 0.5 GB · over Wi-Fi"
+          }
+        }
+      }
+    },
+    "Opname afronden": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opname afronden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finishing the recording"
+          }
+        }
+      }
+    },
+    "Toch downloaden": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toch downloaden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download anyway"
+          }
+        }
+      }
+    },
+    "Wachten op wifi": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wachten op wifi"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wait for Wi-Fi"
+          }
+        }
+      }
+    },
+    "Wat al is opgenomen, is bewaard.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wat al is opgenomen, is bewaard."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What was recorded so far is saved."
+          }
+        }
+      }
+    },
+    "Wat al is opgenomen, is bewaard. Neem verder op als het gesprek voorbij is.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wat al is opgenomen, is bewaard. Neem verder op als het gesprek voorbij is."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What was recorded so far is saved. Resume recording when the call is over."
+          }
+        }
+      }
+    },
+    "Gepauzeerd: de microfoon is even niet beschikbaar": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gepauzeerd: de microfoon is even niet beschikbaar"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused: the microphone isn't available right now"
+          }
+        }
+      }
+    },
+    "Later": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Later"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Later"
+          }
+        }
+      }
+    },
+    "Dit netwerk beperkt dataverbruik": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dit netwerk beperkt dataverbruik"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This network limits data use"
+          }
+        }
+      }
+    },
+    "Downloaden kost ongeveer 0,5 GB. Is dit de hotspot van een telefoon, dan gaat dat van die bundel af.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloaden kost ongeveer 0,5 GB. Is dit de hotspot van een telefoon, dan gaat dat van die bundel af."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading uses about 0.5 GB. If this is a phone's hotspot, it comes out of that phone's data plan."
           }
         }
       }

@@ -82,7 +82,7 @@ jobs:
       - name: SttKit tests on iOS
         run: ./scripts/ios-test.sh stt/apple/SttKit SttKit
       - name: NoteTakerUI tests on iOS
-        run: ./scripts/ios-test.sh apps/apple/Packages/NoteTakerUI NoteTakerUI
+        run: ./scripts/ios-test.sh apps/apple/Packages/NoteTakerUI NoteTakerUI-Package
       - name: iOS app tests
         run: >
           xcodebuild test -project apps/apple/NoteTaker.xcodeproj -scheme NoteTaker-iOS

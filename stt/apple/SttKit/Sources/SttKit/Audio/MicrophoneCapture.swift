@@ -15,7 +15,9 @@ public enum MicrophoneError: LocalizedError, Equatable {
 /// The default input device as 16 kHz mono chunks, whatever its own rate and channels.
 ///
 /// When the input changes during a recording (a headset is plugged in or AirPods connect), the
-/// capture follows the new device and the stream simply continues.
+/// capture follows the new device and the stream simply continues. On iOS it uses the app's
+/// ``AudioSession``; when the system takes the microphone (a call), it stands still like a pause
+/// until ``resume()``.
 public final class MicrophoneCapture: @unchecked Sendable {
     public enum Permission: Sendable { case granted, denied, undetermined }
 
@@ -35,7 +37,7 @@ public final class MicrophoneCapture: @unchecked Sendable {
     private struct State {
         var downsampler: Downsampler?
         var continuation: AsyncThrowingStream<[Float], Error>.Continuation?
-        var observer: NSObjectProtocol?
+        var observers: [NSObjectProtocol] = []
         var paused = false
     }
 
@@ -49,13 +51,36 @@ public final class MicrophoneCapture: @unchecked Sendable {
     public func start() throws -> AsyncThrowingStream<[Float], Error> {
         let (stream, continuation) = AsyncThrowingStream<[Float], Error>.makeStream(bufferingPolicy: .unbounded)
         state.withLockUnchecked { $0.continuation = continuation }
-        try installTap()
-        engine.prepare()
-        try engine.start()
-        let observer = NotificationCenter.default.addObserver(
+        // On iOS the input exists only once the session is active.
+        try AudioSession.shared.begin(.recording)
+        do {
+            try installTap()
+            engine.prepare()
+            try engine.start()
+        } catch {
+            state.withLockUnchecked { $0.continuation = nil }
+            AudioSession.shared.end(.recording)
+            throw error
+        }
+        // On the main queue, where pause, resume and stop are called (the app's model is on the
+        // main actor): one engine operation at a time. Handed over, so the engine's own thread
+        // doesn't wait for the main thread.
+        var observers = [NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
-        ) { [weak self] _ in self?.restart() }
-        state.withLockUnchecked { $0.observer = observer }
+        ) { [weak self] _ in DispatchQueue.main.async { self?.restart() } }]
+        #if os(iOS)
+        // The system took the session (a call): the engine has stopped. Stand still, so a
+        // configuration change meanwhile doesn't try to start it again.
+        observers.append(NotificationCenter.default.addObserver(
+            forName: AVAudioSession.didBecomeInactiveNotification, object: nil, queue: nil
+        ) { [weak self] note in
+            // At once, on the posting thread: a configuration change already handed to the main
+            // queue then finds it paused.
+            let context = note.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext
+            if context?.source == .system { self?.state.withLockUnchecked { $0.paused = true } }
+        })
+        #endif
+        state.withLockUnchecked { $0.observers = observers }
         continuation.onTermination = { [weak self] _ in self?.stop() }
         return stream
     }
@@ -69,21 +94,33 @@ public final class MicrophoneCapture: @unchecked Sendable {
 
     /// Takes audio again, from whatever the input device is now.
     public func resume() throws {
+        // After an interruption the session must be made active again.
+        try AudioSession.shared.reactivate()
+        // Not paused first: a configuration change right after the start must restart it.
         state.withLockUnchecked { $0.paused = false }
-        engine.inputNode.removeTap(onBus: 0)
-        try installTap()
-        engine.prepare()
-        try engine.start()
+        do {
+            engine.inputNode.removeTap(onBus: 0)
+            try installTap()
+            engine.prepare()
+            try engine.start()
+        } catch {
+            // Still paused, as the app shows it.
+            state.withLockUnchecked { $0.paused = true }
+            engine.stop()
+            engine.inputNode.removeTap(onBus: 0)
+            throw error
+        }
     }
 
     public func stop() {
-        let (continuation, observer) = state.withLockUnchecked { s in
-            defer { s.continuation = nil; s.observer = nil; s.downsampler = nil }
-            return (s.continuation, s.observer)
+        let (continuation, observers) = state.withLockUnchecked { s in
+            defer { s.continuation = nil; s.observers = []; s.downsampler = nil }
+            return (s.continuation, s.observers)
         }
-        if let observer { NotificationCenter.default.removeObserver(observer) }
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
+        if continuation != nil { AudioSession.shared.end(.recording) }
         continuation?.finish()
     }
 
@@ -111,11 +148,32 @@ public final class MicrophoneCapture: @unchecked Sendable {
             engine.prepare()
             try engine.start()
         } catch {
+            #if os(iOS)
+            // A call took the hardware before its interruption reached us: that is a pause, not
+            // the end of the recording. The app is told, so it shows the pause and resumes it.
+            if Self.sessionTaken(error) {
+                state.withLockUnchecked { $0.paused = true }
+                engine.stop()
+                engine.inputNode.removeTap(onBus: 0)
+                AudioSession.shared.taken()
+                return
+            }
+            #endif
             let continuation = state.withLockUnchecked { $0.continuation }
             continuation?.finish(throwing: error)
             stop()
         }
     }
+
+    #if os(iOS)
+    /// Whether starting failed because another app (a call) has the audio hardware now. An
+    /// iPhone or iPad always has a microphone: one without a format is one taken.
+    static func sessionTaken(_ error: Error) -> Bool {
+        if error as? MicrophoneError == .noInput { return true }
+        let code = AVAudioSession.ErrorCode(rawValue: (error as NSError).code)
+        return [.insufficientPriority, .cannotStartRecording, .cannotInterruptOthers, .isBusy, .siriIsRecording].contains(code)
+    }
+    #endif
 
     private func process(_ buffer: AVAudioPCMBuffer) {
         let (downsampler, continuation) = state.withLockUnchecked { ($0.downsampler, $0.continuation) }
