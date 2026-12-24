@@ -14,11 +14,26 @@ import UIKit
     func hold() -> any BackgroundJob
 }
 
+/// What keeps the app running for a ``BackgroundJob`` when the person leaves the app.
+public enum BackgroundSupport: Sendable, Equatable {
+    /// The system hasn't answered yet.
+    case asked
+    /// It lets the work go on for as long as it takes.
+    case granted
+    /// It refused: the work goes on for a short while (iOS: about 30 s).
+    case brief
+    /// That while is over, with the app in the background: the work stands still from now on,
+    /// until the app is opened.
+    case over
+}
+
 /// One piece of ``BackgroundWork``.
 @MainActor public protocol BackgroundJob: AnyObject {
     /// How far it is, 0...1 (nil: not known).
     func update(subtitle: String, progress: Double?)
     func end(success: Bool)
+    /// Calls `handler` at each change of what keeps the app running for this job; first `.asked`.
+    func onSupport(_ handler: @escaping @MainActor (BackgroundSupport) -> Void)
     /// Returns once what keeps the app running for this job is in place (iOS: the system has
     /// started its task, or refused it), so the job before it may end.
     func started() async
@@ -29,6 +44,7 @@ import UIKit
 
 public extension BackgroundJob {
     func started() async {}
+    func onSupport(_ handler: @escaping @MainActor (BackgroundSupport) -> Void) {}
 
     func takeOver(from previous: any BackgroundJob, success: Bool) {
         previous.end(success: success)
@@ -44,8 +60,8 @@ public extension BackgroundJob {
 /// simulator, or a job begun with the app already in the background (Stop on the Lock Screen).
 ///
 /// If the system ends the task early (or the person stops it), the work is not stopped: it
-/// stands still while the app is suspended. When the app comes to the front again, the job asks
-/// for a new task. An app that is killed meanwhile finds the recording interrupted, or the import
+/// stands still while the app is suspended, and the job says so just before
+/// (``BackgroundSupport/over``). When the app comes to the front again, the job asks for a new task. An app that is killed meanwhile finds the recording interrupted, or the import
 /// "importing", on the next launch (ADR 0004).
 @MainActor public final class ContinuedProcessing: BackgroundWork {
     /// The identifiers' prefix, as in `BGTaskSchedulerPermittedIdentifiers` (with `.*`).
@@ -53,19 +69,22 @@ public extension BackgroundJob {
 
     /// The jobs going on, by the identifier of their request.
     private var jobs: [String: Job] = [:]
-    private var active: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
     private nonisolated static let log = Logger(subsystem: "biz.simplon.notetaker", category: "background")
 
     public init() {
-        active = NotificationCenter.default.addObserver(
-            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.cameBack() }
-        }
+        observers = [
+            NotificationCenter.default.addObserver(
+                forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+            ) { [weak self] _ in MainActor.assumeIsolated { self?.cameBack() } },
+            NotificationCenter.default.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+            ) { [weak self] _ in MainActor.assumeIsolated { self?.left() } },
+        ]
     }
 
     isolated deinit {
-        if let active { NotificationCenter.default.removeObserver(active) }
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
     }
 
     public func begin(title: String, subtitle: String) -> any BackgroundJob {
@@ -94,17 +113,18 @@ public extension BackgroundJob {
         }
         guard registered else {
             Self.log.error("BGContinuedProcessingTask not registered: \(id, privacy: .public) is not permitted")
-            job.settle()
+            job.refused()
             return
         }
         jobs[id] = job
         job.requests.insert(id)
         job.waitingFor = id
+        job.support = .asked
         // With `.fail` the system starts it at once or refuses it; never wait for longer. A launch
         // after that finds the job carried on, and is completed at once.
         Task {
             try? await Task.sleep(for: .seconds(5))
-            if job.waitingFor == id { job.waitingFor = nil }
+            if job.waitingFor == id { job.refused() }
             job.settle()
         }
         let request = BGContinuedProcessingTaskRequest(identifier: id, title: job.title, subtitle: job.subtitle)
@@ -116,7 +136,7 @@ public extension BackgroundJob {
             } catch {
                 // In the simulator, or with the app not in front: the short task carries it.
                 Self.log.info("BGContinuedProcessingTask not started: \(error.localizedDescription, privacy: .public)")
-                if job.waitingFor == id { job.waitingFor = nil }
+                if job.waitingFor == id { job.refused() }
                 job.settle()
             }
         }
@@ -132,12 +152,21 @@ public extension BackgroundJob {
 
     /// The app is in front again: jobs whose task the system ended, or never ran, ask again.
     private func cameBack() {
-        let distinct = Dictionary(grouping: jobs.values, by: ObjectIdentifier.init).compactMap(\.value.first)
-        for job in distinct {
+        for job in distinctJobs {
             guard !job.ended, !job.running, !job.waiting else { continue }
             job.holdOn()
             submit(job)
         }
+    }
+
+    /// The person leaves the app: a job whose task ended while it was in front still gets the
+    /// short time, and with that the moment to say that it stands still.
+    private func left() {
+        for job in distinctJobs where !job.ended { job.holdOn() }
+    }
+
+    private var distinctJobs: [Job] {
+        Dictionary(grouping: jobs.values, by: ObjectIdentifier.init).compactMap(\.value.first)
     }
 
     private func forget(_ job: Job) {
@@ -174,6 +203,24 @@ public extension BackgroundJob {
             self.done = done
         }
 
+        var support = BackgroundSupport.asked {
+            didSet { if support != oldValue, !ended { supportChanged?(support) } }
+        }
+        private var supportChanged: (@MainActor (BackgroundSupport) -> Void)?
+
+        func onSupport(_ handler: @escaping @MainActor (BackgroundSupport) -> Void) {
+            supportChanged = handler
+            handler(support)
+        }
+
+        /// The system doesn't run a task for it.
+        func refused() {
+            waitingFor = nil
+            if task == nil, support != .over { support = .brief }
+            standStill()
+            settle()
+        }
+
         var running: Bool { task != nil }
         func ran(_ id: String) -> Bool { launched.contains(id) }
 
@@ -197,8 +244,33 @@ public extension BackgroundJob {
         func holdOn() {
             guard bridge == .invalid else { return }
             bridge = UIApplication.shared.beginBackgroundTask(withName: title) { [weak self] in
-                MainActor.assumeIsolated { self?.endBridge() }
+                MainActor.assumeIsolated { self?.bridgeExpired() }
             }
+            // iOS gives none: the app is suspended right away.
+            if bridge == .invalid { standStill() }
+        }
+
+        /// The short time is almost over. The system waits a few seconds more; one is enough for
+        /// what is shown outside the app to be passed on.
+        private func bridgeExpired() {
+            let expired = bridge
+            bridge = .invalid
+            guard expired != .invalid else { return }
+            standStill()
+            guard support == .over else {
+                UIApplication.shared.endBackgroundTask(expired)
+                return
+            }
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                UIApplication.shared.endBackgroundTask(expired)
+            }
+        }
+
+        /// Nothing keeps the app running for this job any more, unless it is in front.
+        private func standStill() {
+            guard !ended, task == nil, bridge == .invalid else { return }
+            if UIApplication.shared.applicationState == .background { support = .over }
         }
 
         func attach(_ task: BGContinuedProcessingTask) {
@@ -211,6 +283,7 @@ public extension BackgroundJob {
             }
             waitingFor = nil
             self.task = task
+            support = .granted
             settle()
             // A task carried over from the job before starts again for this one, with its title.
             task.progress.totalUnitCount = 1_000
@@ -278,8 +351,18 @@ public extension BackgroundJob {
         /// The system ended task `id`: if this job still carries it, it lets it go.
         func expire(_ id: String) {
             guard let task, task.identifier == id else { return }
-            task.setTaskCompleted(success: false)
             self.task = nil
+            support = .brief
+            standStill()
+            guard support == .over else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            // As when the short time is over.
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                task.setTaskCompleted(success: false)
+            }
         }
     }
 }

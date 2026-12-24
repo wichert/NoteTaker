@@ -218,6 +218,69 @@ struct BackgroundTests {
         #expect(display.ended.first?.status == nil)
     }
 
+    /// Stopped, and telling the speakers apart until the gate opens.
+    func finishing() async throws -> (AppModel, FakeBackgroundWork.Job, FakePauseWarning, FakeStatusDisplay, SlowSpeakerEngine, Task<Void, Never>) {
+        let engine = SlowSpeakerEngine()
+        let models = ModelProvider(isDownloaded: { true }, load: { _ in
+            Engines(asr: FakeAsrEngine(), vad: FakeVoiceActivityDetector(), speakers: engine)
+        })
+        let model = AppModel(
+            store: RecordingStore(baseDirectory: base), models: models, input: .fake(speech, speed: 5))
+        let work = FakeBackgroundWork(), warning = FakePauseWarning(), display = FakeStatusDisplay()
+        model.backgroundWork = work
+        model.pauseWarning = warning
+        model.statusDisplay = display
+        await model.start()
+        await model.startRecording()
+        try await waitUntil { (model.active?.status.duration ?? 0) >= 2 }
+        let stop = Task { await model.stopRecording() }
+        try await waitUntil { display.shown.last?.step == .speakers && display.shown.last?.progress == 0.5 }
+        return (model, try #require(work.jobs.first), warning, display, engine, stop)
+    }
+
+    @Test func finishingThatStandsStillAsksToOpenTheApp() async throws {
+        let (model, job, warning, display, engine, stop) = try await finishing()
+        let id = try #require(model.active?.id)
+        #expect(model.active?.finishingSupport == .asked)
+        // Refused (Stop on the Lock Screen): it goes on for a short while, so nothing to say yet.
+        job.support?(.brief)
+        #expect(model.active?.finishingSupport == .brief)
+        #expect(warning.unfinished.isEmpty)
+        #expect(display.shown.last?.step == .speakers)
+        // The time is over: no bar that stands still, but what to do.
+        job.support?(.over)
+        #expect(warning.unfinished == [id])
+        #expect(display.shown.last?.phase == .finishing)
+        #expect(display.shown.last?.step == .waitsForApp)
+        #expect(display.shown.last?.progress == nil)
+        // The app is opened: the progress is back, the notification gone.
+        job.support?(.asked)
+        #expect(warning.unfinished.isEmpty)
+        #expect(display.shown.last?.step == .speakers)
+        #expect(display.shown.last?.progress == 0.5)
+        job.support?(.granted)
+        #expect(model.active?.finishingSupport == .granted)
+        engine.open()
+        await stop.value
+        #expect(model.recording(id)?.state == .ready)
+        #expect(display.ended.last?.status?.phase == .done)
+    }
+
+    @Test func aRecordingDoneInTheLastSecondsTakesTheWarningBack() async throws {
+        let (model, job, warning, display, engine, stop) = try await finishing()
+        let id = try #require(model.active?.id)
+        job.support?(.over)
+        #expect(warning.unfinished == [id])
+        engine.open()
+        await stop.value
+        #expect(model.recording(id)?.state == .ready)
+        #expect(warning.unfinished.isEmpty)
+        #expect(display.ended.last?.status?.phase == .done)
+        // Too late to say anything: it is over.
+        job.support?(.over)
+        #expect(warning.unfinished.isEmpty)
+    }
+
     /// A smoke test: syncing doesn't disturb the recording. (That the audio is synced before the
     /// journal is in `LiveRecording.sync`; a file's size can't show it.)
     @Test func syncingWhileRecordingKeepsWhatWasRecorded() async throws {
@@ -414,6 +477,26 @@ struct BackgroundTests {
     }
 }
 
+/// Halfway telling the speakers apart, it waits until it is let through.
+final class SlowSpeakerEngine: SpeakerEngine {
+    private let opened = OSAllocatedUnfairLock(initialState: false)
+
+    func open() { opened.withLock { $0 = true } }
+
+    func embed(_ source: any AudioSource, ranges: [Range<Int>]) async throws -> [[Float]] {
+        try await FakeSpeakerEngine().embed(source, ranges: ranges)
+    }
+
+    func diarize(
+        _ source: any AudioSource, upTo end: Int, progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> [SpeakerTurn] {
+        progress(0.5)
+        // At most 60 s: a test that fails doesn't hang.
+        for _ in 0..<1_200 where !opened.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(50)) }
+        return try await FakeSpeakerEngine().diarize(source, upTo: end, progress: progress)
+    }
+}
+
 @MainActor
 final class FakeBackgroundWork: BackgroundWork {
     final class Job: BackgroundJob {
@@ -432,6 +515,14 @@ final class FakeBackgroundWork: BackgroundWork {
 
         func update(subtitle: String, progress: Double?) {
             if let progress { self.progress.append(progress) }
+        }
+
+        /// What the system says keeps the app running for it.
+        private(set) var support: (@MainActor (BackgroundSupport) -> Void)?
+
+        func onSupport(_ handler: @escaping @MainActor (BackgroundSupport) -> Void) {
+            support = handler
+            handler(.asked)
         }
 
         func end(success: Bool) {
@@ -472,6 +563,8 @@ final class FakePauseWarning: PauseWarning {
     var prepared = 0
     var shown: Set<UUID> = []
     var byCall: [Bool] = []
+    /// Recordings whose finishing stands still, while the warning is shown.
+    var unfinished: Set<UUID> = []
 
     func prepare() { prepared += 1 }
 
@@ -480,7 +573,12 @@ final class FakePauseWarning: PauseWarning {
         self.byCall.append(byCall)
     }
 
-    func clear(for recording: UUID) { shown.remove(recording) }
+    func warnUnfinished(for recording: UUID) { unfinished.insert(recording) }
+
+    func clear(for recording: UUID) {
+        shown.remove(recording)
+        unfinished.remove(recording)
+    }
 }
 
 @MainActor

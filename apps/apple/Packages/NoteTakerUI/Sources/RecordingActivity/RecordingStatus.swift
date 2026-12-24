@@ -8,8 +8,9 @@ import Foundation
 /// updated only when the state changes: the time is a system timer from `timerStart`.
 public struct RecordingStatus: Codable, Hashable, Sendable {
     public enum Phase: String, Codable, Hashable, Sendable { case recording, paused, finishing, done }
-    /// The final pass's steps: the last words (the open utterance), then the speakers.
-    public enum Step: String, Codable, Hashable, Sendable { case lastWords, speakers }
+    /// The final pass's steps: the last words (the open utterance), then the speakers. Or it
+    /// stands still until the app is opened: the system gave it no more time in the background.
+    public enum Step: String, Codable, Hashable, Sendable { case lastWords, speakers, waitsForApp }
 
     public var phase: Phase
     /// Recording or paused: recorded time = (pausedAt ?? now) - timerStart.

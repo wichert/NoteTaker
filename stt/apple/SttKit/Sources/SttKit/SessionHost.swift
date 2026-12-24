@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// What the transcript UI reacts to.
 public enum TranscriptEvent: Sendable, Equatable {
@@ -142,9 +143,12 @@ public actor SessionHost {
         return detectorStates[at]
     }
 
-    /// Reports how far telling speakers apart is, 0...1, while ``finish()`` waits for it.
+    /// Reports how far telling speakers apart is, 0...1, while ``finish()`` waits for it: once
+    /// for each percent. The engine reports every two seconds of audio, and whoever shows it
+    /// would fall behind the work itself.
     public func onSpeakerProgress(_ progress: @escaping @Sendable (Double) -> Void) {
-        speakerProgress = progress
+        let steps = PercentSteps()
+        speakerProgress = { if steps.advance(to: $0) { progress($0) } }
     }
 
     /// Starts telling speakers apart in the whole source now, alongside transcription, for a
@@ -320,4 +324,19 @@ extension SessionHost {
 
 extension Duration {
     var seconds: Double { Double(components.seconds) + Double(components.attoseconds) / 1e18 }
+}
+
+/// Lets a progress through only when it is a whole percent further.
+final class PercentSteps: Sendable {
+    private let last = OSAllocatedUnfairLock(initialState: -1)
+
+    func advance(to progress: Double) -> Bool {
+        guard progress.isFinite else { return false }
+        let percent = Int(min(max(progress, 0), 1) * 100)
+        return last.withLock { last in
+            guard percent > last else { return false }
+            last = percent
+            return true
+        }
+    }
 }

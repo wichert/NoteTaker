@@ -74,10 +74,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: stt/core
+      # A cold simulator takes minutes to start here. Left to xcodebuild, that sometimes takes longer
+      # than it waits ("The test runner hung before establishing connection"), so it starts now,
+      # while the core builds.
+      - name: Start the iPhone simulator
+        run: xcrun simctl boot "$(./scripts/ios-simulator.sh)"
       - name: Build the Rust core for Apple platforms
         run: ./scripts/build-apple-core.sh
         env:
           REQUIRE_IOS: "1"
+      - name: Wait until the simulator is ready
+        run: xcrun simctl bootstatus "$(./scripts/ios-simulator.sh)" -b
+        timeout-minutes: 10
       # ADR 0011: the packages on an iPhone simulator, the parity reference included.
       - name: SttKit tests on iOS
         run: ./scripts/ios-test.sh stt/apple/SttKit SttKit

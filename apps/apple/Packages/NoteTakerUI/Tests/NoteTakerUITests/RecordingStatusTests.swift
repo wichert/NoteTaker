@@ -49,6 +49,7 @@ struct RecordingStatusTests {
             .paused(elapsed: 871, byCall: true, now: now),
             .finishing(.lastWords, progress: nil, now: now),
             .finishing(.speakers, progress: 0.4, now: now),
+            .finishing(.waitsForApp, progress: nil, now: now),
             .done(duration: 5280, now: now),
         ]
         for status in statuses {

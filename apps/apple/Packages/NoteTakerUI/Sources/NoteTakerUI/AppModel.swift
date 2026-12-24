@@ -136,6 +136,8 @@ public struct ActiveRecording: Equatable, Sendable {
         if let speakerProgress { return AppModel.lastWordsShare + (1 - AppModel.lastWordsShare) * speakerProgress }
         return lastWordsProgress.map { AppModel.lastWordsShare * $0 }
     }
+    /// After Stop: whether finishing goes on when the person leaves the app (iOS); nil on the Mac.
+    public var finishingSupport: BackgroundSupport?
     /// A document given during the recording: how many of its words are used from now on, or
     /// that it could not be read (mockup 8). Gone after a few seconds.
     public var documentNote: DocumentNote?
@@ -1226,12 +1228,29 @@ public final class AppModel {
         finishJob = backgroundWork?.begin(
             title: String(localized: "Opname afronden", bundle: .module),
             subtitle: String(localized: "Laatste woorden uitschrijven…", bundle: .module))
+        finishJob?.onSupport { [weak self] in self?.finishingSupport($0, for: id) }
         guard session != nil, capture != nil else {
             stopWhenStarted = true
             await withCheckedContinuation { stopWaiters.append($0) }
             return
         }
         await finishRecording(id)
+    }
+
+    /// The system lets the final pass go on in the background, or it stands still from now on:
+    /// then the Lock Screen says so instead of a progress that doesn't move, and a notification.
+    private func finishingSupport(_ support: BackgroundSupport, for id: UUID) {
+        guard active?.id == id, active?.isStopping == true else { return }
+        active?.finishingSupport = support
+        if support == .over {
+            Self.log.notice("Finishing stands still until the app is opened")
+            probe?.note("finishing_waits", for: id)
+            // Not once it is done (only the last progress is still being shown).
+            if !statusEnded { pauseWarning?.warnUnfinished(for: id) }
+        } else {
+            pauseWarning?.clear(for: id)
+        }
+        showStatus()
     }
 
     /// The final pass after Stop: the last words, the speakers, the playback file.
@@ -1370,6 +1389,8 @@ public final class AppModel {
                 progress: active?.overallFinishingProgress)
             showStatus()
         case .transcript(.speakersUpdated): break
+        // The speakers of every segment, one by one: the finished transcript has them in a moment.
+        case .transcript(.updated) where active?.speakerProgress != nil: break
         case .transcript(.updated(let segment)), .transcript(.finalized(let segment)):
             active?.segments[segment.id] = segment
         case .transcript(.removed(let id)): active?.segments[id] = nil
@@ -1394,7 +1415,9 @@ public final class AppModel {
         // too) isn't known, and the Lock Screen would count from 0:00.
         guard let display = statusDisplay, let current = active, statusKnown, !statusEnded else { return }
         let status: RecordingStatus
-        if current.isStopping {
+        if current.isStopping, current.finishingSupport == .over {
+            status = .finishing(.waitsForApp, progress: nil, now: now)
+        } else if current.isStopping {
             let step: RecordingStatus.Step = current.speakerProgress == nil ? .lastWords : .speakers
             let progress = (step == .speakers ? current.speakerProgress : current.lastWordsProgress)
                 .map { ($0 * 20).rounded(.down) / 20 }
@@ -1416,6 +1439,7 @@ public final class AppModel {
     /// start a new Live Activity that nothing ends).
     private func endStatus(_ status: RecordingStatus?, for id: UUID, dismissAfter: TimeInterval) {
         statusEnded = true
+        pauseWarning?.clear(for: id)
         statusDisplay?.end(status, for: id, dismissAfter: dismissAfter)
     }
 

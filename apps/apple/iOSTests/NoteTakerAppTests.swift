@@ -37,8 +37,14 @@ struct NoteTakerAppTests {
     @Test @MainActor func backgroundWorkDoesNotEndTheApp() async throws {
         let work = ContinuedProcessing()
         let job = work.begin(title: "Opname afronden", subtitle: "Laatste woorden uitschrijven…")
+        var support: [BackgroundSupport] = []
+        job.onSupport { support.append($0) }
         job.update(subtitle: "Sprekers herkennen…", progress: 0.5)
         try await Task.sleep(for: .seconds(1))
+        // The simulator refuses the task: the page doesn't say that the person may leave.
+        #if targetEnvironment(simulator)
+        #expect(support == [.asked, .brief])
+        #endif
         job.end(success: true)
         let second = work.begin(title: "Geluidsbestand uitschrijven", subtitle: "Wordt uitgeschreven")
         try await Task.sleep(for: .milliseconds(500))

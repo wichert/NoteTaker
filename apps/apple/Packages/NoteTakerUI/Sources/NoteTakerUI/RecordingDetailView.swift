@@ -329,12 +329,7 @@ struct RecordingDetailView: View {
             FinishingBanner(active: active)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 10)
-            TranscriptView(
-                paragraphs: transcriptParagraphs(transcript: Transcript(
-                    schemaVersion: 2, duration: active.status.duration, segments: active.orderedSegments,
-                    speakers: [])),
-                player: nil, speakers: SpeakerActions(transcript: Transcript(
-                    schemaVersion: 2, duration: 0, segments: [], speakers: [])))
+            TextSoFar(segments: active.segments).equatable()
         }
     }
 
@@ -503,8 +498,22 @@ private struct Chip: View {
 }
 
 #if os(iOS)
-/// After Stop (mockups-ios 2c): the step and how far it is, as the Lock Screen shows it, and that
-/// the person may leave.
+/// The text under the final pass's progress. Made again only when the text changes, not for every
+/// progress: the paragraphs of a long recording take tens of milliseconds.
+private struct TextSoFar: View, Equatable {
+    let segments: [UInt64: Segment]
+
+    var body: some View {
+        TranscriptView(
+            paragraphs: transcriptParagraphs(transcript: Transcript(
+                schemaVersion: 2, duration: 0, segments: segments.values.sorted { $0.start < $1.start }, speakers: [])),
+            player: nil, speakers: SpeakerActions(transcript: Transcript(
+                schemaVersion: 2, duration: 0, segments: [], speakers: [])))
+    }
+}
+
+/// After Stop (mockups-ios 2c): the step and how far it is, as the Lock Screen shows it, and
+/// whether the person may leave.
 private struct FinishingBanner: View {
     let active: ActiveRecording
 
@@ -521,9 +530,18 @@ private struct FinishingBanner: View {
             }
             .font(.subheadline)
             ProgressView(value: active.finishingProgress ?? 0)
-            Text("Je kunt Notulist gerust verlaten; het afronden gaat door.", bundle: .module)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            Group {
+                if active.finishingSupport == .granted {
+                    Text("Je kunt Notulist gerust verlaten; het afronden gaat door.", bundle: .module)
+                } else {
+                    // Its place is kept while the system hasn't answered yet.
+                    Text("Laat Notulist open tot de opname klaar is.", bundle: .module)
+                        .opacity(active.finishingSupport == .asked ? 0 : 1)
+                        .accessibilityHidden(active.finishingSupport == .asked)
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
