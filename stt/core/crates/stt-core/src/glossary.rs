@@ -10,11 +10,15 @@
 //!   [`GLOSSARY_SCHEMA`]), and checks every word it gives: it must be in the text as written,
 //!   short, without numbers, and not a word the speech model writes right anyway.
 //!
+//! Links, mail addresses and file names are taken out of the text before either looks at it
+//! (`links.rs`): a word that is only in one of those is not in the text.
+//!
 //! Both are ranked the same way (names of several words, then names, then the rest; then how
 //! often; headings count extra) and cut at [`MAX_DOCUMENT_TERMS`]. The constants are tunable:
 //! measure with `apple-eval terms` and `eval/vocab.py coverage`.
 
 use crate::language::{self, SpokenLanguage};
+use crate::links::{is_domain, without_links, LEFT_OUT};
 use crate::suggestions::{LlmAnswer, LlmJob, LlmTask};
 use crate::text::ends_sentence;
 use crate::vocabulary::Pieces;
@@ -177,7 +181,7 @@ enum Class {
     Particle,
     /// Any other word.
     Other,
-    /// Never a term (numbers, links, common words, short words), and ends a name.
+    /// Never a term (numbers, what was left out, common words, short words), and ends a name.
     Excluded,
 }
 
@@ -214,6 +218,7 @@ struct Line {
 /// A document cut into lines and words.
 struct Doc {
     /// The text with its whitespace normalized: lines and words joined by single spaces.
+    /// [`LEFT_OUT`] stands for each word of a link, mail address or file name.
     flat: String,
     lines: Vec<Line>,
     toks: Vec<Tok>,
@@ -225,7 +230,7 @@ struct Doc {
 const BULLETS: [char; 5] = ['-', '•', '*', '–', '·'];
 
 /// What ends a line: also a carriage return on its own, a page break (PDF text) and a line
-/// separator (a soft line break in a Word document, as `NSAttributedString` reads it).
+/// separator (a soft line break).
 const LINE_BREAKS: [char; 7] = [
     '\n', '\r', '\u{0b}', '\u{0c}', '\u{85}', '\u{2028}', '\u{2029}',
 ];
@@ -334,10 +339,7 @@ fn is_shape(core: &str) -> bool {
 }
 
 fn classify(raw: &str, core: &str, language: SpokenLanguage) -> Class {
-    let start = raw
-        .trim_start_matches(|c: char| !c.is_alphanumeric())
-        .to_lowercase();
-    if raw.contains('@') || raw.contains("://") || start.starts_with("www.") {
+    if raw.contains('@') || core.contains(['=', LEFT_OUT]) {
         return Class::Excluded;
     }
     if number_like(core) {
@@ -369,14 +371,10 @@ fn classify(raw: &str, core: &str, language: SpokenLanguage) -> Class {
     Class::Other
 }
 
-/// The parts of a word split at "/" ("Houten/Utrecht"), except in links, addresses and
+/// The parts of a word split at "/" ("Houten/Utrecht"), except in handles ("@…") and
 /// document numbers ("BW/2024/117"), with their byte offsets in the word.
 fn parts(w: &str) -> Vec<(&str, usize)> {
-    if w.contains("://")
-        || w.contains('@')
-        || w.to_lowercase().starts_with("www.")
-        || number_like(core_of(w))
-    {
+    if w.contains('@') || number_like(core_of(w)) {
         return vec![(w, 0)];
     }
     let mut out = Vec::new();
@@ -398,11 +396,16 @@ impl Doc {
             toks: Vec::new(),
             cap_inside: HashSet::new(),
         };
-        for raw_line in text.split(LINE_BREAKS) {
+        // A link that ran to the end of the line before, which may go on in this one.
+        let mut broken = None;
+        for raw_line in text.replace("\r\n", "\n").split(LINE_BREAKS) {
             let words: Vec<&str> = raw_line.split_whitespace().collect();
             if words.is_empty() {
+                broken = None;
                 continue;
             }
+            let (skip, marked) = marker(&words);
+            let words = without_links(&words, skip, marked, &mut broken, language);
             if !doc.flat.is_empty() {
                 doc.flat.push(' ');
             }
@@ -415,7 +418,6 @@ impl Doc {
                 offsets.push(doc.flat.len());
                 doc.flat.push_str(w);
             }
-            let (skip, marked) = marker(&words);
             let heading = marked
                 || (words.len() - skip <= HEADING_MAX_WORDS && !raw_line.trim_end().ends_with('.'));
             let line = doc.lines.len();
@@ -596,11 +598,13 @@ impl Doc {
                         Class::Abbrev => Some(TermReason::Abbreviation),
                         Class::Shape => Some(TermReason::Shape),
                         // At a line or sentence start the capital says little: taken only if
-                        // it is capitalized inside a sentence elsewhere, or not a known word.
+                        // it is capitalized inside a sentence elsewhere, or not a known word
+                        // (nor a domain: "Example.nl").
                         Class::Cap
                             if !t.sentence_start
                                 || self.cap_inside.contains(&t.core)
-                                || spelled(&t.core, pieces) == Spelled::Unknown =>
+                                || (spelled(&t.core, pieces) == Spelled::Unknown
+                                    && !is_domain(&t.core)) =>
                         {
                             Some(TermReason::Name)
                         }
@@ -790,7 +794,7 @@ impl GlossarySearch {
             .doc
             .lines
             .iter()
-            .map(|l| s.doc.flat[l.start..l.end].to_string())
+            .map(|l| s.doc.flat[l.start..l.end].replace(LEFT_OUT, "…"))
             .collect();
         for line in &lines {
             let words: Vec<&str> = line.split(' ').collect();
@@ -928,6 +932,10 @@ impl GlossarySearch {
             let core = core_of(word);
             if language::common(self.language).contains(&core.to_lowercase().as_str()) {
                 return "too common";
+            }
+            // "Booking.com" can be a name, by its capital inside a sentence.
+            if is_domain(core) && !self.doc.cap_inside.contains(core) {
+                return "a link";
             }
             if spelled(core, &self.pieces) == Spelled::Known && !self.doc.cap_inside.contains(core)
             {
@@ -1287,6 +1295,393 @@ De Commissie m.e.r. geeft advies over de planning.
             NL,
         );
         assert!(terms.is_empty(), "{terms:?}");
+    }
+
+    /// The rules' words, in the order of the text.
+    fn words_in(text: &str, language: SpokenLanguage) -> Vec<String> {
+        let mut terms = Doc::new(text, language).rules(&Pieces::default(), language);
+        terms.sort_by_key(|r| r.first);
+        terms.into_iter().map(|r| r.term.text).collect()
+    }
+
+    /// What becomes of each word the model gives for `text`.
+    fn verdicts(text: &str, language: SpokenLanguage, terms: &[&str]) -> Vec<String> {
+        let mut s = GlossarySearch::new(text, Pieces::default(), language);
+        s.submit_llm(0, json(terms));
+        s.verdicts().into_iter().map(|v| v.verdict).collect()
+    }
+
+    #[test]
+    fn links_are_left_out() {
+        let en = SpokenLanguage::En;
+        for link in [
+            "https://example.nl/Aanmelden?utm_source=Nieuwsbrief&id=1234#Kop",
+            "HTTPS://Example.nl/Aanmelden",
+            "http://localhost:8080/Beheer/KPI",
+            "www.Example.nl/Aanmelden",
+            "WWW.EXAMPLE.NL/PAD",
+            "example.nl/Pad/Nieuwsbrief",
+            "Example.nl/Pad",
+            "EXAMPLE.NL/PAD/KPI",
+            "mijn.example.co.uk/Pad?id=A27",
+            "example.nl:8080/Pad",
+            "example.nl?Page=A27",
+            "example.nl#Nieuwsbrief",
+            "example.nl",
+            "example.be",
+            "bit.ly/3AbCdEf",
+            "utm_source=Nieuwsbrief",
+            "page=1234",
+            "?ID=A27&Bron=Nieuwsbrief",
+            "Jan.Bakker@Example.nl",
+            "mailto:Jan@example.nl?subject=Nieuwsbrief",
+        ] {
+            for (before, after) in [
+                ("", ""),
+                ("(", ")"),
+                ("<", ">,"),
+                ("\u{201c}", "\u{201d}."),
+                ("[", "];"),
+                ("", "!"),
+            ] {
+                let text = format!("We zien {before}{link}{after} en Bunnik daar.");
+                assert_eq!(words_in(&text, NL), ["Bunnik"], "{text}");
+                let text = format!("They met {before}{link}{after} and Bunnik there.");
+                assert_eq!(words_in(&text, en), ["Bunnik"], "{text}");
+            }
+        }
+        // The words of a link in Markdown or HTML are text.
+        let text = "Zie de [Nieuwsbrief](https://example.nl/KPI) en <https://example.nl/a>Bunnik.";
+        assert_eq!(words_in(text, NL), ["Nieuwsbrief", "Bunnik"]);
+        // At the start of a line the capital says little: a domain, not a name.
+        let terms = terms_from_text("Omgevingsloket.nl\nVragen", &pieces(), NL);
+        assert!(terms.is_empty(), "{terms:?}");
+    }
+
+    #[test]
+    fn a_link_over_two_lines_is_left_out() {
+        let en = SpokenLanguage::En;
+        // Cut in the middle, or the second line has a word only a link has.
+        for (first, second) in [
+            ("https://example.nl/Aanmelden?utm_source=", "Nieuwsbrief"),
+            ("https://example.nl/a?id=1&", "Bron=Nieuwsbrief"),
+            ("https://example.nl/a?utm_", "campaign=Voorjaar"),
+            ("https://example.nl/bewoners-", "Avond"),
+            ("example.nl/bewoners-", "Avond/KPI"),
+            ("https://example.nl/a%20", "Avond%20Bunnik"),
+            ("https://example.nl/Aan", "Melden?id=1234"),
+            ("https://example.nl/Aan", "melden_Voorjaar"),
+            ("https://example.nl", "/Aanmelden/KPI"),
+            ("https://example.nl/", "Nieuwsbrief-maart-2024"),
+            ("https://example.nl/", "nieuws/KPI/Voorjaar"),
+            ("https://example.nl/", "Meld-u-aan-voor"),
+            ("https://example.nl/bewoners-sch", "auwen-2024-voorjaar-A27"),
+            ("https://example.nl/nieu", "ws/Voorjaar/KPI"),
+        ] {
+            for end in ["\n", "\r\n", "\u{2028}"] {
+                let text = format!("Kijk op {first}{end}{second}, zegt Bunnik.");
+                assert_eq!(words_in(&text, NL), ["Bunnik"], "{text}");
+                let text = format!("Look at {first}{end}{second}, says Bunnik.");
+                assert_eq!(words_in(&text, en), ["Bunnik"], "{text}");
+            }
+        }
+        // Over three lines.
+        let text = "Zie https://example.nl/a?x=\nVoorjaar-\nNieuwsbrief en Bunnik.";
+        assert_eq!(words_in(text, NL), ["Bunnik"]);
+        assert_eq!(
+            verdicts(text, NL, &["Voorjaar", "Nieuwsbrief"]),
+            ["not in the text"; 2]
+        );
+    }
+
+    #[test]
+    fn text_after_a_whole_link_stays() {
+        for link in [
+            "https://example.nl/",
+            "https://example.nl/aanmelden",
+            "https://example.nl/a?id=1234",
+            "https://example.nl/aanmelden.",
+            "www.example.nl",
+            "example.nl/pad",
+            "https://example.nl/bewoners-.",
+        ] {
+            for next in [
+                "Rijkswaterstaat",
+                "Houten/Utrecht",
+                "Houten-Noord",
+                "Bergen-op-Zoom",
+                "R&D",
+                "A2/A27",
+                "Q3-plan",
+                "covid-19-aanpak",
+            ] {
+                let text = format!("Dat staat op {link}\n{next} komt.");
+                let without = words_in(&format!("Dat staat daar.\n{next} komt."), NL);
+                assert_eq!(words_in(&text, NL), without, "{text}");
+                let first = next.split('/').next().unwrap();
+                let verdict = verdicts(&text, NL, &[first]);
+                assert_ne!(verdict, ["not in the text"], "{text}");
+            }
+        }
+        let text = "Dat staat op https://example.nl/pad\nAnna-Maria-van-Dam komt.";
+        assert_eq!(
+            verdicts(text, NL, &["Anna-Maria-van-Dam"]),
+            ["found by the rules"]
+        );
+        // Not over an empty line, nor into a list.
+        for text in [
+            "Zie https://example.nl/a?x=\n\nWe zien Bunnik.",
+            "Zie https://example.nl/a?x=\r\n\r\nBunnik en Bunnik.",
+            "Zie https://example.nl/a-\n- Overleg met Bunnik",
+            "Zie https://example.nl/a-\n3. Overleg met Bunnik",
+        ] {
+            assert_eq!(words_in(text, NL), ["Bunnik"], "{text:?}");
+        }
+        assert_eq!(
+            verdicts("Zie https://example.nl/a-\n\nBunnik komt.", NL, &["Bunnik"]),
+            ["kept"]
+        );
+    }
+
+    #[test]
+    fn file_names_are_left_out() {
+        let en = SpokenLanguage::En;
+        for name in [
+            "Notulen_2024-03.docx",
+            "bijlage2.pdf",
+            "Bijlage-A27.PDF",
+            "NOTULEN.DOCX",
+            "Notulen.Docx",
+            "Begroting.xlsx",
+            "Foto\u{2019}s.zip",
+            "Presentatie.key",
+            "Plan.DOC",
+            "Scan1.jpeg",
+            "Notulen.docx.pdf",
+            "Notulen(1).docx",
+            "Notulen.docx-Bestand",
+            "Stukken/Houten/Notulen.docx",
+            "C:\\Stukken\\Notulen.docx",
+            "/Users/Jan/Notulen.docx",
+        ] {
+            for (before, after) in [
+                ("", ""),
+                ("(", ")"),
+                ("\u{201c}", "\u{201d},"),
+                ("'", "'."),
+                ("bijlage:", ";"),
+            ] {
+                let text = format!("Ook zien we {before}{name}{after} en Bunnik daar.");
+                assert_eq!(words_in(&text, NL), ["Bunnik"], "{text}");
+                let text = format!("There is {before}{name}{after} and Bunnik there.");
+                assert_eq!(words_in(&text, en), ["Bunnik"], "{text}");
+            }
+        }
+        assert!(words_in("Bijlagen Agenda.pdf,Begroting.xlsx", NL).is_empty());
+    }
+
+    #[test]
+    fn file_names_with_spaces_are_left_out() {
+        let en = SpokenLanguage::En;
+        for (text, found) in [
+            ("Zie ook Nota maart 2024.docx van Bunnik.", vec!["Bunnik"]),
+            ("Zie ook Nota (def).docx van Bunnik.", vec!["Bunnik"]),
+            (
+                "Bijlagen: Nota maart 2024.docx, Begroting Bunnik 2025 def.xlsx en Plan.pdf",
+                vec![],
+            ),
+            (
+                "Zo zegt Kees (Advies Raad van State.pdf) ook.",
+                vec!["Kees"],
+            ),
+            (
+                "Lees \u{201c}Advies aan de Raad over KPI.pdf\u{201d} van Kees.",
+                vec!["Kees"],
+            ),
+            // The word before it may be somebody's name.
+            (
+                "Morgen stuurt Marieke Begroting 2024.xlsx rond.",
+                vec!["Marieke"],
+            ),
+            (
+                "Morgen stuurt Jan Bakker Begroting.xlsx rond.",
+                vec!["Jan Bakker"],
+            ),
+            ("Aan Jan Bakker: Begroting 2024.xlsx", vec!["Jan Bakker"]),
+            ("Ook mailt Jan notulen_2024.docx rond.", vec!["Jan"]),
+            ("Ook mailt Jan nota versie 2.docx rond.", vec!["Jan"]),
+            ("Voor Jan: hij mailt Kees 2 of 3.pdf", vec!["Jan", "Kees"]),
+            (
+                "Stukken: Nota.docx van Kees Bakker en Begroting.xlsx",
+                vec!["Kees Bakker"],
+            ),
+            // A line of its own, as in a list of attachments.
+            (
+                "Stukken\nNota Raad van State.pdf\n- Begroting Gemeente Houten.xlsx\n\
+                 2. Kaart Zuidrand.png;\n•Plan Bunnik.pdf",
+                vec![],
+            ),
+            (
+                "Hier heeft Marieke de Begroting Houten.xlsx",
+                vec!["Marieke de Begroting", "De Begroting"],
+            ),
+            // Capitalized months and versions.
+            ("Zie ook Nota Mei 2024.docx van Bunnik.", vec!["Bunnik"]),
+            (
+                "Zie ook Nota 2024 Definitief.docx van Bunnik.",
+                vec!["Bunnik"],
+            ),
+            ("Zie ook Nota Versie 2.docx van Bunnik.", vec!["Bunnik"]),
+            ("Ook stuurt Marieke Concept.docx rond.", vec!["Marieke"]),
+            // A path with spaces.
+            (
+                "Zie ook /Users/Jan/Mijn Documenten/Nota.docx van Bunnik.",
+                vec!["Bunnik"],
+            ),
+            (
+                "Zie ook C:\\Stukken\\Raad Houten\\Nota.docx van Bunnik.",
+                vec!["Bunnik"],
+            ),
+        ] {
+            assert_eq!(words_in(text, NL), found, "{text}");
+        }
+        for (text, found) in [
+            (
+                "We read Minutes March 2024.docx from Bunnik.",
+                vec!["Bunnik"],
+            ),
+            (
+                "Attached: Bank of England.pdf, Budget Bunnik 2025 final.xlsx",
+                vec![],
+            ),
+            ("We asked Alice Budget 2024.xlsx today.", vec!["Alice"]),
+            (
+                "We read Budget March 2024.docx from Bunnik.",
+                vec!["Bunnik"],
+            ),
+            (
+                "We read Budget 2024 Final.xlsx from Bunnik.",
+                vec!["Bunnik"],
+            ),
+            ("We read Budget 5 March.docx from Bunnik.", vec!["Bunnik"]),
+            ("Attached\nReport Bank of England.pdf", vec![]),
+        ] {
+            assert_eq!(words_in(text, en), found, "{text}");
+        }
+    }
+
+    /// Data without spaces (a table on one line): looking for links in it one by one took
+    /// minutes for a megabyte, and it is no text anyway.
+    #[test]
+    fn a_very_long_word_is_left_out() {
+        let data = "Jan@example.nl,Nota.docx,Houten,".repeat(1 << 15);
+        assert_eq!(
+            words_in(&format!("We zien {data} en Bunnik daar."), NL),
+            ["Bunnik"]
+        );
+        let link = format!("https://example.nl/Pad?id={}", "A27/".repeat(1000));
+        assert_eq!(words_in(&format!("Zie {link}\nBunnik."), NL).len(), 0);
+        assert_eq!(
+            verdicts(&format!("Zie {link}\nBunnik."), NL, &["Bunnik", "A27"]),
+            ["kept", "not in the text"]
+        );
+    }
+
+    #[test]
+    fn words_with_a_full_stop_or_slash_are_no_links_or_files() {
+        for (text, found) in [
+            (
+                "Over Houten/Utrecht en A2/A27.",
+                vec!["Houten", "Utrecht", "A2", "A27"],
+            ),
+            ("Stuk BW/2024/117 over R&D.", vec!["R&D"]),
+            (
+                "We bouwen met Node.js en Vue.js.",
+                vec!["Node.js", "Vue.js"],
+            ),
+            ("We bouwen met Node.js/React.", vec!["Node.js", "React"]),
+            ("We kiezen Booking.com weer.", vec!["Booking.com"]),
+            ("Met J.P. Balkenende en Kees a.u.b.", vec!["Kees"]),
+            (
+                "Dat is klaar.De A27 wacht a.u.b. op Bunnik.",
+                vec!["klaar.De A27", "klaar.De", "A27", "Bunnik"],
+            ),
+            (
+                "Over Bunnik.Pages en Zuidrand.De",
+                vec!["Bunnik.Pages", "Zuidrand.De"],
+            ),
+            ("Vraag het aan @Bunnik en Kees.", vec!["Kees"]),
+        ] {
+            assert_eq!(words_in(text, NL), found, "{text}");
+        }
+        // The model may still give the words around such a full stop.
+        for (text, term) in [
+            ("De stikstofdepositie.de volgende stap", "stikstofdepositie"),
+            ("De bruidsschat is klaar.nu verder", "klaar"),
+            (
+                "Kosten van Bouwbedrijf Jansen B.V. zijn",
+                "Bouwbedrijf Jansen B.V.",
+            ),
+            ("We bouwen in ASP.NET/C# verder", "ASP.NET"),
+            ("De heer J.P. Balkenende komt", "J.P. Balkenende"),
+        ] {
+            assert_eq!(verdicts(text, NL, &[term]), ["kept"], "{text}");
+        }
+    }
+
+    #[test]
+    fn model_terms_from_links_and_file_names_are_refused() {
+        let text = "Schrijf je in voor de nieuwsbrief Voorjaar.\n\
+            Kijk op https://example.nl/Aanmelden?utm_source=Nieuwsbrief&id=A27 of example.nl/pad.\n\
+            Lees Notulen_2024-03.docx en bijlage2.pdf van de Zuidrand, of mail info@voorbeeld.nl.\n\
+            Omgevingsloket.nl en voorbeeld.de";
+        let refused = [
+            "https://example.nl/Aanmelden?utm_source=Nieuwsbrief&id=A27",
+            "Aanmelden",
+            "Nieuwsbrief",
+            "utm_source=Nieuwsbrief",
+            "utm_source",
+            "A27",
+            "example.nl/pad",
+            "example.nl",
+            "example",
+            "pad",
+            "Notulen_2024-03.docx",
+            "Notulen",
+            "bijlage2.pdf",
+            "bijlage2",
+            "docx",
+            "voorbeeld.nl",
+        ];
+        let got = verdicts(text, NL, &refused);
+        for (term, verdict) in refused.iter().zip(&got) {
+            assert_eq!(verdict, "not in the text", "{term}");
+        }
+        assert_eq!(
+            verdicts(text, NL, &["Omgevingsloket.nl", "voorbeeld.de"]),
+            ["a link"; 2]
+        );
+        // In a link or file name, and in the text too: only the text counts.
+        let text =
+            "Lees Zuidrand.docx op https://example.nl/Zuidrand\nOver de Zuidrand en Voorjaar.";
+        let mut s = GlossarySearch::new(text, Pieces::default(), NL);
+        assert_eq!(find(&s.rules(), "Zuidrand").map(|t| t.count), Some(1));
+        assert_eq!(
+            s.llm_jobs()[0].prompt,
+            "Tekst:\nLees … op …\nOver de Zuidrand en Voorjaar."
+        );
+        s.submit_llm(0, json(&["de Zuidrand en Voorjaar"]));
+        let kept = find(&s.result(), "Zuidrand en Voorjaar").cloned().unwrap();
+        assert_eq!((kept.count, kept.heading), (1, false));
+        // In English.
+        let text = "Sign up at example.com/Newsletter or read Minutes_2024.docx.\nThe Newsletter is monthly.";
+        let mut s = GlossarySearch::new(text, Pieces::default(), SpokenLanguage::En);
+        s.submit_llm(0, json(&["Newsletter", "Minutes_2024", "example.com"]));
+        let got: Vec<String> = s.verdicts().into_iter().map(|v| v.verdict).collect();
+        assert_eq!(got[0], "found by the rules");
+        assert_eq!(got[2], "not in the text");
+        assert_ne!(got[1], "kept");
+        assert_eq!(find(&s.result(), "Newsletter").map(|t| t.count), Some(1));
     }
 
     #[test]

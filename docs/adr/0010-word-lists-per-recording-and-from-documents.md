@@ -132,7 +132,10 @@ SttKit gets `DocumentText`: a file in, plain text out, with line breaks kept (he
 |---|---|
 | PDF | PDFKit (`PDFDocument.string`) |
 | Scanned PDF, image | Vision text recognition (`RecognizeTextRequest`, Dutch), for pages without text |
-| Word (.docx), RTF, HTML, OpenDocument text | `NSAttributedString` (`officeOpenXML`, `rtf`, `html`, `openDocument`) |
+| Word (.docx) | A zip of XML: the `<w:t>` text of the main part (`word/document.xml`), a line per paragraph; no headers, footers, notes, comments or deleted text |
+| OpenDocument text (.odt) | A zip of XML: the paragraphs and headings of `content.xml`, with the same left out |
+| RTF | `NSAttributedString` (`rtf`; `rtfd` on the Mac only) |
+| HTML | As text, without its tags (`HTMLText`) |
 | PowerPoint (.pptx) | A zip of XML: the `<a:t>` text of `ppt/slides/slide*.xml` and the notes |
 | Plain text, Markdown, e-mail (.eml) | As text; for e-mail the subject, the names in From/To/Cc and the body |
 | Keynote, Pages | Not in this step |
@@ -177,12 +180,13 @@ Documents can be added to a recording (its own list) or to a context (its list: 
   - A long word cut into many short pieces is probably jargon the model hasn't seen ("omgevingsplanactiviteit"). It's taken even when not capitalized.
   - The threshold (pieces per letter) is set by measurement.
 - **Left out:** numbers, dates, amounts, document numbers, e-mail addresses and links; words shorter than three letters; a short list of very common Dutch words that are also names ("Van", "De", "Mei").
+  - Links, mail addresses and file names are taken out of the text first (`links.rs`), so their pieces are left out too, for the rules and for the model. What can't be told from a name stays: "Booking.com" inside a sentence, or a capitalized word right before a file name ("stuurt Marieke Begroting 2024.xlsx").
 
 **The model**, where it runs:
 - The core asks for it with an `LlmJob` (ADR 0007's work item, with its own instructions and answer shape), in blocks of about 350 words.
 - It runs in the background, after the rules. Its words come in later: in the sheet, or as a change during or after the recording (section 2).
 - **The core checks every word it gives:**
-  - it must be in the text as written, case included;
+  - it must be in the text as written, case included, and not only in a link or file name;
   - at most four words;
   - leading lowercase words are cut off ("de Commissie m.e.r." → "Commissie m.e.r.", "bewonersavond Schonauwen" → "Schonauwen");
   - no numbers or document numbers;

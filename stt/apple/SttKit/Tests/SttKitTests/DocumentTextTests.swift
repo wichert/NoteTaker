@@ -115,21 +115,183 @@ struct DocumentTextTests {
         return try file(name, data)
     }
 
-    // Word and OpenDocument files are read through AppKit, so only on the Mac.
-    #if os(macOS)
-    @Test func aWordFileIsRead() async throws {
-        let url = try attributedFile("notulen.docx", .officeOpenXML)
-        let found = lines(try await DocumentText.read(url))
-        #expect(found.contains("Overleg Zuidrand"), "\(found)")
-        #expect(found.contains("Aanwezig: Marieke van der Steen"), "\(found)")
-        #expect(found.contains("De AERIUS-berekening is klaar."), "\(found)")
+    /// A Word file's main part with this body. The names are the ones Word writes.
+    func word(_ body: String, namespace: String = "http://schemas.openxmlformats.org/wordprocessingml/2006/main") -> Data {
+        Data("""
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <w:document xmlns:w="\(namespace)" xmlns:v="urn:schemas-microsoft-com:vml" \
+            xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" \
+            xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">\
+            <w:body>\(body)</w:body></w:document>
+            """.utf8)
     }
 
-    @Test func anOpenDocumentFileIsRead() async throws {
-        let url = try attributedFile("notulen.odt", .openDocument)
+    func run(_ text: String) -> String { "<w:r><w:t xml:space=\"preserve\">\(text)</w:t></w:r>" }
+
+    /// What a Word file has besides its text, around `body`.
+    func docx(_ body: String, deflate: Bool = true) throws -> Data {
+        let other = { (tag: String, text: String) in
+            Data("""
+                <w:\(tag) xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">\
+                <w:p>\(run(text))</w:p></w:\(tag)>
+                """.utf8)
+        }
+        return try zip([
+            ("[Content_Types].xml", Data("<Types/>".utf8)),
+            ("_rels/.rels", relations(to: "word/document.xml")),
+            ("word/header1.xml", other("hdr", "Koptekst")),
+            ("word/footnotes.xml", other("footnotes", "Voetnoot")),
+            ("word/comments.xml", other("comments", "Opmerking")),
+            ("word/document.xml", word(body)),
+        ], deflate: deflate)
+    }
+
+    func relations(to target: String) -> Data {
+        let types = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        return Data("""
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\
+            <Relationship Id="rId2" Type="\(types)/extended-properties" Target="docProps/app.xml"/>\
+            <Relationship Id="rId1" Type="\(types)/officeDocument" Target="\(target)"/></Relationships>
+            """.utf8)
+    }
+
+    @Test(arguments: [false, true])
+    func aWordFileGivesALinePerParagraph(deflated: Bool) async throws {
+        let body = """
+            <w:p><w:pPr><w:pStyle w:val="Kop1"/><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr>\
+            \(run("Overleg Zuid"))\(run("rand"))</w:p><w:p/>
+            <w:p>\(run("Aanwezig:"))<w:r><w:tab/></w:r>\(run("Marieke van der Steen"))<w:r><w:br/></w:r>\(run("Jan &amp; Piet"))</w:p>
+            <w:p>\(run("De AERIUS"))<w:r><w:noBreakHyphen/></w:r>\(run("bereke"))<w:r><w:softHyphen/></w:r>\(run("ning is klaar."))</w:p>
+            <w:p>
+              <w:r><w:t>Zie </w:t></w:r>
+              <w:hyperlink w:anchor="a">\(run("de offerte"))</w:hyperlink>
+            </w:p>
+            <w:tbl><w:tr><w:tc><w:p>\(run("Bakker"))</w:p></w:tc><w:tc><w:p>\(run("RIVM"))</w:p></w:tc></w:tr></w:tbl>
+            """
+        let url = try file("notulen.docx", docx(body, deflate: deflated))
+        #expect(lines(try await DocumentText.read(url)) == [
+            "Overleg Zuidrand", "Aanwezig:\tMarieke van der Steen", "Jan & Piet", "De AERIUS-berekening is klaar.",
+            "Zie de offerte", "Bakker", "RIVM",
+        ])
+    }
+
+    @Test func aWordFileLeavesOutWhatIsNotItsText() async throws {
+        // Deleted and moved text and field codes; what a field shows stays.
+        let body = """
+            <w:p><w:pPr><w:rPr><w:del w:id="1"/></w:rPr></w:pPr>\(run("Besluit "))\
+            <w:del w:id="2"><w:r><w:delText>vervallen</w:delText><w:tab/><w:t>ook weg</w:t></w:r></w:del>\
+            <w:ins w:id="3">\(run("akkoord"))</w:ins><w:moveFrom w:id="4">\(run("verplaatst"))</w:moveFrom></w:p>
+            <w:p>\(run("Pagina "))<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r>\
+            <w:r><w:fldChar w:fldCharType="separate"/></w:r>\(run("7"))<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>
+            """
+        let url = try file("wijzigingen.docx", docx(body))
+        #expect(lines(try await DocumentText.read(url)) == ["Besluit akkoord", "Pagina 7"])
+    }
+
+    @Test func aTextBoxInAWordFileIsReadOnce() async throws {
+        // In the file twice, inside the paragraph it hangs on, here in the middle of a word.
+        let box = "<w:txbxContent><w:p>\(run("Bewonersavond"))</w:p><w:p>\(run("Schonauwen"))</w:p></w:txbxContent>"
+        let body = """
+            <w:p>\(run("Zuid"))<w:r><mc:AlternateContent>\
+            <mc:Choice Requires="wps"><w:drawing><wps:txbx>\(box)</wps:txbx></w:drawing></mc:Choice>\
+            <mc:Fallback><w:pict><v:textbox>\(box)</v:textbox></w:pict></mc:Fallback>\
+            </mc:AlternateContent></w:r>\(run("rand"))</w:p><w:p>\(run("Rondvraag"))</w:p>
+            """
+        let url = try file("tekstvak.docx", docx(body))
+        #expect(lines(try await DocumentText.read(url)) == ["Zuidrand", "Bewonersavond", "Schonauwen", "Rondvraag"])
+    }
+
+    @Test func aWordFileWithItsTextElsewhereIsRead() async throws {
+        // Another name for the main part, another prefix, and Word's "Strict Open XML".
+        let strict = word("<w:p>\(run("Overleg Zuidrand"))</w:p>", namespace: "http://purl.oclc.org/ooxml/wordprocessingml/main")
+        let renamed = String(decoding: strict, as: UTF8.self)
+            .replacingOccurrences(of: "<w:", with: "<x:").replacingOccurrences(of: "</w:", with: "</x:")
+            .replacingOccurrences(of: "xmlns:w=", with: "xmlns:x=")
+        for target in ["word/document2.xml", "/word/document2.xml"] {
+            let url = try file("online.docx", zip(
+                [("_rels/.rels", relations(to: target)), ("word/document2.xml", Data(renamed.utf8))], deflate: true))
+            #expect(try await DocumentText.read(url) == "Overleg Zuidrand", "\(target)")
+        }
+        let bare = try file("kaal.docx", zip([("word/document.xml", strict)], deflate: true))
+        #expect(try await DocumentText.read(bare) == "Overleg Zuidrand")
+    }
+
+    func odt(_ body: String, deflate: Bool = true) throws -> Data {
+        let namespaces = ["office", "text", "table", "drawing", "svg-compatible"].map {
+            "xmlns:\($0)=\"urn:oasis:names:tc:opendocument:xmlns:\($0):1.0\""
+        }.joined(separator: " ")
+        let part = { (tag: String, content: String) in
+            Data("<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:\(tag) \(namespaces) xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\(content)</office:\(tag)>".utf8)
+        }
+        return try zip([
+            ("mimetype", Data("application/vnd.oasis.opendocument.text".utf8)),
+            ("styles.xml", part("document-styles", "<text:p>Koptekst</text:p>")),
+            ("content.xml", part("document-content", "<office:body><office:text>\(body)</office:text></office:body>")),
+        ], deflate: deflate)
+    }
+
+    @Test(arguments: [false, true])
+    func anOpenDocumentFileGivesALinePerParagraph(deflated: Bool) async throws {
+        let body = """
+            <text:h text:outline-level="1"><text:number>1.</text:number>Overleg Zuidrand</text:h><text:p/>
+            <text:p>Aanwezig:<text:tab/>Marieke<text:s text:c="2"/>van<text:s/>der
+              Steen<text:line-break/>Jan &amp; Piet</text:p>
+            <text:p>De <text:span>AERIUS<text:span>-bereke\u{AD}ning</text:span></text:span> in <text:a>de offerte</text:a></text:p>
+            <text:list><text:list-item><text:p>Opening</text:p>
+            <text:list><text:list-item><text:p>Mededelingen</text:p></text:list-item></text:list></text:list-item></text:list>
+            <table:table><table:table-row><table:table-cell><text:p>Bakker</text:p></table:table-cell>\
+            <table:table-cell><text:p>RIVM</text:p></table:table-cell></table:table-row></table:table>
+            """
+        let url = try file("notulen.odt", odt(body, deflate: deflated))
+        #expect(lines(try await DocumentText.read(url)) == [
+            "Overleg Zuidrand", "Aanwezig:\tMarieke  van der Steen", "Jan & Piet", "De AERIUS-berekening in de offerte",
+            "Opening", "Mededelingen", "Bakker", "RIVM",
+        ])
+    }
+
+    @Test func anOpenDocumentFileLeavesOutWhatIsNotItsText() async throws {
+        let body = """
+            <text:tracked-changes><text:changed-region><text:deletion><office:change-info><dc:creator>Piet</dc:creator>\
+            </office:change-info><text:p>vervallen</text:p></text:deletion></text:changed-region></text:tracked-changes>\
+            <text:p>Besluit<office:annotation><dc:creator>Piet</dc:creator><text:p>Opmerking</text:p></office:annotation>\
+            <text:note><text:note-citation>1</text:note-citation><text:note-body><text:p>Voetnoot</text:p></text:note-body></text:note>\
+             akkoord</text:p>\
+            <text:p>Zuid<drawing:frame><drawing:text-box><text:p>Bewonersavond</text:p></drawing:text-box>\
+            <svg-compatible:title>Logo</svg-compatible:title></drawing:frame>rand</text:p>
+            """
+        let url = try file("wijzigingen.odt", odt(body))
+        #expect(lines(try await DocumentText.read(url)) == ["Besluit akkoord", "Zuidrand", "Bewonersavond"])
+    }
+
+    @Test func aListInATextBoxDoesNotSplitTheWordAroundIt() async throws {
+        // The lines between the list's elements, in a file written with indentation.
+        let body = """
+            <text:p>Zuid<drawing:frame><drawing:text-box><text:section>
+              <text:list>
+                <text:list-header>
+                  <text:p>Agenda</text:p>
+                </text:list-header>
+                <text:list-item>
+                  <text:p>Opening</text:p>
+                </text:list-item>
+              </text:list>
+            </text:section></drawing:text-box></drawing:frame>rand</text:p>
+            """
+        let url = try file("lijst.odt", odt(body))
+        #expect(lines(try await DocumentText.read(url)) == ["Zuidrand", "Agenda", "Opening"])
+    }
+
+    #if os(macOS)
+    /// Files another program wrote, and its own reading of them.
+    @Test(arguments: [
+        ("notulen.docx", NSAttributedString.DocumentType.officeOpenXML), ("notulen.odt", .openDocument),
+    ])
+    func aFileFromAppKitIsReadAsAppKitReadsIt(name: String, type: NSAttributedString.DocumentType) async throws {
+        let url = try attributedFile(name, type)
+        let appKit = try NSAttributedString(url: url, options: [.documentType: type], documentAttributes: nil).string
         let found = lines(try await DocumentText.read(url))
-        #expect(found.contains("Overleg Zuidrand"), "\(found)")
-        #expect(found.contains("De AERIUS-berekening is klaar."), "\(found)")
+        #expect(found == document.components(separatedBy: "\n"))
+        #expect(found == lines(appKit).filter { !$0.isEmpty })
     }
     #endif
 
@@ -321,6 +483,8 @@ struct DocumentTextTests {
             #expect(DocumentText.Kind(type) == .text, "\(ext)")
         }
         #expect(DocumentText.Kind(try #require(UTType(filenameExtension: "jpe"))) == .image)
+        #expect(DocumentText.Kind(try #require(UTType(filenameExtension: "docx"))) == .word)
+        #expect(DocumentText.Kind(try #require(UTType(filenameExtension: "odt"))) == .openDocument)
         #expect(DocumentText.Kind(.zip) == nil)
         #expect(DocumentText.Kind(.json) == nil)
     }
@@ -334,11 +498,7 @@ struct DocumentTextTests {
         }
         let keynote = try #require(UTType(filenameExtension: "key"))
         #expect(!DocumentText.contentTypes.contains { keynote.conforms(to: $0) })
-        var extensions = ["pdf", "png", "jpg", "heic", "rtf", "html", "pptx", "txt", "md", "eml"]
-        #if os(macOS)
-        extensions += ["docx", "odt"]
-        #endif
-        for ext in extensions {
+        for ext in ["pdf", "png", "jpg", "heic", "rtf", "html", "docx", "odt", "pptx", "txt", "md", "eml"] {
             let type = try #require(UTType(filenameExtension: ext))
             #expect(DocumentText.contentTypes.contains { type.conforms(to: $0) }, "\(ext)")
         }
@@ -349,18 +509,24 @@ struct DocumentTextTests {
         // Set the "encrypted" flag of the first central directory entry.
         let central = try #require(encrypted.range(of: Data([0x50, 0x4b, 0x01, 0x02])))
         encrypted[central.lowerBound + 8] |= 1
-        var cases: [(String, Data)] = [
+        let cases: [(String, Data)] = [
             ("kapot.pdf", Data("%PDF-1.7 niet echt".utf8)),
             ("kapot.pptx", Data("geen zip".utf8)),
             ("versleuteld.pptx", encrypted),
             ("leeg.pptx", try zip([("[Content_Types].xml", Data("<Types/>".utf8))], deflate: false)),
+            ("kapot.docx", Data("geen zip".utf8)),
+            ("halverwege.docx", try zip([("word/document.xml", word("<w:p>\(run("Zuidrand"))").dropLast(9))], deflate: true)),
+            ("zonder.docx", try zip([("_rels/.rels", relations(to: "word/weg.xml"))], deflate: true)),
+            ("leeg.docx", try docx("<w:p/>")),
+            ("kapot.odt", Data("geen zip".utf8)),
+            ("zonder.odt", try zip([("mimetype", Data("application/vnd.oasis.opendocument.text".utf8))], deflate: false)),
+            // With a password, LibreOffice encrypts each part by itself.
+            ("versleuteld.odt", try zip([("content.xml", Data([0x9C, 0x01, 0xFE, 0x3C, 0x00]))], deflate: false)),
+            ("leeg.odt", try odt("<text:p/>")),
             ("kapot.png", Data("geen plaatje".utf8)),
             ("leeg.txt", Data(" \n\n ".utf8)),
             ("leeg.html", Data("<html><script>x</script></html>".utf8)),
         ]
-        #if os(macOS)
-        cases.append(("kapot.docx", Data("geen zip".utf8)))
-        #endif
         for (name, data) in cases {
             let url = try file(name, data)
             await #expect(throws: DocumentTextError.unreadable(fileName: name)) {

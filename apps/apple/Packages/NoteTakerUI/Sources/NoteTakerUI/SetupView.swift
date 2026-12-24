@@ -68,9 +68,8 @@ struct SetupView: View {
     @ViewBuilder private var page: some View {
         #if os(macOS)
         VStack(spacing: 10) {
-            Image(systemName: "waveform")
-                .font(.system(size: 34))
-                .foregroundStyle(.tint)
+            AnimatedAppIcon()
+                .padding(.bottom, 4)
             Text("Notulist klaarmaken", bundle: .module)
                 .font(.title2.weight(.medium))
             Text("Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten je Mac nooit.", bundle: .module)
@@ -162,13 +161,10 @@ struct SetupView: View {
 
     private var header: some View {
         VStack(spacing: 0) {
-            Image(systemName: "waveform")
-                .font(.system(size: 40))
-                .foregroundStyle(.tint)
-                .accessibilityHidden(true)
+            AnimatedAppIcon()
             Text("Notulist klaarmaken", bundle: .module)
                 .font(.title2.weight(.semibold))
-                .padding(.top, 8)
+                .padding(.top, 16)
                 .padding(.bottom, 6)
                 .accessibilityAddTraits(.isHeader)
             Text("Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten je Mac nooit.", bundle: .module)
