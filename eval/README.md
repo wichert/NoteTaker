@@ -395,3 +395,61 @@ open -W --stderr /tmp/macsound.log /tmp/apple-eval.app --args macsound --seconds
 ```
 
 Results are in ADR 0009.
+
+## Voices across recordings (ADR 0012)
+
+Whether the same person can be recognised in another recording. This is research: the app doesn't do it. `apple-eval voices` writes each speaker's voice embeddings as JSON, and `eval/voices.py` makes the test audio and scores them.
+
+- **`voices.py prepare`** makes the audio from the Dutch MLS test split: 26 files of one reader each, and 12 conversations of four readers. All of it is written clean, as over a poor call, and as in an echoing room. With `--ami` it also cuts the AMI meetings in two halves. It needs ffmpeg and duckdb, and takes about 4 minutes and 1.8 GB of disk space.
+- **`apple-eval voices`** embeds about every 3 s (`--window`) in which one person speaks. The speakers come from the app's speaker pass, or with `--rttm` from the reference. It also keeps the embedding per speaker the speaker pass makes itself.
+- **`voices.py score`** compares them, in seconds: by length of speech, by recording, by condition, and from the app's speakers to a proposed name, per threshold and margin. The bounds are over people, not trials.
+
+```bash
+R=eval/results/m-voices
+python3 -I eval/voices.py prepare --parquet eval/data/mls-nl/test-00000-of-00001.parquet --ami eval/data/ami --out $R
+list() { ls "$@" | paste -sd, -; }
+for c in clean call room; do
+  $E voices --audio "$(list $R/$c/solo-*.wav)" --rttm $R/$c --out $R/$c/solo
+  $E voices --audio "$(list $R/$c/talk-*.wav)" --out $R/$c/talk
+done
+$E voices --audio "$(list eval/data/ami/audio/*.wav)" --rttm eval/data/ami/rttm --out $R/ami/reference
+$E voices --audio "$(list eval/data/ami/audio/*.wav)" --out $R/ami/app
+$E voices --audio "$(list $R/halves/*.wav)" --rttm $R/halves --out $R/halves/reference
+$E voices --audio "$(list $R/halves/*.wav)" --out $R/halves/app
+python3 -I eval/voices.py score $R --meetings $R/ami eval/data/ami/rttm --meetings $R/halves $R/halves --json $R/score.json
+```
+
+The embeddings take about 6 minutes on an M1 Max that is busy with other work.
+
+Results, December 2026 (more in the ADR). Similarity is a cosine: mean, and the 5th percentile for the same person or the 95th for different people.
+
+| | Same person | Different people |
+|---|---|---|
+| Dutch, 60 s of speech, same recording | 0.95 (0.88) | |
+| the same, in another book | 0.89 (0.82) | 0.18 (0.51) |
+| the same, clean against an echoing room | 0.80 (0.69) | 0.18 (0.49) |
+| the same, a call against an echoing room | 0.77 (0.63) | 0.17 (0.48) |
+| Dutch, 5 s, in another book | 0.72 (0.56) | 0.14 (0.42) |
+| AMI, 60 s, a meeting's first half against its second | 0.90 (0.84) | 0.14 (0.43) |
+
+- **From the app's speakers to a name,** at a similarity of 0.70 and 0.1 above the next person: the right name in 1642 of 1728 cases, a wrong one in none, and no name for any of 3876 strangers. But that is 2 people with a profile and 6 strangers, so at 95% confidence up to 39% of strangers could still get a name.
+- **Two readers with voices alike (3034 and 3798) are merged by the speaker pass** in 8 of their 18 conversations. Those speakers are offered a name at every threshold.
+- **Windows of 10 s instead of 3 s** (`--window 10`) are a little better on 5 s of speech (0.77 against 0.72 in another book) and the same from 30 s. But 6 strangers then get a name at 0.65, where none do with 3 s: a threshold belongs to one way of making the embeddings.
+
+**What would settle it: people in more than one real meeting.** The AMI groups each met four times (a to d); only the first is in `eval/data/`. This fetches all sixteen, each from the table microphone and as a mix of the headsets (about 2 GB, CC BY 4.0). The addresses are written from memory and haven't been tried: check them first.
+
+```bash
+A=eval/data/ami-groups; mkdir -p $A/audio $A/rttm
+for m in {ES2004,IS1009,TS3003,EN2002}{a,b,c,d}; do
+  url=https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/$m/audio
+  curl -fL -o $A/audio/$m.wav $url/$m.Array1-01.wav
+  curl -fL -o $A/audio/$m-headset.wav $url/$m.Mix-Headset.wav
+  curl -fL -o $A/rttm/$m.rttm https://raw.githubusercontent.com/pyannote/AMI-diarization-setup/main/only_words/rttms/test/$m.rttm
+  cp $A/rttm/$m.rttm $A/rttm/$m-headset.rttm
+done
+$E voices --audio "$(list $A/audio/*.wav)" --rttm $A/rttm --out $R/ami-groups/reference
+$E voices --audio "$(list $A/audio/*.wav)" --out $R/ami-groups/app
+python3 -I eval/voices.py score $R --meetings $R/ami-groups $A/rttm
+```
+
+What follows a "-" in a file's name is the microphone. The score then has a column for the same person in another meeting *and* on another microphone, and never compares one meeting with itself. **Our own recordings** go the same way: a WAV and an RTTM per meeting, with the same name for the same person in each.
