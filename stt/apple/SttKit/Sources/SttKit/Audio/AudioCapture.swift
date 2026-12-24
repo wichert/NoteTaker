@@ -23,17 +23,24 @@ extension MicrophoneCapture: AudioCapture {}
 public final class FakeAudioCapture: AudioCapture, @unchecked Sendable {
     private let audio: any AudioSource
     private let speed: Double
+    private let refusesResume: @Sendable () -> Bool
     private let lock = NSLock()
     private var paused = false
     private var task: Task<Void, Never>?
     private var continuation: AsyncThrowingStream<[Float], Error>.Continuation?
 
-    public convenience init(samples: [Float], speed: Double = .infinity) {
-        self.init(audio: InMemoryAudio(samples), speed: speed)
+    public convenience init(
+        samples: [Float], speed: Double = .infinity, refusesResume: @escaping @Sendable () -> Bool = { false }
+    ) {
+        self.init(audio: InMemoryAudio(samples), speed: speed, refusesResume: refusesResume)
     }
 
     /// `audio` is read chunk by chunk: a file (``RawAudioFile``) takes no memory.
-    public init(audio: any AudioSource, speed: Double = .infinity) {
+    /// `refusesResume`: whether ``resume()`` fails now, as iOS may refuse the microphone.
+    public init(
+        audio: any AudioSource, speed: Double = .infinity, refusesResume: @escaping @Sendable () -> Bool = { false }
+    ) {
+        self.refusesResume = refusesResume
         self.audio = audio
         self.speed = speed
     }
@@ -77,7 +84,10 @@ public final class FakeAudioCapture: AudioCapture, @unchecked Sendable {
 
     private var isPaused: Bool { lock.withLock { paused } }
     public func pause() { lock.withLock { paused = true } }
-    public func resume() throws { lock.withLock { paused = false } }
+    public func resume() throws {
+        if refusesResume() { throw MicrophoneError.noInput }
+        lock.withLock { paused = false }
+    }
 
     public func stop() {
         let (task, continuation) = lock.withLock { () -> (Task<Void, Never>?, AsyncThrowingStream<[Float], Error>.Continuation?) in

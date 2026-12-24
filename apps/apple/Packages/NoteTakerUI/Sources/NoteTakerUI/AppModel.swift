@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import Observation
+import os
 import RecordingActivity
 import SttKit
 
@@ -84,15 +85,17 @@ public struct AudioInput: Sendable {
     #endif
 
     /// Plays `samples` as the "microphone", then silence until stopped.
-    /// `interruptions`: what the system does to the microphone meanwhile.
+    /// `interruptions`: what the system does to the microphone meanwhile; `refusesResume`:
+    /// whether it refuses the microphone when the recording wants to go on.
     public static func fake(
         _ samples: [Float], speed: Double = .infinity, permitted: Bool = true,
-        interruptions: (@Sendable () -> AsyncStream<AudioInterruption>)? = nil
+        interruptions: (@Sendable () -> AsyncStream<AudioInterruption>)? = nil,
+        refusesResume: @escaping @Sendable () -> Bool = { false }
     ) -> AudioInput {
         AudioInput(
             permission: { permitted ? .granted : .denied },
             requestPermission: { permitted },
-            makeCapture: { FakeAudioCapture(samples: samples, speed: speed) },
+            makeCapture: { FakeAudioCapture(samples: samples, speed: speed, refusesResume: refusesResume) },
             interruptions: interruptions)
     }
 }
@@ -239,6 +242,15 @@ public final class AppModel {
     private var captureTask: Task<Void, Never>?
     private var eventTask: Task<Void, Never>?
     private var interruptionTask: Task<Void, Never>?
+    /// The interruption the recording is paused for is over, but it doesn't go on yet.
+    private var interruptionOver = false
+    /// Tries to go on again after a refusal (``resumeRetries``).
+    private var resumeRetry: Task<Void, Never>?
+    /// The waits before each new try. Short: iOS suspends the app some 5 s after a call.
+    var resumeRetries: [Duration] = [.seconds(1), .seconds(2)]
+    /// Tells the person that the recording stays paused (iOS: a notification). None on the Mac.
+    public var pauseWarning: (any PauseWarning)?
+    private static let log = Logger(subsystem: "biz.simplon.notetaker", category: "recording")
     /// Long work that may go on when the person leaves the app (iOS: a
     /// `BGContinuedProcessingTask`, ADR 0011). None on the Mac.
     public var backgroundWork: (any BackgroundWork)?
@@ -1056,10 +1068,9 @@ public final class AppModel {
         guard capture != nil, active?.isStopping == false, active?.isPaused == true else { return }
         do {
             try capture?.resume()
-            active?.pause = nil
-            showStatus()
-            probe?.note("resume", for: active?.id)
+            resumed()
         } catch {
+            Self.logRefusal(error)
             recordingError = String(localized: "De microfoon kan niet verder opnemen.", bundle: .module)
         }
     }
@@ -1068,11 +1079,44 @@ public final class AppModel {
     /// the background): then it stays paused, and the record screen says why.
     private func resumeQuietly() -> Bool {
         guard capture != nil, active?.isStopping == false, active?.isPaused == true else { return false }
-        guard (try? capture?.resume()) != nil else { return false }
+        do {
+            try capture?.resume()
+        } catch {
+            Self.logRefusal(error)
+            probe?.note("resume_refused", for: active?.id)
+            return false
+        }
+        resumed()
+        return true
+    }
+
+    private func resumed() {
+        endInterruption()
         active?.pause = nil
         showStatus()
         probe?.note("resume", for: active?.id)
-        return true
+    }
+
+    /// Nothing is left to do after an interruption: the recording goes on or stops, or the next
+    /// interruption has begun.
+    private func endInterruption() {
+        interruptionOver = false
+        resumeRetry?.cancel()
+        resumeRetry = nil
+        if let id = active?.id { pauseWarning?.clear(for: id) }
+    }
+
+    /// Why iOS refused, in the device's log: nothing about the recording itself.
+    private static func logRefusal(_ error: Error) {
+        let error = error as NSError
+        log.error("The microphone can't go on: \(error.domain, privacy: .public) \(error.code, privacy: .public)")
+    }
+
+    /// The app came to the front (iOS): a recording that iOS paused, and that could not go on in
+    /// the background when the interruption was over, goes on now.
+    public func resumeAfterInterruption() {
+        guard interruptionOver, active?.pause?.byTheSystem == true else { return }
+        _ = resumeQuietly()
     }
 
     /// The Lock Screen's and the Dynamic Island's buttons (`RecordingControls`, ADR 0011).
@@ -1100,12 +1144,15 @@ public final class AppModel {
     }
 
     /// The system took the microphone (iOS: a call, Siri, an alarm), or gave it back (ADR 0011).
-    /// It pauses like "Pauze"; afterwards it goes on by itself if the system advises so, and
-    /// otherwise waits for "Verder opnemen". A pause of the person's own stays theirs.
+    /// It pauses like "Pauze"; afterwards it goes on by itself if the system advises so. If it
+    /// doesn't, or refuses the microphone, the person is warned, and the recording waits for
+    /// "Verder opnemen" or for the app to be opened. A pause of the person's own stays theirs.
     func interrupted(_ interruption: AudioInterruption) {
         guard let current = active, !current.isStopping else { return }
         switch interruption {
         case .began(let cause):
+            Self.log.notice("The system took the microphone: \(String(describing: cause), privacy: .public)")
+            endInterruption()
             let pause: ActiveRecording.Pause = switch cause {
             case .call: .call
             case .otherApp: .otherApp
@@ -1122,9 +1169,26 @@ public final class AppModel {
             showStatus()
             probe?.note("interruption", for: current.id)
         case .ended(let shouldResume):
+            Self.log.notice("The interruption is over; resume: \(shouldResume, privacy: .public)")
             probe?.note("interruption_end", for: current.id)
-            guard shouldResume, current.pause?.byTheSystem == true else { return }
-            _ = resumeQuietly()
+            guard current.pause?.byTheSystem == true else { return }
+            endInterruption()
+            interruptionOver = true
+            if shouldResume, resumeQuietly() { return }
+            // Before the new tries: the app may be suspended before they are done.
+            pauseWarning?.warn(byCall: current.pause == .call, for: current.id)
+            if shouldResume { retryResuming() }
+        }
+    }
+
+    /// The microphone may come free only a moment after the system says so.
+    private func retryResuming() {
+        resumeRetry = Task { [weak self, resumeRetries] in
+            for wait in resumeRetries {
+                try? await Task.sleep(for: wait)
+                guard !Task.isCancelled, let self, self.interruptionOver else { return }
+                if self.resumeQuietly() { return }
+            }
         }
     }
 
@@ -1145,6 +1209,7 @@ public final class AppModel {
             return
         }
         active?.isStopping = true
+        endInterruption()
         probe?.note("stop", for: id)
         #if os(iOS)
         // The record screen closes and the transcript opens (ADR 0011), also after something
@@ -1245,6 +1310,7 @@ public final class AppModel {
         let stream = try capture.start()
         self.capture = capture
         active?.isStarting = false
+        preparePauseWarning()
         probe?.begin(id, kind: .recording)
         eventTask = Task {
             for await event in session.events { apply(event) }
@@ -1370,7 +1436,16 @@ public final class AppModel {
         let progress: Double?
     }
 
+    /// The first recording asks whether it may warn, not when it has to.
+    private func preparePauseWarning() {
+        #if DEBUG
+        if isMeasuringUnattended { return } // nobody there to answer
+        #endif
+        pauseWarning?.prepare()
+    }
+
     private func clearRecording() {
+        endInterruption()
         stopWhenStarted = false
         // A failed start or finish: the system's progress ends too.
         finishJob?.end(success: false)

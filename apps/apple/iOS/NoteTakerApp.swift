@@ -16,6 +16,8 @@ struct NoteTakerApp: App {
         model.showsSuggestions = false
         // The recording on the Lock Screen and in the Dynamic Island, with Pause and Stop.
         model.showRecordingsOutsideTheApp()
+        // A recording that stays paused after a call says so.
+        model.pauseWarning = PauseNotification()
         _model = State(initialValue: model)
     }
 
@@ -36,8 +38,12 @@ struct NoteTakerApp: App {
         }
         .onChange(of: phase) { _, phase in
             if phase == .background { Task { await model.syncRecording() } }
-            // A Live Activity that couldn't be made in the background can be now.
-            if phase == .active { model.refreshRecordingStatus() }
+            if phase == .active {
+                // A recording that couldn't go on in the background after a call can now.
+                model.resumeAfterInterruption()
+                // A Live Activity that couldn't be made in the background can be now.
+                model.refreshRecordingStatus()
+            }
         }
         // The screen stays on while the models download (mockup 4c), whichever window shows it.
         .onChange(of: model.keepsScreenOn, initial: true) { _, on in
