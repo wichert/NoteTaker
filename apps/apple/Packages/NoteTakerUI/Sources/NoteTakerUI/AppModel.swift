@@ -353,6 +353,11 @@ public final class AppModel {
     public internal(set) var useCalendar: Bool
     /// The calendar was turned on, but the Mac did not allow it: Settings says where to allow it.
     public internal(set) var calendarDenied = false
+    /// The order the word lists are shown in, a context's and a recording's own. Kept in
+    /// `defaults` under "WordOrder".
+    public var wordOrder: WordOrder {
+        didSet { defaults.set(wordOrder.rawValue, forKey: WordOrder.key) }
+    }
 
     /// `exclusive`: lock the library, so a second copy of the app shows ``libraryInUse`` (the app
     /// does; tests that open a library twice do not). `defaults` keeps the choices made last
@@ -369,6 +374,7 @@ public final class AppModel {
         self.calendar = calendar
         self.defaults = defaults
         useCalendar = defaults.bool(forKey: Self.useCalendarKey)
+        wordOrder = defaults.string(forKey: WordOrder.key).flatMap(WordOrder.init(rawValue:)) ?? .added
     }
 
     /// The app's own folders and the real models. Debug builds launched with

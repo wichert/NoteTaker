@@ -58,7 +58,11 @@ struct PrepareSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             title.font(.title3.weight(.semibold))
             contextRow
-            header(Text("Woorden van deze opname", bundle: .module))
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                header(Text("Woorden van deze opname", bundle: .module))
+                Spacer(minLength: 8)
+                WordOrderMenu(model: model, target: target)
+            }
             WordTable(model: model, target: target, showsOrigin: true, inset: 0)
                 .frame(height: 200)
             header(Text("Stukken", bundle: .module))

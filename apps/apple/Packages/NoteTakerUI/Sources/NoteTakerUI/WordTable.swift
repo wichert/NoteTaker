@@ -15,6 +15,8 @@ struct WordTable: View {
     @State private var selection: Set<UUID> = []
     @State private var newWord = ""
     @State private var newAlternatives = ""
+    /// The word just added: scrolled to, wherever the order puts it.
+    @State private var newest: UUID?
     @FocusState private var focus: Field?
     #if os(iOS)
     /// "Woorden uit … verwijderen" asks first on iOS, where undo by shaking is hard to find (as
@@ -34,7 +36,16 @@ struct WordTable: View {
             Divider()
             // The table scrolls and may shrink; the empty message lies over it, so it never makes
             // the window's content taller than the window.
-            table.frame(minHeight: 120, maxHeight: .infinity).overlay {
+            ScrollViewReader { proxy in
+                table.onChange(of: newest) { _, id in
+                    guard let id else { return }
+                    newest = nil
+                    // Once the table has its row. Not selected as well: a selected row that is
+                    // scrolled away stays marked when the selection changes.
+                    DispatchQueue.main.async { proxy.scrollTo(id) }
+                }
+            }
+            .frame(minHeight: 120, maxHeight: .infinity).overlay {
                 if terms.isEmpty {
                     ContentUnavailableView {
                         Label { Text("Nog geen woorden", bundle: .module) } icon: {
@@ -69,23 +80,40 @@ struct WordTable: View {
     }
 
     private var table: some View {
-        Table(terms, selection: $selection) {
+        Table(of: WordListTerm.self, selection: $selection) {
             TableColumn(Text("Woord", bundle: .module)) { term in
                 CommitField(value: term.text, prompt: Text("Woord", bundle: .module)) { text in
                     model.updateWord(term.id, in: target, text: text, alternatives: term.alternatives, undo: undo)
                 }
             }
             TableColumn(Text("Ook gezegd als", bundle: .module)) { term in
-                // A word from a document says where it came from until it gets an alternative.
+                // A word from a document says where it came from until it gets an alternative; under
+                // the document's title it needn't.
                 CommitField(
                     value: term.alternatives.joined(separator: ", "),
-                    prompt: term.source.map { Text("uit \($0)", bundle: .module).foregroundStyle(.secondary) }
-                        ?? (showsOrigin
-                            ? Text("zelf toegevoegd", bundle: .module).foregroundStyle(.secondary)
-                            : Text("—", bundle: .module))
+                    prompt: origin(of: term) ?? Text("—", bundle: .module)
                 ) { text in
                     model.updateWord(
                         term.id, in: target, text: term.text, alternatives: AppModel.alternatives(from: text), undo: undo)
+                }
+            }
+        } rows: {
+            #if os(iOS)
+            // iOS puts the column titles in place of the first section's title: this empty
+            // section gives up its own.
+            if model.wordOrder == .document {
+                Section { ForEach([WordListTerm]()) { TableRow($0) } }
+            }
+            #endif
+            ForEach(model.wordOrder.groups(of: terms)) { group in
+                if group.origin == nil {
+                    ForEach(group.terms) { TableRow($0) }
+                } else {
+                    Section {
+                        ForEach(group.terms) { TableRow($0) }
+                    } header: {
+                        group.title
+                    }
                 }
             }
         }
@@ -125,10 +153,20 @@ struct WordTable: View {
         #endif
     }
 
+    /// "uit agenda.pdf" or "zelf toegevoegd"; nil when nothing is said, or a title says it.
+    private func origin(of term: WordListTerm) -> Text? {
+        switch WordDetail.of(term, showsOrigin: showsOrigin, grouped: model.wordOrder == .document) {
+        case .source(let source): Text("uit \(source)", bundle: .module).foregroundStyle(.secondary)
+        case .own: Text("zelf toegevoegd", bundle: .module).foregroundStyle(.secondary)
+        case .alternatives, .none: nil
+        }
+    }
+
     private func add() {
-        guard model.addWord(newWord, alternatives: AppModel.alternatives(from: newAlternatives), to: target, undo: undo)
-            != nil
+        guard let id = model.addWord(
+            newWord, alternatives: AppModel.alternatives(from: newAlternatives), to: target, undo: undo)
         else { return }
+        newest = id
         newWord = ""
         newAlternatives = ""
         focus = .word
@@ -151,7 +189,8 @@ struct WordTable: View {
 }
 
 /// What a word's row says under the word in the iPhone's list (mockups-ios 6a): the other ways it
-/// is said, else the document it comes from, else, in the sheet, that the person typed it.
+/// is said, else the document it comes from, else, in the sheet, that the person typed it. In a
+/// list by document (`grouped`) the titles say where the words come from.
 enum WordDetail: Equatable, Sendable {
     case alternatives([String])
     case source(String)
@@ -159,8 +198,9 @@ enum WordDetail: Equatable, Sendable {
     case own
     case none
 
-    static func of(_ term: WordListTerm, showsOrigin: Bool) -> WordDetail {
+    static func of(_ term: WordListTerm, showsOrigin: Bool, grouped: Bool = false) -> WordDetail {
         if !term.alternatives.isEmpty { return .alternatives(term.alternatives) }
+        if grouped { return .none }
         if let source = term.source { return .source(source) }
         return showsOrigin ? .own : .none
     }

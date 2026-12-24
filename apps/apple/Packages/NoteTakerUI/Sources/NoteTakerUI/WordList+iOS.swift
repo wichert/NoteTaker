@@ -29,9 +29,10 @@ struct WordListScreen: View {
 }
 
 /// A word list in a compact width (mockups-ios 6a), in place of ``WordTable``'s table: a section
-/// to add a word, then the words, each with what ``WordDetail`` says under it. A tap opens the
-/// word's screen (``WordEditor``, pushed as `route`), a swipe to the left removes it. Sections
-/// for the caller's `List`: a context's list, and the words in "Opname voorbereiden…".
+/// to add a word, then the words in the order chosen, each with what ``WordDetail`` says under
+/// it. A tap opens the word's screen (``WordEditor``, pushed as `route`), a swipe to the left
+/// removes it. Sections for the caller's `List`: a context's list, and the words in "Opname
+/// voorbereiden…".
 struct WordList<Route: Hashable>: View {
     @Bindable var model: AppModel
     let target: AppModel.WordTarget
@@ -80,22 +81,33 @@ struct WordList<Route: Hashable>: View {
             }
         } else {
             Section {
-                ForEach(terms) { term in
-                    NavigationLink(value: route(term.id)) {
-                        WordRow(term: term, showsOrigin: showsOrigin)
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        // Undone by shaking, or with three fingers.
-                        Button(role: .destructive) {
-                            model.removeWords([term.id], from: target, undo: undo)
-                        } label: {
-                            // Text, not a Label: a swipe button shows only a Label's icon.
-                            Text("Verwijderen", bundle: .module)
-                        }
-                    }
-                }
+                WordOrderPicker(model: model)
             } header: {
                 Text("\(terms.count) woorden", bundle: .module)
+            }
+            ForEach(model.wordOrder.groups(of: terms)) { group in
+                Section {
+                    ForEach(group.terms, content: row)
+                } header: {
+                    if group.origin != nil { group.title }
+                }
+            }
+        }
+    }
+
+    private func row(_ term: WordListTerm) -> some View {
+        NavigationLink(value: route(term.id)) {
+            WordRow(
+                text: term.text,
+                detail: .of(term, showsOrigin: showsOrigin, grouped: model.wordOrder == .document))
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            // Undone by shaking, or with three fingers.
+            Button(role: .destructive) {
+                model.removeWords([term.id], from: target, undo: undo)
+            } label: {
+                // Text, not a Label: a swipe button shows only a Label's icon.
+                Text("Verwijderen", bundle: .module)
             }
         }
     }
@@ -176,14 +188,14 @@ struct ReturnField: UIViewRepresentable {
 
 /// A word, and under it what ``WordDetail`` says.
 private struct WordRow: View {
-    let term: WordListTerm
-    let showsOrigin: Bool
+    let text: String
+    let detail: WordDetail
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: term.text)
+            Text(verbatim: text)
             Group {
-                switch WordDetail.of(term, showsOrigin: showsOrigin) {
+                switch detail {
                 case .alternatives(let alternatives):
                     Text("Ook gezegd als: \(alternatives.joined(separator: ", "))", bundle: .module)
                 case .source(let source):

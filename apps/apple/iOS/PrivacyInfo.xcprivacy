@@ -36,7 +36,7 @@
 				<string>E174.1</string>
 			</array>
 		</dict>
-		<!-- The app's own settings (the calendar, the last context, where fixed words go). -->
+		<!-- The app's own settings (the calendar, the last context, where fixed words go, the word lists' order). -->
 		<dict>
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>

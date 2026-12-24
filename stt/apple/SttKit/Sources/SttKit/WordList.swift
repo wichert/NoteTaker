@@ -8,18 +8,26 @@ public struct WordListTerm: Codable, Sendable, Hashable, Identifiable {
     public var alternatives: [String]
     /// The document the word was found in (its file name), or nil for a word typed in.
     public var source: String?
+    /// When the word came on the list, or nil for one from before this was kept. Only for the
+    /// order the list is shown in: two lists are compared by their words (``added(from:to:)``).
+    public var added: Date?
 
-    public init(id: UUID = UUID(), text: String, alternatives: [String] = [], source: String? = nil) {
+    /// `added` is kept to the second, as the library's files write it: a list read back equals
+    /// the one saved.
+    public init(
+        id: UUID = UUID(), text: String, alternatives: [String] = [], source: String? = nil, added: Date? = nil
+    ) {
         self.id = id
         self.text = text
         self.alternatives = alternatives
         self.source = source
+        self.added = added.map { Date(timeIntervalSince1970: $0.timeIntervalSince1970.rounded(.down)) }
     }
 
     /// For the core.
     public var term: Term { Term(text: text, alternatives: alternatives) }
 
-    enum CodingKeys: String, CodingKey { case id, text, alternatives, source }
+    enum CodingKeys: String, CodingKey { case id, text, alternatives, source, added }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -27,11 +35,12 @@ public struct WordListTerm: Codable, Sendable, Hashable, Identifiable {
         text = try c.decode(String.self, forKey: .text)
         alternatives = try c.decodeIfPresent([String].self, forKey: .alternatives) ?? []
         source = try c.decodeIfPresent(String.self, forKey: .source)
+        added = try c.decodeIfPresent(Date.self, forKey: .added)
     }
 
-    /// The lists merged (ADR 0010), in order: each text once, with the first entry's id and
-    /// source and the alternatives of all of them; texts and alternatives trimmed, empty ones
-    /// dropped. A recording's own list comes first, then its context's.
+    /// The lists merged (ADR 0010), in order: each text once, with the first entry's id,
+    /// source and date and the alternatives of all of them; texts and alternatives trimmed, empty
+    /// ones dropped. A recording's own list comes first, then its context's.
     public static func merged(_ lists: [[WordListTerm]]) -> [WordListTerm] {
         var out: [WordListTerm] = []
         var index: [String: Int] = [:]
@@ -48,7 +57,7 @@ public struct WordListTerm: Codable, Sendable, Hashable, Identifiable {
                 } else {
                     i = out.count
                     index[text] = i
-                    out.append(WordListTerm(id: term.id, text: text, source: term.source))
+                    out.append(WordListTerm(id: term.id, text: text, source: term.source, added: term.added))
                 }
                 for alternative in alternatives where !out[i].alternatives.contains(alternative) {
                     out[i].alternatives.append(alternative)
