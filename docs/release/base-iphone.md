@@ -150,7 +150,7 @@ Five kills, during a recording and while finishing it, and the text came out ide
 
 ## Checklist: what only a person with the phone can do
 
-Launch with `-Measure YES` (above), and copy each recording back with `eval/ios/pull.sh`. None of these has been done yet.
+Launch with `-Measure YES` (above), and copy each recording back with `eval/ios/pull.sh`. Done so far: only a declined call (part of 2), on an iPhone 17 Pro on 2026-12-24.
 
 1. **An hour with the screen locked.** No cable, start recording, lock the phone, put it on the table. After an hour: Stop, and wait until it is ready. Check:
    - the text runs to the end;
@@ -158,7 +158,8 @@ Launch with `-Measure YES` (above), and copy each recording back with `eval/ios/
    - battery per hour, thermal state, memory and backlog, for the table above.
 2. **A call during a recording.** Lock the phone and call it. Once answered and once declined. Check:
    - the recording pauses, and the Lock Screen says "Gepauzeerd tijdens een gesprek";
-   - it goes on by itself after the call, or stays paused with "Verder opnemen";
+   - it goes on by itself within a few seconds after the call, with the phone still locked. Both with the app in front when the phone was locked, and with another app in front. The device's log says "Active again in the background, sharing the sound with other apps" (subsystem `biz.simplon.notetaker`);
+   - if it stays paused, a notification says so within some 5 seconds, and opening the app lets it go on;
    - "Pauze", "Verder opnemen" and "Stoppen" on the Lock Screen work after the call, without unlocking. If "Verder opnemen" has to open the app, it goes on recording there.
 3. **AirPods during a recording.** Connect them, speak, disconnect them. The recording goes on both times, with at most a short gap.
 4. **Leaving the app while it finishes.** Stop after at least ten minutes, then go to the Home Screen and lock the phone. Check:

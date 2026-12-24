@@ -81,7 +81,11 @@ The core is sans-IO (ADR 0001), so none of this reaches it: it is all host work 
   - The record screen says why it paused: "Gepauzeerd tijdens een gesprek", "Gepauzeerd: een andere app had de microfoon nodig", or "Gepauzeerd: de microfoon is even niet beschikbaar" (`ActiveRecording.pause`). After Stop it no longer does.
   - `AppModel` listens before the capture makes the session active, so an interruption at the very start is seen too. Pause and resume are taken only once the capture has started.
 - **When it ends with `.shouldResume`,** the capture goes on by itself.
+  - **In the background iOS refuses that to an app that wants the sound for itself** (`cannotInterruptOthers`), although it has just advised to resume. Seen on an iPhone on 2026-12-24: a call rejected after five seconds with the app in the background paused a recording for good, and 74 minutes of a meeting were lost. So `AudioSession.reactivate` then shares the sound (`.mixWithOthers`) and tries again. The price: until that recording ends, another app's sound no longer stops when it goes on, and may be recorded. A recording that starts, or goes on with the app in front, still has the sound for itself. Tried on the same phone that day: two recordings went on after a declined call.
+  - If iOS still refuses, it is tried again after 1 and 3 seconds (`AppModel.resumeRetries`); iOS suspends the app about 5 seconds after the interruption.
 - **Otherwise** the recording stays paused, and the record screen says so, with "Verder opnemen".
+- **A recording that stays paused says so:** a notification with a sound (`PauseWarning`, `PauseNotification`), without the recording's title. It is planned 5 seconds ahead, so it comes when the app is suspended too, and is taken back when the recording goes on or stops. The first recording asks for permission. Not when an interruption has no end: iOS doesn't always tell.
+- **Opening the app** lets a recording go on that the system paused, once the interruption is over (`AppModel.resumeAfterInterruption`), also without `.shouldResume`.
 - **A pause of the person's own stays theirs:** an interruption during it neither changes it nor resumes it.
 
 ### Recording with the screen locked

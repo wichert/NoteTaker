@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import os
 import SttKit
 import Testing
 @testable import NoteTakerUI
@@ -71,6 +72,86 @@ struct BackgroundTests {
         #expect(model.active?.pause == nil)
         try await waitUntil { (model.active?.status.duration ?? 0) > paused + 1 }
         await model.stopRecording()
+    }
+
+    /// A recording whose microphone iOS refuses after an interruption while `refused` is true
+    /// (a rejected call with the phone locked), and the warnings given.
+    func refusedRecording(
+        retries: [Duration]
+    ) async throws -> (AppModel, AsyncStream<AudioInterruption>.Continuation, OSAllocatedUnfairLock<Bool>, FakePauseWarning) {
+        let (stream, system) = AsyncStream<AudioInterruption>.makeStream()
+        let refused = OSAllocatedUnfairLock(initialState: true)
+        let input = AudioInput.fake(
+            speech, speed: 5, interruptions: { stream }, refusesResume: { refused.withLock { $0 } })
+        let model = AppModel(store: RecordingStore(baseDirectory: base), models: .fake, input: input)
+        let warning = FakePauseWarning()
+        model.pauseWarning = warning
+        model.resumeRetries = retries
+        await model.start()
+        await model.startRecording()
+        try await waitUntil { (model.active?.status.duration ?? 0) >= 2 }
+        #expect(warning.prepared == 1)
+        system.yield(.began(.call))
+        try await waitUntil { model.active?.pause == .call }
+        #expect(warning.shown.isEmpty)
+        return (model, system, refused, warning)
+    }
+
+    @Test func aRefusedResumeIsTriedAgain() async throws {
+        let (model, system, refused, warning) = try await refusedRecording(
+            retries: Array(repeating: .milliseconds(100), count: 300))
+        let paused = try await standsStill(model)
+        system.yield(.ended(shouldResume: true))
+        try await waitUntil { warning.shown.count == 1 }
+        #expect(warning.byCall == [true])
+        #expect(model.active?.pause == .call)
+        // The microphone comes free: it goes on by itself, and the warning is taken back.
+        refused.withLock { $0 = false }
+        try await waitUntil { model.active?.pause == nil }
+        #expect(warning.shown.isEmpty)
+        try await waitUntil { (model.active?.status.duration ?? 0) > paused + 1 }
+        #expect(model.recordingError == nil)
+        await model.stopRecording()
+    }
+
+    @Test func aRecordingThatStaysPausedGoesOnWhenTheAppOpens() async throws {
+        let (model, system, refused, warning) = try await refusedRecording(retries: [.milliseconds(10)])
+        // During the call the app comes to the front: not yet.
+        refused.withLock { $0 = false }
+        model.resumeAfterInterruption()
+        #expect(model.active?.pause == .call)
+        refused.withLock { $0 = true }
+        system.yield(.ended(shouldResume: true))
+        try await waitUntil { warning.shown.count == 1 }
+        try await Task.sleep(for: .milliseconds(500)) // past the last new try
+        refused.withLock { $0 = false }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(model.active?.pause == .call)
+        #expect(warning.shown.count == 1)
+        model.resumeAfterInterruption()
+        #expect(model.active?.pause == nil)
+        #expect(warning.shown.isEmpty)
+        // Paused by the person since: opening the app doesn't undo that.
+        model.pauseRecording()
+        model.resumeAfterInterruption()
+        #expect(model.active?.pause == .person)
+        await model.stopRecording()
+    }
+
+    @Test func withoutTheSystemsAdviceThePersonIsWarned() async throws {
+        let (model, system, refused, warning) = try await refusedRecording(retries: [.milliseconds(10)])
+        refused.withLock { $0 = false }
+        system.yield(.ended(shouldResume: false))
+        try await waitUntil { warning.shown.count == 1 }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(model.active?.pause == .call) // not tried by itself
+        // A next call takes the warning back; after it, there is one again.
+        system.yield(.began(.call))
+        try await waitUntil { warning.shown.isEmpty }
+        system.yield(.ended(shouldResume: false))
+        try await waitUntil { warning.shown.count == 1 }
+        await model.stopRecording()
+        #expect(warning.shown.isEmpty)
     }
 
     @Test func aPauseOfThePersonsOwnStaysTheirs() async throws {
@@ -383,6 +464,23 @@ final class FakeBackgroundWork: BackgroundWork {
         jobs.append(job)
         return job
     }
+}
+
+/// The warnings now shown (or on their way).
+@MainActor
+final class FakePauseWarning: PauseWarning {
+    var prepared = 0
+    var shown: Set<UUID> = []
+    var byCall: [Bool] = []
+
+    func prepare() { prepared += 1 }
+
+    func warn(byCall: Bool, for recording: UUID) {
+        shown.insert(recording)
+        self.byCall.append(byCall)
+    }
+
+    func clear(for recording: UUID) { shown.remove(recording) }
 }
 
 @MainActor

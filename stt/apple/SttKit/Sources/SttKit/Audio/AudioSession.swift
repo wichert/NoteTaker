@@ -47,6 +47,8 @@ public final class AudioSession: @unchecked Sendable {
     /// Read on the main queue only, where CallKit updates it.
     private let calls = CXCallObserver()
     private let callWatch = CallWatch()
+    private static let log = Logger(subsystem: "biz.simplon.notetaker", category: "audio")
+    private static let options: AVAudioSession.CategoryOptions = [.allowBluetoothHFP, .defaultToSpeaker]
     #endif
 
     init() {}
@@ -59,7 +61,7 @@ public final class AudioSession: @unchecked Sendable {
         // interrupt its input.
         if state.withLockUnchecked({ $0.uses.isEmpty }) {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: mode, options: [.allowBluetoothHFP, .defaultToSpeaker])
+            try session.setCategory(.playAndRecord, mode: mode, options: Self.options)
             try session.setActive(true)
             state.withLockUnchecked { $0.interrupted = false }
         }
@@ -79,14 +81,47 @@ public final class AudioSession: @unchecked Sendable {
     }
 
     /// Makes the session active again after an interruption, before the capture goes on.
+    ///
+    /// An app in the background may not take the sound for itself, not even when the system has
+    /// just advised it to resume after a call (`cannotInterruptOthers`). There it shares the
+    /// sound with other apps instead, until the recording ends: ``begin(_:)`` sets up the next.
     public func reactivate() throws {
         #if os(iOS)
-        try AVAudioSession.sharedInstance().setActive(true)
+        let session = AVAudioSession.sharedInstance()
+        do {
+            let shared = try Self.activate({ try session.setActive(true) }, sharing: {
+                try session.setCategory(.playAndRecord, mode: mode, options: Self.options.union(.mixWithOthers))
+            })
+            if shared { Self.log.notice("Active again in the background, sharing the sound with other apps") }
+        } catch {
+            // The next try, maybe with the app in front, asks for the sound alone again.
+            if Self.refusedInBackground(error) {
+                try? session.setCategory(.playAndRecord, mode: mode, options: Self.options)
+            }
+            throw error
+        }
         state.withLockUnchecked { $0.interrupted = false }
         #endif
     }
 
     #if os(iOS)
+    /// Runs `activate`; if that is refused because the app is in the background, runs `sharing`
+    /// and tries once more. Returns whether it shares the sound now.
+    static func activate(_ activate: () throws -> Void, sharing: () throws -> Void) throws -> Bool {
+        do {
+            try activate()
+            return false
+        } catch where refusedInBackground(error) {
+            try sharing()
+            try activate()
+            return true
+        }
+    }
+
+    static func refusedInBackground(_ error: Error) -> Bool {
+        AVAudioSession.ErrorCode(rawValue: (error as NSError).code) == .cannotInterruptOthers
+    }
+
     /// The capture couldn't go on because the hardware was taken before the system said so:
     /// reported as an interruption (the system's own, if it follows, says better why). On the
     /// main queue.
