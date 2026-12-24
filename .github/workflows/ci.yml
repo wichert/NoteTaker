@@ -60,20 +60,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      # A cold simulator takes minutes to start here. Left to xcodebuild, that sometimes takes longer
-      # than it waits ("The test runner hung before establishing connection"), so it starts now,
-      # while the code compiles. ci-test.sh waits until it is ready before it runs the tests.
-      - name: Start the simulator in the background
-        run: nohup sh -c 'xcrun simctl bootstatus "$(./scripts/ios-simulator.sh)" -b' > "$RUNNER_TEMP/simulator.log" 2>&1 &
       - uses: ./.github/actions/apple-setup
         with:
           cache: ios-tests
           derived-data: build/DerivedData-iosapp
       - name: SttKit, NoteTakerUI and iOS app tests
         run: ./scripts/ci-test.sh ios
-      - name: Simulator log
-        if: failure()
-        run: cat "$RUNNER_TEMP/simulator.log"
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

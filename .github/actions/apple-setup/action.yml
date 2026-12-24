@@ -12,9 +12,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: dtolnay/rust-toolchain@stable
-      with:
-        targets: aarch64-apple-ios,aarch64-apple-ios-sim
     - name: Versions
       id: versions
       shell: bash
@@ -24,7 +21,7 @@ runs:
         echo "COMPILATION_CACHE=$GITHUB_WORKSPACE/build/CompilationCache" >> "$GITHUB_ENV"
 
     # The core with all its slices, the same for every job. Built only when it, its build script,
-    # Rust or Xcode changed.
+    # Xcode or the image's Rust changed; Rust's targets are needed only then.
     - name: Rust core from the cache
       id: core
       uses: actions/cache@v4
@@ -33,6 +30,10 @@ runs:
           stt/apple/SttKit/SttCoreFFI.xcframework
           stt/apple/SttKit/Sources/SttCoreBindings/stt_core.swift
         key: apple-core-${{ steps.versions.outputs.rust }}-${{ steps.versions.outputs.xcode }}-${{ hashFiles('stt/core/**/*.rs', 'stt/core/**/Cargo.toml', 'stt/core/Cargo.lock', 'stt/core/.cargo/config.toml', 'scripts/build-apple-core.sh') }}
+    - uses: dtolnay/rust-toolchain@stable
+      if: steps.core.outputs.cache-hit != 'true'
+      with:
+        targets: aarch64-apple-ios,aarch64-apple-ios-sim
     - uses: Swatinem/rust-cache@v2
       if: steps.core.outputs.cache-hit != 'true'
       with:

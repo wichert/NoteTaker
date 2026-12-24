@@ -43,6 +43,9 @@ xcodebuild build-for-testing -project apps/apple/NoteTaker.xcodeproj -scheme "$s
     -destination "$build_for" -derivedDataPath "$derived" -quiet ${settings[@]+"${settings[@]}"}
 
 if [ "$1" = ios ]; then
+    # A cold simulator takes minutes to start on CI. Left to xcodebuild, that sometimes takes longer
+    # than it waits ("The test runner hung before establishing connection"). Not earlier, next to
+    # the build: the two together are far slower there than one after the other.
     step "Simulator"
     simulator=$(./scripts/ios-simulator.sh)
     xcrun simctl bootstatus "$simulator" -b
