@@ -31,6 +31,7 @@ mod ffi;
 pub mod glossary;
 mod journal;
 pub mod language;
+mod links;
 pub mod speakers;
 pub mod suggestions;
 pub mod synth;
