@@ -16,6 +16,11 @@ struct WordTable: View {
     @State private var newWord = ""
     @State private var newAlternatives = ""
     @FocusState private var focus: Field?
+    #if os(iOS)
+    /// "Woorden uit … verwijderen" asks first on iOS, where undo by shaking is hard to find (as
+    /// ``WordEditor`` does); the Mac has Edit > Undo.
+    @State private var confirmDocument: String?
+    #endif
 
     private enum Field: Hashable { case word, alternatives }
 
@@ -88,7 +93,13 @@ struct WordTable: View {
             // A context's words from a document can be taken off together (ADR 0010 section 3).
             if case .context = target {
                 ForEach(sources(of: ids), id: \.self) { source in
-                    Button { model.removeDocument(named: source, from: target, undo: undo) } label: {
+                    Button {
+                        #if os(iOS)
+                        confirmDocument = source
+                        #else
+                        model.removeDocument(named: source, from: target, undo: undo)
+                        #endif
+                    } label: {
                         Text("Woorden uit \(source) verwijderen", bundle: .module)
                     }
                 }
@@ -97,6 +108,21 @@ struct WordTable: View {
                 .disabled(ids.isEmpty)
         }
         .onDeleteKey { remove(selection) }
+        #if os(iOS)
+        .confirmationDialog(
+            Text("Woorden uit \(confirmDocument ?? "") verwijderen?", bundle: .module),
+            isPresented: Binding(get: { confirmDocument != nil }, set: { if !$0 { confirmDocument = nil } }),
+            titleVisibility: .questionTitle, presenting: confirmDocument
+        ) { source in
+            Button(role: .destructive) { model.removeDocument(named: source, from: target, undo: undo) } label: {
+                Text("\(terms.count { $0.source == source }) woorden verwijderen", bundle: .module)
+            }
+        } message: { _ in
+            if case .context(let id) = target, let context = model.context(id) {
+                Text("Ze gaan uit de woordenlijst van \(context.name). Het stuk zelf blijft waar het staat.", bundle: .module)
+            }
+        }
+        #endif
     }
 
     private func add() {
@@ -121,5 +147,36 @@ struct WordTable: View {
         guard !ids.isEmpty else { return }
         model.removeWords(ids, from: target, undo: undo)
         selection.subtract(ids)
+    }
+}
+
+/// What a word's row says under the word in the iPhone's list (mockups-ios 6a): the other ways it
+/// is said, else the document it comes from, else, in the sheet, that the person typed it.
+enum WordDetail: Equatable, Sendable {
+    case alternatives([String])
+    case source(String)
+    /// "zelf toegevoegd": only where the origin is shown (the sheet, mockup 7).
+    case own
+    case none
+
+    static func of(_ term: WordListTerm, showsOrigin: Bool) -> WordDetail {
+        if !term.alternatives.isEmpty { return .alternatives(term.alternatives) }
+        if let source = term.source { return .source(source) }
+        return showsOrigin ? .own : .none
+    }
+}
+
+/// A word as changed on its own screen (mockups-ios 6b), to save once when the person is done.
+struct WordEdit: Equatable, Sendable {
+    var text: String
+    var alternatives: [String]
+
+    /// What the fields make of `term`: nil when that changes nothing. An emptied word keeps its
+    /// text: removing it is a button of its own there.
+    static func change(of term: WordListTerm, text: String, alternatives: String) -> WordEdit? {
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = typed.isEmpty ? term.text : typed
+        let edit = WordEdit(text: text, alternatives: AppModel.alternatives(from: alternatives).filter { $0 != text })
+        return edit == WordEdit(text: term.text, alternatives: term.alternatives) ? nil : edit
     }
 }

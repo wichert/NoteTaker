@@ -12,11 +12,18 @@ public struct ModelProvider: Sendable {
     /// For suggestions after a recording (ADR 0007). The fake one is not available, so only
     /// names are checked.
     public var languageModel: any LanguageModel = FakeLanguageModel(available: false)
+    /// Bytes the downloaded models take, for the settings (iOS); nil when unknown. Reads the
+    /// models' folder, so not on the main actor.
+    public var diskUsage: @Sendable () async -> Int64? = { nil }
 
     public static func real(_ models: SpeechModels) -> ModelProvider {
         ModelProvider(
             isDownloaded: { models.isDownloaded }, load: { try await models.load(progress: $0) },
-            languageModel: FoundationLanguageModel())
+            languageModel: FoundationLanguageModel(),
+            diskUsage: {
+                let bytes = await Task.detached(priority: .utility) { models.diskUsage() }.value
+                return bytes > 0 ? bytes : nil
+            })
     }
 
     public static let fake = ModelProvider(isDownloaded: { true }, load: { _ in .fake })
@@ -106,10 +113,26 @@ public struct ActiveRecording: Equatable, Sendable {
     /// A meeting that has gone on for a while without any sound from the Mac: most likely the
     /// permission to record it is missing.
     public var hearsNothingFromTheMac: Bool { isMeeting && macSoundHeard == false && status.duration >= 30 }
+    /// Still starting: the speech recognition is made ready and the microphone started (on a
+    /// first launch that can take a while). Pause waits for it; Stop cancels it (no microphone).
+    public var isStarting = true
     /// Stop was pressed: the last words are being transcribed.
     public var isStopping = false
+    /// Made just now (nothing recorded in it before), not an interrupted one continued.
+    public var isNew = false
+    /// After Stop: how far the last words are transcribed, 0...1.
+    public var lastWordsProgress: Double?
     /// After Stop: how far telling the speakers apart is, 0...1.
     public var speakerProgress: Double?
+    /// After Stop: how far the step being done is ("Sprekers herkennen…" once it has begun, else
+    /// the last words), as the Lock Screen shows it; nil until that is known.
+    public var finishingProgress: Double? { speakerProgress ?? lastWordsProgress }
+    /// After Stop: how far the whole final pass is (the last words, then the speakers), as the
+    /// system's progress for it and the library's row show it: it only goes forward.
+    public var overallFinishingProgress: Double? {
+        if let speakerProgress { return AppModel.lastWordsShare + (1 - AppModel.lastWordsShare) * speakerProgress }
+        return lastWordsProgress.map { AppModel.lastWordsShare * $0 }
+    }
     /// A document given during the recording: how many of its words are used from now on, or
     /// that it could not be read (mockup 8). Gone after a few seconds.
     public var documentNote: DocumentNote?
@@ -173,8 +196,13 @@ public final class AppModel {
     public private(set) var suggesting: UUID?
     /// Recordings waiting for their turn (the first one is being imported).
     public private(set) var queue: [UUID] = []
-    /// The recording or context shown in the window. New imports are selected.
+    /// The recording or context shown in the window. New imports are selected, unless
+    /// ``selectsNewImports`` is off.
     public var selection: UUID?
+    /// Whether an import shows its first recording. Off in the iPhone's stack (ADR 0011): there
+    /// the list stays where it is and shows the import's progress in its row. The window's
+    /// layout sets it, so it assumes one window, as the iOS app has (v1, ADR 0011).
+    public var selectsNewImports = true
     /// The recording being made, if any.
     public internal(set) var active: ActiveRecording?
     /// Recording was refused: the microphone is not allowed (the view explains where to allow it).
@@ -227,10 +255,14 @@ public final class AppModel {
     private var statusKnown = false
     /// After Stop: what was still to be transcribed then, in seconds, and how much of it is.
     private var stopBacklog: Double = 0
-    private var lastWordsProgress: Double?
+    /// Stop came while the recording was still starting: no microphone is started.
+    private var stopWhenStarted = false
+    /// Whoever awaits a Stop that came while it started (Quit on the Mac): resumed once the
+    /// recording is over (``clearRecording()``).
+    private var stopWaiters: [CheckedContinuation<Void, Never>] = []
     /// Of the final pass's progress, the part for the last words (then the speakers'), and for
     /// finishing an interrupted recording, the part for transcribing what is left.
-    static let lastWordsShare = 0.2
+    nonisolated static let lastWordsShare = 0.2
     static let transcribingShare = 0.8
     /// How long "De opname is klaar" stays (ADR 0011).
     static let doneShownFor: TimeInterval = 3600
@@ -529,7 +561,7 @@ public final class AppModel {
             enqueue(recording.id)
         }
         recordings.sort { $0.createdAt > $1.createdAt }
-        if let first = added.first { selection = first }
+        if selectsNewImports, let first = added.first { selection = first }
         return added
     }
 
@@ -789,6 +821,17 @@ public final class AppModel {
         defaults.set(on, forKey: Self.useCalendarKey)
     }
 
+    // MARK: About and the self-test (the iOS settings, mockup 5a)
+
+    /// Bytes the speech models take on disk, measured off the main actor; nil when unknown.
+    public func modelsSize() async -> Int64? {
+        await models.diskUsage()
+    }
+
+    /// The self-test runs the speech core flat out: not next to a recording being made or
+    /// finished.
+    public var canRunSelfTest: Bool { active == nil }
+
     // MARK: Recording
 
     public var canRecord: Bool { setup == .ready && active == nil }
@@ -844,10 +887,16 @@ public final class AppModel {
             recordings.insert(recording, at: 0)
             selection = recording.id
             created(recording.id)
-            try await record(recording)
+            // Stopped before the microphone started: it is gone again.
+            guard try await record(recording, new: true) else { return nil }
             return recording.id
         } catch {
-            fail(error)
+            if stopWhenStarted, let id = active?.id {
+                // It failed to start after a Stop: gone as if stopped in time, with no error.
+                await cancelStart(id, new: true)
+            } else {
+                fail(error)
+            }
             return nil
         }
     }
@@ -871,10 +920,29 @@ public final class AppModel {
               await microphoneAllowed() else { return }
         selection = id
         do {
-            try await record(recording)
+            try await record(recording, new: false)
         } catch {
-            fail(error)
+            if stopWhenStarted {
+                // It failed to start after a Stop: interrupted as it was, with no error.
+                await cancelStart(id, new: false)
+            } else {
+                fail(error)
+            }
         }
+    }
+
+    /// How long a recording's audio on disk is (`audio-16k.f32`: 16 kHz mono 32-bit floats),
+    /// for an interrupted one, which has no duration yet; nil without it. Read off the main actor.
+    public func recordedLength(of id: UUID) async -> Double? {
+        let url = store.analysisURL(for: id)
+        return await Task.detached { Self.recordedLength(at: url) }.value
+    }
+
+    nonisolated static func recordedLength(at url: URL) -> Double? {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? file.close() }
+        guard let bytes = try? file.seekToEnd() else { return nil }
+        return Double(bytes) / Double(MemoryLayout<Float>.size * 16_000)
     }
 
     /// Transcribes the rest of an interrupted recording and makes it ready, without recording more.
@@ -969,16 +1037,46 @@ public final class AppModel {
         try? await session?.sync()
     }
 
-    /// Stops recording and waits for the last words to be transcribed.
+    /// Stops recording and waits for the last words to be transcribed. While it is still starting
+    /// (``ActiveRecording/isStarting``), the microphone is not started: a new recording goes as
+    /// if it never was, a continued one stays interrupted; this waits for that.
     public func stopRecording() async {
-        guard let id = active?.id, active?.isStopping == false, let session else { return }
+        guard let id = active?.id else { return }
+        guard active?.isStopping == false else {
+            // A second Stop (a Quit after Stop) while the start is still made ready waits too.
+            if stopWhenStarted { await withCheckedContinuation { stopWaiters.append($0) } }
+            return
+        }
         active?.isStopping = true
-        stopBacklog = active?.status.backlog ?? 0
-        lastWordsProgress = nil
-        showStatus()
+        #if os(iOS)
+        // The record screen closes and the transcript opens (ADR 0011), also after something
+        // else was shown meanwhile (a file opened in the app) or a Stop on the Lock Screen. While
+        // it starts, a new recording is about to go: its context shows, not its page.
+        if active?.isStarting == false {
+            selection = id
+        } else if active?.isNew == true, let recording = recording(id) {
+            selection = context(of: recording).id
+        }
+        #endif
+        // From now on, while the app may still be in front: the page says the person can leave
+        // (ADR 0011), also while a start that is stopped is still made ready.
         finishJob = backgroundWork?.begin(
             title: String(localized: "Opname afronden", bundle: .module),
             subtitle: String(localized: "Laatste woorden uitschrijven…", bundle: .module))
+        guard session != nil, capture != nil else {
+            stopWhenStarted = true
+            await withCheckedContinuation { stopWaiters.append($0) }
+            return
+        }
+        await finishRecording(id)
+    }
+
+    /// The final pass after Stop: the last words, the speakers, the playback file.
+    private func finishRecording(_ id: UUID) async {
+        guard active?.id == id, let session else { return }
+        stopBacklog = active?.status.backlog ?? 0
+        active?.lastWordsProgress = nil
+        showStatus()
         capture?.stop()
         await captureTask?.value
         var finished = false
@@ -1013,11 +1111,19 @@ public final class AppModel {
         }
     }
 
-    private func record(_ recording: Recording) async throws {
+    /// Records into `recording`, `new` (made just now, nothing recorded yet) or continued.
+    /// Returns false when a Stop came while it started (``cancelStart(_:new:)``).
+    @discardableResult
+    private func record(_ recording: Recording, new: Bool) async throws -> Bool {
         let id = recording.id
         let meeting = recording.source == .meeting
         active = ActiveRecording(id: id, isMeeting: meeting)
+        active?.isNew = new
         let engines = try await readyEngines()
+        if stopWhenStarted {
+            await cancelStart(id, new: new)
+            return false
+        }
         // The words as they are now: after an interruption they may have changed (ADR 0010).
         let words = merged(for: self.recording(id) ?? recording)
         let session = try await LiveRecording.open(
@@ -1025,6 +1131,11 @@ public final class AppModel {
         self.session = session
         if let now = self.recording(id), merged(for: now) != words { pushVocabulary(id) }
         for segment in await session.transcript().segments { active?.segments[segment.id] = segment }
+        // The last chance for a Stop before the microphone: nothing is awaited after this.
+        if stopWhenStarted {
+            await cancelStart(id, new: new)
+            return false
+        }
         let capture = meeting ? input.makeMeetingCapture() : input.makeCapture()
         // Before the capture makes the session active: an interruption right away is seen too.
         let interruptions = input.interruptions()
@@ -1033,6 +1144,7 @@ public final class AppModel {
         }
         let stream = try capture.start()
         self.capture = capture
+        active?.isStarting = false
         eventTask = Task {
             for await event in session.events { apply(event) }
         }
@@ -1047,6 +1159,21 @@ public final class AppModel {
                 Task { await stopRecording() }
             }
         }
+        return true
+    }
+
+    /// A Stop came while the recording started: the microphone is not started. A new recording
+    /// goes as if it never was; a continued one stays interrupted, as it was before.
+    private func cancelStart(_ id: UUID, new: Bool) async {
+        // Nothing more is written to it: a crash's state, which is where it was.
+        await session?.abandon()
+        finishJob?.end(success: true)
+        finishJob = nil
+        // Not in the Trash: nothing was recorded. Gone from disk before a Quit waiting for it goes on.
+        if new { try? FileManager.default.removeItem(at: store.folder(for: id)) }
+        clearRecording()
+        // Right away, so it never shows as interrupted: out of the list, the selection off it.
+        if new { await delete(id) }
     }
 
     private func apply(_ event: LiveRecording.Event) {
@@ -1058,10 +1185,10 @@ public final class AppModel {
             if active?.isStopping == true {
                 // After Stop: what was left when it stopped, transcribed.
                 let left = stopBacklog > 0 ? 1 - status.backlog / stopBacklog : 1
-                lastWordsProgress = min(1, max(0, left))
+                active?.lastWordsProgress = min(1, max(0, left))
                 finishJob?.update(
                     subtitle: String(localized: "Laatste woorden uitschrijven…", bundle: .module),
-                    progress: Self.lastWordsShare * (lastWordsProgress ?? 0))
+                    progress: active?.overallFinishingProgress)
             }
             // The first one, with the time recorded before (an interrupted recording continued).
             showStatus()
@@ -1069,7 +1196,7 @@ public final class AppModel {
             active?.speakerProgress = p
             finishJob?.update(
                 subtitle: String(localized: "Sprekers herkennen…", bundle: .module),
-                progress: Self.lastWordsShare + (1 - Self.lastWordsShare) * p)
+                progress: active?.overallFinishingProgress)
             showStatus()
         case .transcript(.speakersUpdated): break
         case .transcript(.updated(let segment)), .transcript(.finalized(let segment)):
@@ -1097,7 +1224,7 @@ public final class AppModel {
         let status: RecordingStatus
         if current.isStopping {
             let step: RecordingStatus.Step = current.speakerProgress == nil ? .lastWords : .speakers
-            let progress = (step == .speakers ? current.speakerProgress : lastWordsProgress)
+            let progress = (step == .speakers ? current.speakerProgress : current.lastWordsProgress)
                 .map { ($0 * 20).rounded(.down) / 20 }
             status = .finishing(step, progress: progress, now: now)
         } else if let pause = current.pause {
@@ -1138,6 +1265,10 @@ public final class AppModel {
     }
 
     private func clearRecording() {
+        stopWhenStarted = false
+        // A failed start or finish: the system's progress ends too.
+        finishJob?.end(success: false)
+        finishJob = nil
         shownStatus = nil
         statusEnded = false
         statusKnown = false
@@ -1148,6 +1279,9 @@ public final class AppModel {
         eventTask = nil
         interruptionTask?.cancel()
         interruptionTask = nil
+        let waiters = stopWaiters
+        stopWaiters = []
+        for waiter in waiters { waiter.resume() }
     }
 
     // MARK: Import queue
@@ -1239,12 +1373,14 @@ public final class AppModel {
 
     // MARK: Suggestions
 
-    /// Whether suggestions are looked for after every recording and import. Off on iOS in v1
-    /// (ADR 0011): nothing shows them there yet, so no battery goes to them.
-    public var findsSuggestionsAfterwards = true
+    /// Whether there are suggestions at all: looked for after every recording and import, and a
+    /// changed word list searched for in finished recordings (ADR 0007, 0010). Off on iOS in v1
+    /// (ADR 0011): nothing shows them there yet, so no battery goes to them, and the views leave
+    /// out what makes or shows them.
+    public var showsSuggestions = true
 
     private func findSuggestionsAfterwards(_ id: UUID) {
-        if findsSuggestionsAfterwards { findSuggestions(id) }
+        if showsSuggestions { findSuggestions(id) }
     }
 
     /// Looks for suggestions in a finished recording, in the background (after any

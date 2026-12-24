@@ -49,6 +49,13 @@
 	     Translated in InfoPlist.xcstrings. -->
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Note Taker reads the title, description and attendees of the meeting happening now, so their names are written right. Only when you turn this on in Settings. Everything stays on this iPhone.</string>
+	<!-- One window on the iPad in v1 (ADR 0011): the model holds what is presented and the
+	     selection, for one window. -->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+	</dict>
 	<!-- Only Apple's own encryption (HTTPS for the model download): no export compliance documents. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>

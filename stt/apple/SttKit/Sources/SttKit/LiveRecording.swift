@@ -212,12 +212,15 @@ public actor LiveRecording {
         await host.setVocabulary(terms.map(\.term))
     }
 
-    /// Stops following the recording without finishing it, as a crash would (for tests).
-    func abandon() async {
+    /// Stops following the recording without finishing it, as a crash would: once the audio on
+    /// disk is transcribed (into the journal), nothing more is written, and the recording stays
+    /// as it is (a Stop before the microphone started; tests).
+    public func abandon() async {
         finished = true
         wake.finish()
         await worker?.value
         try? journal.close()
+        output.finish()
     }
 
     /// Everything final so far plus the live text, in time order.

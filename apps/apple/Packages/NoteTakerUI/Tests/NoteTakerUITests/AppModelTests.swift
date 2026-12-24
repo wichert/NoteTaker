@@ -256,11 +256,14 @@ struct RecordingTests {
         #expect(model.active?.isPaused == true)
         // Sound captured before the pause is still being processed; under load
         // (the whole suite at once) that can take longer than a fixed wait.
+        // Settled once it hasn't moved for a second: a busy machine can stall it for longer than
+        // one poll and then go on.
         var paused = model.active?.status.duration ?? 0
-        for _ in 0..<300 {
+        var unchanged = 0
+        for _ in 0..<300 where unchanged < 10 {
             try await Task.sleep(for: .milliseconds(100))
             let now = model.active?.status.duration ?? 0
-            if now == paused { break }
+            if now == paused { unchanged += 1 } else { unchanged = 0 }
             paused = now
         }
         try await Task.sleep(for: .milliseconds(500))

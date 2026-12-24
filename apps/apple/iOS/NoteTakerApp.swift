@@ -12,8 +12,8 @@ struct NoteTakerApp: App {
         let model = AppModel.live()
         // Finishing a recording, or an import, goes on when the person leaves the app.
         model.backgroundWork = ContinuedProcessing()
-        // Suggestion cards come later on iOS (ADR 0011).
-        model.findsSuggestionsAfterwards = false
+        // Suggestions come later on iOS (ADR 0011): none are looked for, and none are shown.
+        model.showsSuggestions = false
         // The recording on the Lock Screen and in the Dynamic Island, with Pause and Stop.
         model.showRecordingsOutsideTheApp()
         _model = State(initialValue: model)
