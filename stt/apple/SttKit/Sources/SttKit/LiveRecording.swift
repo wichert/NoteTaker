@@ -240,6 +240,15 @@ public actor LiveRecording {
         wake.yield()
     }
 
+    /// Puts what was recorded so far on disk now, not at the next checkpoint: the audio, then the
+    /// journal, the order of a checkpoint (ADR 0011: when the app goes to the background, or on a
+    /// memory warning).
+    public func sync() throws {
+        guard !finished else { return }
+        try audio.synchronize()
+        _ = fcntl(journal.fileDescriptor, F_FULLFSYNC)
+    }
+
     /// Records whatever `capture` delivers until it ends, then returns. A capture error is thrown;
     /// the audio up to it is kept.
     public func record(from capture: AsyncThrowingStream<[Float], Error>) async throws {
@@ -251,6 +260,8 @@ public actor LiveRecording {
     /// Ends the recording: transcribes what is left, saves the transcript and the audio for
     /// playback, and marks the recording ready.
     public func finish() async throws -> Recording {
+        // Every way out ends the events, or whoever follows them waits for ever.
+        defer { output.finish() }
         finished = true
         wake.finish()
         await worker?.value
@@ -273,7 +284,6 @@ public actor LiveRecording {
         try? journal.close()
         try? FileManager.default.removeItem(at: store.journalURL(for: recording.id))
         updateStatus(level: 0)
-        output.finish()
         return recording
     }
 

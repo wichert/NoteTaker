@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import Observation
+import RecordingActivity
 import SttKit
 
 /// Where the speech models come from. `.real` downloads and loads Parakeet and Silero; `.fake` uses
@@ -38,6 +39,9 @@ public struct AudioInput: Sendable {
     /// Whether online meetings can be recorded here: on a Mac, not on iOS, where no app may
     /// record what others play (ADR 0011). Without it the meeting buttons are hidden.
     public var canRecordMeetings: Bool
+    /// The system taking the microphone and giving it back (iOS: a call, Siri, an alarm; ADR
+    /// 0011). None on the Mac.
+    public var interruptions: @Sendable () -> AsyncStream<AudioInterruption>
 
     /// Without `makeMeetingCapture`, a meeting is `makeCapture`'s audio with a silent Mac.
     public init(
@@ -45,8 +49,10 @@ public struct AudioInput: Sendable {
         requestPermission: @escaping @Sendable () async -> Bool,
         makeCapture: @escaping @Sendable () -> any AudioCapture,
         makeMeetingCapture: (@Sendable () -> any AudioCapture)? = nil,
-        canRecordMeetings: Bool = true
+        canRecordMeetings: Bool = true,
+        interruptions: (@Sendable () -> AsyncStream<AudioInterruption>)? = nil
     ) {
+        self.interruptions = interruptions ?? { AsyncStream { $0.finish() } }
         self.permission = permission
         self.requestPermission = requestPermission
         self.makeCapture = makeCapture
@@ -66,15 +72,21 @@ public struct AudioInput: Sendable {
         permission: { MicrophoneCapture.permission },
         requestPermission: { await MicrophoneCapture.requestPermission() },
         makeCapture: { MicrophoneCapture() },
-        canRecordMeetings: false)
+        canRecordMeetings: false,
+        interruptions: { AudioSession.shared.interruptions() })
     #endif
 
     /// Plays `samples` as the "microphone", then silence until stopped.
-    public static func fake(_ samples: [Float], speed: Double = .infinity, permitted: Bool = true) -> AudioInput {
+    /// `interruptions`: what the system does to the microphone meanwhile.
+    public static func fake(
+        _ samples: [Float], speed: Double = .infinity, permitted: Bool = true,
+        interruptions: (@Sendable () -> AsyncStream<AudioInterruption>)? = nil
+    ) -> AudioInput {
         AudioInput(
             permission: { permitted ? .granted : .denied },
             requestPermission: { permitted },
-            makeCapture: { FakeAudioCapture(samples: samples, speed: speed) })
+            makeCapture: { FakeAudioCapture(samples: samples, speed: speed) },
+            interruptions: interruptions)
     }
 }
 
@@ -84,7 +96,9 @@ public struct ActiveRecording: Equatable, Sendable {
     public var status = LiveRecording.Status()
     /// Final and live text by segment id.
     public var segments: [UInt64: Segment] = [:]
-    public var isPaused = false
+    /// Why it is paused, if it is.
+    public var pause: Pause?
+    public var isPaused: Bool { pause != nil }
     /// An online meeting: the microphone and the Mac's sound.
     public var isMeeting = false
     /// For a meeting: whether any sound from the Mac has come in yet.
@@ -99,6 +113,19 @@ public struct ActiveRecording: Equatable, Sendable {
     /// A document given during the recording: how many of its words are used from now on, or
     /// that it could not be read (mockup 8). Gone after a few seconds.
     public var documentNote: DocumentNote?
+
+    public enum Pause: Equatable, Sendable {
+        /// "Pauze" (on the record screen or the Lock Screen).
+        case person
+        /// The system took the microphone for a phone or FaceTime call.
+        case call
+        /// Another app took the microphone (Siri, an alarm, another recorder).
+        case otherApp
+        /// The microphone was not there for a while, by no app (an iPad's cover closed).
+        case unavailable
+
+        public var byTheSystem: Bool { self != .person }
+    }
 
     public struct DocumentNote: Equatable, Sendable {
         public let id = UUID()
@@ -121,12 +148,19 @@ public final class AppModel {
         case failed(String)
         /// Downloaded. The engines may still be loading; imports wait for them.
         case ready
+
+        public var isDownloading: Bool {
+            if case .downloading = self { return true }
+            return false
+        }
     }
 
     public private(set) var setup: Setup = .needed
     /// Whether ``start()`` has read the recordings and contexts: files opened before then wait.
     private var libraryLoaded = false
     private var openedEarly: [URL] = []
+    /// A recording's link (its Live Activity tapped) opened while the app starts.
+    private var linkedEarly: UUID?
     public internal(set) var recordings: [Recording] = []
     /// Progress of the recording being imported, 0...1.
     public private(set) var importProgress: [UUID: Double] = [:]
@@ -176,6 +210,30 @@ public final class AppModel {
     private var capture: (any AudioCapture)?
     private var captureTask: Task<Void, Never>?
     private var eventTask: Task<Void, Never>?
+    private var interruptionTask: Task<Void, Never>?
+    /// Long work that may go on when the person leaves the app (iOS: a
+    /// `BGContinuedProcessingTask`, ADR 0011). None on the Mac.
+    public var backgroundWork: (any BackgroundWork)?
+    /// The final pass of the recording just stopped, for the system's progress.
+    private var finishJob: (any BackgroundJob)?
+    /// The recording's status outside the app (iOS: its Live Activity on the Lock Screen and in
+    /// the Dynamic Island, ADR 0011). None on the Mac.
+    public var statusDisplay: (any RecordingStatusDisplay)?
+    /// What ``statusDisplay`` shows now: it is told only of changes.
+    private var shownStatus: ShownStatus?
+    /// It was told the recording is over.
+    private var statusEnded = false
+    /// The recording's first status has come.
+    private var statusKnown = false
+    /// After Stop: what was still to be transcribed then, in seconds, and how much of it is.
+    private var stopBacklog: Double = 0
+    private var lastWordsProgress: Double?
+    /// Of the final pass's progress, the part for the last words (then the speakers'), and for
+    /// finishing an interrupted recording, the part for transcribing what is left.
+    static let lastWordsShare = 0.2
+    static let transcribingShare = 0.8
+    /// How long "De opname is klaar" stays (ADR 0011).
+    static let doneShownFor: TimeInterval = 3600
     private var engines: Engines?
     private var engineLoad: Task<Engines, Error>?
     private var worker: Task<Void, Never>?
@@ -292,22 +350,42 @@ public final class AppModel {
             // An interrupted recording: show it, with the choice to continue or finish it.
             selection = r.id
         }
+        if let id = linkedEarly {
+            linkedEarly = nil
+            show(recording: id)
+        }
     }
 
     /// Files the system opens in the app (the Finder's "Open With", the Share sheet or Files on
     /// iOS): imported into the current context. Those opened while the app starts wait until
     /// the library and its contexts are read, so they go into the context used last.
+    /// A recording's link (`notetaker://recording/<id>`, from its Live Activity) shows it.
     public func open(_ urls: [URL]) async {
+        let files = urls.filter { url in
+            guard let id = RecordingLink.recording(in: url) else { return true }
+            show(recording: id)
+            return false
+        }
+        guard !files.isEmpty else { return }
         guard libraryLoaded else {
-            openedEarly += urls
+            openedEarly += files
             return
         }
-        await importFiles(urls)
+        await importFiles(files)
         #if os(iOS)
         // iOS hands the app its own copy (in its Inbox), which is the app's to delete: the
         // library has its own copy now, and one that could not be added is opened again.
-        for url in urls where Self.isInbox(url) { try? FileManager.default.removeItem(at: url) }
+        for url in files where Self.isInbox(url) { try? FileManager.default.removeItem(at: url) }
         #endif
+    }
+
+    /// Selects a recording, once the library is read; one that is gone is ignored.
+    private func show(recording id: UUID) {
+        guard libraryLoaded else {
+            linkedEarly = id
+            return
+        }
+        if recording(id) != nil { selection = id }
     }
 
     #if os(iOS)
@@ -349,8 +427,13 @@ public final class AppModel {
         }
     }
 
+    /// iOS: the app went away during the download; a failure from then on starts it again once
+    /// the app is in front (mockup 4). One for the app, whichever window shows the setup screen.
+    var downloadLeftBehind = false
+
     public func downloadModels() {
         if case .downloading = setup { return }
+        if setup == .ready { return }
         let started = Date.now
         setup = .downloading(.init(fraction: 0, stage: .downloading), startedAt: started)
         loadEngines { [weak self] p in
@@ -359,13 +442,18 @@ public final class AppModel {
                 self.setup = .downloading(p, startedAt: started)
             }
         }
+        // This attempt's own load: a watcher of an older one never takes it away.
+        let load = engineLoad
         Task {
             do {
-                _ = try await engineLoad?.value
+                guard let load else { throw CancellationError() }
+                _ = try await load.value
                 setup = .ready
                 // Files opened before the models were there.
                 for r in recordings where r.state == .importing { enqueue(r.id) }
             } catch {
+                // First, so a new attempt started on this failure loads again.
+                if engineLoad == load { engineLoad = nil }
                 setup = .failed(Self.describe(error))
             }
         }
@@ -380,7 +468,8 @@ public final class AppModel {
             do {
                 engines = try await task.value
             } catch {
-                engineLoad = nil // a later attempt can retry
+                // A later attempt can retry; one that has started its own load keeps it.
+                if engineLoad == task { engineLoad = nil }
             }
         }
     }
@@ -795,37 +884,119 @@ public final class AppModel {
     }
 
     public func pauseRecording() {
-        guard active?.isStopping == false else { return }
+        // Not before the capture has started: it would record while shown paused.
+        guard capture != nil, active?.isStopping == false, active?.isPaused == false else { return }
         capture?.pause()
-        active?.isPaused = true
+        active?.pause = .person
+        showStatus()
     }
 
     public func resumeRecording() {
-        guard active?.isStopping == false else { return }
+        guard capture != nil, active?.isStopping == false, active?.isPaused == true else { return }
         do {
             try capture?.resume()
-            active?.isPaused = false
+            active?.pause = nil
+            showStatus()
         } catch {
             recordingError = String(localized: "De microfoon kan niet verder opnemen.", bundle: .module)
         }
+    }
+
+    /// Resumes without an alert if the microphone can't start (iOS may refuse it to an app in
+    /// the background): then it stays paused, and the record screen says why.
+    private func resumeQuietly() -> Bool {
+        guard capture != nil, active?.isStopping == false, active?.isPaused == true else { return false }
+        guard (try? capture?.resume()) != nil else { return false }
+        active?.pause = nil
+        showStatus()
+        return true
+    }
+
+    /// The Lock Screen's and the Dynamic Island's buttons (`RecordingControls`, ADR 0011).
+    /// Whether it worked: a resume that didn't brings the app to the foreground to try there.
+    public func perform(_ action: RecordingAction) async -> Bool {
+        guard let current = active, !current.isStopping else { return false }
+        switch action {
+        case .pause:
+            pauseRecording()
+            return active?.isPaused == true
+        case .resume:
+            // Already going on (the card was behind): done, no need to open the app.
+            if current.pause == nil { return true }
+            return resumeQuietly()
+        case .resumeInApp:
+            // The app has come to the front for it: now a refusal is said.
+            if current.pause == nil { return true }
+            resumeRecording()
+            return active?.isPaused == false
+        case .stop:
+            // Not awaited: the final pass takes minutes, longer than a button may.
+            Task { await stopRecording() }
+            return true
+        }
+    }
+
+    /// The system took the microphone (iOS: a call, Siri, an alarm), or gave it back (ADR 0011).
+    /// It pauses like "Pauze"; afterwards it goes on by itself if the system advises so, and
+    /// otherwise waits for "Verder opnemen". A pause of the person's own stays theirs.
+    func interrupted(_ interruption: AudioInterruption) {
+        guard let current = active, !current.isStopping else { return }
+        switch interruption {
+        case .began(let cause):
+            let pause: ActiveRecording.Pause = switch cause {
+            case .call: .call
+            case .otherApp: .otherApp
+            case .unavailable: .unavailable
+            }
+            if current.pause == nil {
+                capture?.pause()
+            } else if !(current.pause?.byTheSystem == true && (pause == .call || current.pause == .unavailable)) {
+                // Paused already: only a call learnt of late says better why, or the system's own
+                // word after a pause the capture found by itself (`.unavailable`).
+                return
+            }
+            active?.pause = pause
+            showStatus()
+        case .ended(let shouldResume):
+            guard shouldResume, current.pause?.byTheSystem == true else { return }
+            _ = resumeQuietly()
+        }
+    }
+
+    /// Puts the recording being made on disk now, not at its next checkpoint (iOS: going to the
+    /// background, a memory warning; ADR 0011).
+    public func syncRecording() async {
+        try? await session?.sync()
     }
 
     /// Stops recording and waits for the last words to be transcribed.
     public func stopRecording() async {
         guard let id = active?.id, active?.isStopping == false, let session else { return }
         active?.isStopping = true
+        stopBacklog = active?.status.backlog ?? 0
+        lastWordsProgress = nil
+        showStatus()
+        finishJob = backgroundWork?.begin(
+            title: String(localized: "Opname afronden", bundle: .module),
+            subtitle: String(localized: "Laatste woorden uitschrijven…", bundle: .module))
         capture?.stop()
         await captureTask?.value
+        var finished = false
         do {
             let done = try await session.finish()
             replace(done)
             transcripts[id] = nil
-            findSuggestions(id)
+            findSuggestionsAfterwards(id)
+            finished = true
+            endStatus(.done(duration: done.duration), for: id, dismissAfter: Self.doneShownFor)
         } catch {
+            endStatus(nil, for: id, dismissAfter: 0)
             // The audio and journal are on disk: it shows as interrupted and can be finished later.
             recordingError = String(localized: "De opname is bewaard, maar nog niet helemaal uitgeschreven.", bundle: .module)
         }
         await eventTask?.value
+        finishJob?.end(success: finished)
+        finishJob = nil
         clearRecording()
     }
 
@@ -855,6 +1026,11 @@ public final class AppModel {
         if let now = self.recording(id), merged(for: now) != words { pushVocabulary(id) }
         for segment in await session.transcript().segments { active?.segments[segment.id] = segment }
         let capture = meeting ? input.makeMeetingCapture() : input.makeCapture()
+        // Before the capture makes the session active: an interruption right away is seen too.
+        let interruptions = input.interruptions()
+        interruptionTask = Task { [weak self] in
+            for await interruption in interruptions { self?.interrupted(interruption) }
+        }
         let stream = try capture.start()
         self.capture = capture
         eventTask = Task {
@@ -877,8 +1053,24 @@ public final class AppModel {
         switch event {
         case .status(let status):
             active?.status = status
+            statusKnown = true
             if active?.isMeeting == true { active?.macSoundHeard = capture?.macSoundHeard }
-        case .speakers(let p): active?.speakerProgress = p
+            if active?.isStopping == true {
+                // After Stop: what was left when it stopped, transcribed.
+                let left = stopBacklog > 0 ? 1 - status.backlog / stopBacklog : 1
+                lastWordsProgress = min(1, max(0, left))
+                finishJob?.update(
+                    subtitle: String(localized: "Laatste woorden uitschrijven…", bundle: .module),
+                    progress: Self.lastWordsShare * (lastWordsProgress ?? 0))
+            }
+            // The first one, with the time recorded before (an interrupted recording continued).
+            showStatus()
+        case .speakers(let p):
+            active?.speakerProgress = p
+            finishJob?.update(
+                subtitle: String(localized: "Sprekers herkennen…", bundle: .module),
+                progress: Self.lastWordsShare + (1 - Self.lastWordsShare) * p)
+            showStatus()
         case .transcript(.speakersUpdated): break
         case .transcript(.updated(let segment)), .transcript(.finalized(let segment)):
             active?.segments[segment.id] = segment
@@ -890,16 +1082,72 @@ public final class AppModel {
 
     private func fail(_ error: Error) {
         capture?.stop()
+        if let id = active?.id, shownStatus != nil { endStatus(nil, for: id, dismissAfter: 0) }
         clearRecording()
         recordingError = String(localized: "Opnemen is niet gelukt.", bundle: .module)
     }
 
+    /// Tells ``statusDisplay`` what the recording being made does, if that changed: recording,
+    /// paused (by a call?), or the final pass (its step, and how far in whole 5 %). The time is a
+    /// timer from the time recorded, so it needs no updates of its own.
+    private func showStatus(now: Date = .now) {
+        // Not before the first status: until then the time recorded (of a continued recording,
+        // too) isn't known, and the Lock Screen would count from 0:00.
+        guard let display = statusDisplay, let current = active, statusKnown, !statusEnded else { return }
+        let status: RecordingStatus
+        if current.isStopping {
+            let step: RecordingStatus.Step = current.speakerProgress == nil ? .lastWords : .speakers
+            let progress = (step == .speakers ? current.speakerProgress : lastWordsProgress)
+                .map { ($0 * 20).rounded(.down) / 20 }
+            status = .finishing(step, progress: progress, now: now)
+        } else if let pause = current.pause {
+            status = .paused(elapsed: current.status.duration, byCall: pause == .call, now: now)
+        } else {
+            status = .recording(elapsed: current.status.duration, now: now)
+        }
+        let shown = ShownStatus(
+            id: current.id, phase: status.phase, byCall: status.pausedByCall, step: status.step,
+            progress: status.progress)
+        guard shown != shownStatus else { return }
+        shownStatus = shown
+        display.show(status, for: current.id)
+    }
+
+    /// The status outside the app is over: nothing is shown after this (a late event would
+    /// start a new Live Activity that nothing ends).
+    private func endStatus(_ status: RecordingStatus?, for id: UUID, dismissAfter: TimeInterval) {
+        statusEnded = true
+        statusDisplay?.end(status, for: id, dismissAfter: dismissAfter)
+    }
+
+    /// Shows the recording's status again, as it is now (iOS: the app came to the front, where a
+    /// Live Activity that could not be made in the background can be).
+    public func refreshRecordingStatus() {
+        // Only what was shown already: before the first status the time recorded isn't known.
+        guard shownStatus != nil else { return }
+        shownStatus = nil
+        showStatus()
+    }
+
+    private struct ShownStatus: Equatable {
+        let id: UUID
+        let phase: RecordingStatus.Phase
+        let byCall: Bool
+        let step: RecordingStatus.Step?
+        let progress: Double?
+    }
+
     private func clearRecording() {
+        shownStatus = nil
+        statusEnded = false
+        statusKnown = false
         active = nil
         session = nil
         capture = nil
         captureTask = nil
         eventTask = nil
+        interruptionTask?.cancel()
+        interruptionTask = nil
     }
 
     // MARK: Import queue
@@ -919,6 +1167,8 @@ public final class AppModel {
 
     /// Transcribes what is queued, then looks for suggestions, one recording at a time.
     private func drain() async {
+        let hold = backgroundWork?.hold()
+        defer { hold?.end(success: true) }
         while true {
             if let id = queue.first {
                 if let recording = recording(id) {
@@ -931,6 +1181,7 @@ public final class AppModel {
                 }
                 queue.removeAll { $0 == id }
             } else if let id = suggestionQueue.first {
+                endHandedOver()
                 searchSnapshot = nil
                 // Taken here, so a model search asked for while it runs makes another run.
                 let withModel = modelSearch.remove(id) != nil
@@ -954,10 +1205,47 @@ public final class AppModel {
                 break
             }
         }
+        endHandedOver()
         worker = nil
     }
 
+    /// The last import's or final pass's job, ended only once the next one has begun (or the
+    /// queue is done), so one is held all the way through the queue (iOS: the next can't be
+    /// begun with the app in the background).
+    private struct HandedOver {
+        let job: any BackgroundJob
+        let success: Bool
+    }
+
+    private var handedOver: HandedOver?
+
+    /// A job's work is done: it ends when the next one has begun.
+    private func handOver(_ job: (any BackgroundJob)?, success: Bool) {
+        endHandedOver()
+        if let job { handedOver = HandedOver(job: job, success: success) }
+    }
+
+    /// The job before `job` ends; `job` may take over what kept the app running for it.
+    private func passHandedOver(to job: (any BackgroundJob)?) {
+        guard let job, let previous = handedOver else { return endHandedOver() }
+        handedOver = nil
+        job.takeOver(from: previous.job, success: previous.success)
+    }
+
+    private func endHandedOver() {
+        handedOver?.job.end(success: handedOver?.success ?? false)
+        handedOver = nil
+    }
+
     // MARK: Suggestions
+
+    /// Whether suggestions are looked for after every recording and import. Off on iOS in v1
+    /// (ADR 0011): nothing shows them there yet, so no battery goes to them.
+    public var findsSuggestionsAfterwards = true
+
+    private func findSuggestionsAfterwards(_ id: UUID) {
+        if findsSuggestionsAfterwards { findSuggestions(id) }
+    }
 
     /// Looks for suggestions in a finished recording, in the background (after any
     /// transcription), also with the language model. Done after every recording and import,
@@ -1043,18 +1331,31 @@ public final class AppModel {
         let feed = VocabularyFeed(merged(for: self.recording(id) ?? recording))
         feeds[id] = feed
         defer { feeds[id] = nil }
+        var job: (any BackgroundJob)?
+        defer { handOver(job, success: self.recording(id)?.state == .ready) }
+        let working = String(localized: "Wordt uitgeschreven", bundle: .module)
+        // Before the engines load (that takes a while at launch), unless they can't yet.
+        if setup == .ready || models.isDownloaded() {
+            job = backgroundWork?.begin(
+                title: String(localized: "Geluidsbestand uitschrijven", bundle: .module), subtitle: working)
+        }
+        // The one before ends once this one keeps the app running.
+        await job?.started()
+        passHandedOver(to: job)
         do {
             let engines = try await readyEngines()
             importProgress[id] = 0
             liveSegments[id] = []
             for try await event in RecordingImport.run(recording, store: store, engines: engines, vocabulary: feed) {
                 switch event {
-                case .progress(let p): importProgress[id] = p
+                case .progress(let p):
+                    importProgress[id] = p
+                    job?.update(subtitle: working, progress: p)
                 case .transcript(.finalized(let segment)): liveSegments[id, default: []].append(segment)
                 case .transcript: break
                 case .finished(let r):
                     replace(r)
-                    if r.state == .ready { findSuggestions(id) }
+                    if r.state == .ready { findSuggestionsAfterwards(id) }
                 }
             }
         } catch is CancellationError {
@@ -1071,6 +1372,16 @@ public final class AppModel {
     /// Finishes an interrupted recording, with progress like an import.
     private func runFinish(_ recording: Recording) async {
         let id = recording.id
+        var job: (any BackgroundJob)?
+        defer { handOver(job, success: self.recording(id)?.state == .ready) }
+        let working = String(localized: "Wordt uitgeschreven", bundle: .module)
+        // Before the engines load (that takes a while at launch), unless they can't yet.
+        if setup == .ready || models.isDownloaded() {
+            job = backgroundWork?.begin(title: String(localized: "Opname afronden", bundle: .module), subtitle: working)
+        }
+        // The one before ends once this one keeps the app running.
+        await job?.started()
+        passHandedOver(to: job)
         do {
             let engines = try await readyEngines()
             let words = merged(for: self.recording(id) ?? recording)
@@ -1081,10 +1392,18 @@ public final class AppModel {
             if let now = self.recording(id), merged(for: now) != words { pushVocabulary(id) }
             importProgress[id] = 0
             liveSegments[id] = await session.transcript().segments
+            let progressJob = job
             let events = Task {
                 for await event in session.events {
                     switch event {
-                    case .status(let s) where s.duration > 0: importProgress[id] = 1 - s.backlog / s.duration
+                    case .status(let s) where s.duration > 0:
+                        let p = Self.transcribingShare * (1 - s.backlog / s.duration)
+                        importProgress[id] = p
+                        progressJob?.update(subtitle: working, progress: p)
+                    case .speakers(let p):
+                        let total = Self.transcribingShare + (1 - Self.transcribingShare) * p
+                        importProgress[id] = total
+                        progressJob?.update(subtitle: String(localized: "Sprekers herkennen…", bundle: .module), progress: total)
                     case .transcript(.finalized(let segment)): liveSegments[id, default: []].append(segment)
                     default: break
                     }
@@ -1092,7 +1411,9 @@ public final class AppModel {
             }
             replace(try await session.finish())
             await events.value
-            findSuggestions(id)
+            findSuggestionsAfterwards(id)
+        } catch is CancellationError {
+            // Deleted, or the app is quitting: it stays interrupted, to be finished later.
         } catch {
             recordingError = String(localized: "Het afronden is niet gelukt. Probeer het later opnieuw.", bundle: .module)
         }
@@ -1124,7 +1445,9 @@ extension AudioInput {
     /// Plays `file` at real time as the "microphone" (Debug builds: checking the recording screens
     /// without speaking). Launch with `-FakeMicrophoneFile /path/to/audio`.
     public static func playing(_ file: URL) -> AudioInput {
-        AudioInput(permission: { .granted }, requestPermission: { true }, makeCapture: { FilePlaybackCapture(file: file) })
+        AudioInput(
+            permission: { .granted }, requestPermission: { true }, makeCapture: { FilePlaybackCapture(file: file) },
+            canRecordMeetings: AudioInput.microphone.canRecordMeetings)
     }
 }
 
@@ -1170,3 +1493,16 @@ final class FilePlaybackCapture: AudioCapture, @unchecked Sendable {
 
 /// The speech models are not downloaded yet, and setup has not been started.
 struct ModelsNotDownloaded: Error {}
+
+#if os(iOS)
+extension AppModel {
+    /// The recording on the Lock Screen and in the Dynamic Island, with Pause and Stop (ADR 0011).
+    /// Once, when the app starts.
+    public func showRecordingsOutsideTheApp() {
+        statusDisplay = RecordingActivityController()
+        RecordingControls.handler = { [weak self] action in
+            await self?.perform(action) ?? false
+        }
+    }
+}
+#endif
