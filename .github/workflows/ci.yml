@@ -17,7 +17,7 @@ jobs:
       run:
         working-directory: stt/core
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
@@ -38,7 +38,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/apple-setup
         with:
           cache: mac-tests
@@ -47,7 +47,7 @@ jobs:
         run: python3 scripts/check-strings.py
       - name: SttKit, NoteTakerUI and macOS app tests
         run: ./scripts/ci-test.sh mac
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: test-results-mac
@@ -59,14 +59,14 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/apple-setup
         with:
           cache: ios-tests
           derived-data: build/DerivedData-iosapp
       - name: SttKit, NoteTakerUI and iOS app tests
         run: ./scripts/ci-test.sh ios
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: test-results-ios
@@ -77,7 +77,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/apple-setup
         with:
           cache: mac-release
@@ -92,7 +92,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/apple-setup
         with:
           cache: ios-release

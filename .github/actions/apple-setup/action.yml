@@ -24,7 +24,7 @@ runs:
     # Xcode or the image's Rust changed; Rust's targets are needed only then.
     - name: Rust core from the cache
       id: core
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: |
           stt/apple/SttKit/SttCoreFFI.xcframework
@@ -49,7 +49,7 @@ runs:
     # Mostly for FluidAudio, which takes longer to compile than all our own code. Saved once per
     # version of the packages and Xcode, so it doesn't grow with every change to our code.
     - name: Compilation cache and Swift packages
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: |
           build/CompilationCache
