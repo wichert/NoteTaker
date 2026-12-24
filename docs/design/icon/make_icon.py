@@ -5,6 +5,10 @@ Writes the layers of the Icon Composer file (apps/apple/macOS/AppIcon.icon)
 as SVG and PNG, plus a flattened preview. Needs rsvg-convert.
 
     python3 docs/design/icon/make_icon.py
+
+The setup screen draws the same shapes itself, to move them (AppIconDesign in
+NoteTakerUI's AnimatedAppIcon.swift): change them there too. AppIconTests
+compares its still icon with preview.png.
 """
 
 import json
