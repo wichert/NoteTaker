@@ -127,7 +127,7 @@ Reading piece by piece costs nothing on the Neural Engine: the FLEURS hour took 
 | Thermal state | fair for the first 13 minutes (after the kill runs), then nominal |
 | WER | 11.27% |
 
-Most of the wait after Stop is for making `audio.m4a`, which starts only when the speakers are done.
+The 53 s were put down to making `audio.m4a`, but probably were not: for 24 minutes the encoder took about a second. The likely cause is that the app was still working off the progress of telling the speakers apart, which came every two seconds of audio. It now comes once per percent. **To measure again.**
 
 ### An hour with the screen locked, with the microphone
 
@@ -166,6 +166,11 @@ Launch with `-Measure YES` (above), and copy each recording back with `eval/ios/
    - the system accepts the background task and shows its progress ("Opname afronden"). If not, `processing` may be needed in `UIBackgroundModes`;
    - whether that progress is on the Lock Screen next to our Live Activity. If so, ours ends at Stop instead (ADR 0011);
    - "De opname is klaar" comes by itself.
+
+   Then again with at least half an hour, and Stop on the Lock Screen without unlocking. iOS gives that about 30 seconds. Check:
+   - either "De opname is klaar" comes, or the Lock Screen changes to "De opname is nog niet klaar" with "Open Notulist om af te ronden.", and a notification says the same. Never a bar that stands still;
+   - opening the app finishes it, and the notification goes;
+   - with Stop in the app, "Je kunt Notulist gerust verlaten" appears under the progress.
 5. **Three shared files with the phone locked.** Share three sound files with Notulist, then lock the phone. All three are done without opening the app again. Use long ones, and look in the phone's crash logs for `Note Taker.cpu_resource`: iOS notes an app that uses more than half a processor core for three minutes. With the app in front it did nothing about it (seen once, in a recording at 20× speed). Whether it ends the app in the background isn't known.
 6. **A second background task while one runs.** In the same test: whether the system takes the second file's request, with the app in front and in the background. If it refuses, the running task is renamed and goes on with the next file.
 7. **Audio session mode.** Record the same ten minutes twice, with `-AudioSessionMode default` and `-AudioSessionMode measurement` after `-Measure YES`. `measure.sh --mode` doesn't answer this: it plays a file, not the microphone. Score each with the WER commands below, and fill in the table.

@@ -5631,6 +5631,54 @@
           }
         }
       }
+    },
+    "De opname is nog niet klaar": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De opname is nog niet klaar"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording isn’t finished yet"
+          }
+        }
+      }
+    },
+    "Open Notulist om af te ronden.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Notulist om af te ronden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Note Taker to finish it."
+          }
+        }
+      }
+    },
+    "Laat Notulist open tot de opname klaar is.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laat Notulist open tot de opname klaar is."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Note Taker open until the recording is ready."
+          }
+        }
+      }
     }
   }
 }

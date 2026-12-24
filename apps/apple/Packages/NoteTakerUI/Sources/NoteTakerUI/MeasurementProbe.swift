@@ -11,7 +11,7 @@ import AppKit
 /// values (no battery on a Mac or in the simulator, no backlog for an import) are left out.
 public struct MeasurementSample: Codable, Equatable, Sendable {
     /// Why it was taken: `tick` (every 10 s), or a change: `start`, `pause`, `resume`,
-    /// `interruption`, `interruption_end`, `resume_refused`, `background`, `foreground`, `thermal`, `battery`,
+    /// `interruption`, `interruption_end`, `resume_refused`, `finishing_waits`, `background`, `foreground`, `thermal`, `battery`,
     /// `low_power`, `stop`, `speakers`, and at the end `ready`, `failed` or `stopped`.
     public var event: String
     /// Wall-clock time, seconds since 1970.

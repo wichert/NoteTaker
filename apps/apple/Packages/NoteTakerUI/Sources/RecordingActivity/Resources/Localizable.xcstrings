@@ -256,6 +256,38 @@
           }
         }
       }
+    },
+    "De opname is nog niet klaar": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De opname is nog niet klaar"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording isn’t finished yet"
+          }
+        }
+      }
+    },
+    "Open Notulist om af te ronden.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Notulist om af te ronden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Note Taker to finish it."
+          }
+        }
+      }
     }
   },
   "version": "1.0"
