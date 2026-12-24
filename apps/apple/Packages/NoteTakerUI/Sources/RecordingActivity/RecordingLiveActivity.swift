@@ -89,7 +89,8 @@ struct LockScreenView: View {
     }
 }
 
-/// "Opname afronden", how far along (unless the island shows that beside it), the step and a bar.
+/// "Opname afronden", how far along (unless the island shows that beside it), the step and a bar;
+/// or that it isn't done yet, and to open the app for it.
 struct FinishingView: View {
     let status: RecordingStatus
     var showsPercentage = true
@@ -98,7 +99,11 @@ struct FinishingView: View {
         let fraction = RecordingText.fraction(status.progress)
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Opname afronden", bundle: .module).font(.headline)
+                if status.step == .waitsForApp {
+                    Text("De opname is nog niet klaar", bundle: .module).font(.headline)
+                } else {
+                    Text("Opname afronden", bundle: .module).font(.headline)
+                }
                 Spacer(minLength: 8)
                 if let fraction, showsPercentage {
                     Text(fraction, format: .percent.precision(.fractionLength(0)))
@@ -111,7 +116,9 @@ struct FinishingView: View {
                 .font(.footnote)
                 .foregroundStyle(Palette.secondary)
                 .padding(.top, 2)
-            ProgressBar(fraction: fraction ?? 0).padding(.top, 8)
+            if status.step != .waitsForApp {
+                ProgressBar(fraction: fraction ?? 0).padding(.top, 8)
+            }
         }
     }
 }
@@ -258,7 +265,7 @@ struct CompactTrailing: View {
                 .foregroundStyle(status.phase == .paused ? Palette.grey : Palette.red)
                 .frame(maxWidth: 64, alignment: .trailing)
         case .finishing:
-            ProgressRing(fraction: RecordingText.fraction(status.progress))
+            FinishingSign(status: status)
         case .done:
             Text("Klaar", bundle: .module).foregroundStyle(Palette.green)
         }
@@ -273,7 +280,7 @@ struct Minimal: View {
         case .recording, .paused:
             DotAndMic(status: status, compact: true)
         case .finishing:
-            ProgressRing(fraction: RecordingText.fraction(status.progress))
+            FinishingSign(status: status)
         case .done:
             Image(systemName: "checkmark").foregroundStyle(Palette.green)
         }
@@ -328,6 +335,7 @@ struct StepName: View {
         switch step {
         case .lastWords: Text("Laatste woorden uitschrijven…", bundle: .module)
         case .speakers: Text("Sprekers herkennen…", bundle: .module)
+        case .waitsForApp: Text("Open Notulist om af te ronden.", bundle: .module)
         case nil: EmptyView()
         }
     }
@@ -372,6 +380,19 @@ struct ProgressBar: View {
                 }
             }
             .frame(height: 5)
+    }
+}
+
+/// The final pass in the island: a ring, or a sign that it waits for the app.
+struct FinishingSign: View {
+    let status: RecordingStatus
+
+    var body: some View {
+        if status.step == .waitsForApp {
+            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.white)
+        } else {
+            ProgressRing(fraction: RecordingText.fraction(status.progress))
+        }
     }
 }
 

@@ -4,6 +4,20 @@ import Testing
 
 /// Speakers with the fake engines on synthetic conversations, whose voices differ in loudness.
 struct SpeakerTests {
+    /// Reports its progress as often as the real engine does for a long recording.
+    struct ChattyEngine: SpeakerEngine {
+        func embed(_ source: any AudioSource, ranges: [Range<Int>]) async throws -> [[Float]] {
+            try await FakeSpeakerEngine().embed(source, ranges: ranges)
+        }
+
+        func diarize(
+            _ source: any AudioSource, upTo end: Int, progress: @escaping @Sendable (Double) -> Void
+        ) async throws -> [SpeakerTurn] {
+            for i in 0..<5_000 { progress(Double(i) / 5_000) }
+            return try await FakeSpeakerEngine().diarize(source, upTo: end, progress: progress)
+        }
+    }
+
     let base: URL = {
         let d = FileManager.default.temporaryDirectory.appendingPathComponent("SttKitSpeakers-\(UUID().uuidString)")
         try! FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
@@ -34,6 +48,36 @@ struct SpeakerTests {
             try await live.append(Array(samples[i..<end]))
             i = end
         }
+    }
+
+    /// The app fell behind the work itself with a message for every two seconds of audio.
+    @Test func progressIsReportedOncePerPercent() async throws {
+        let conversation = syntheticConversation(seconds: 20, seed: 3, speakers: 2)
+        let recording = try await store.addRecording(title: "Overleg")
+        let live = try await LiveRecording.open(
+            recording, store: store,
+            engines: Engines(asr: FakeAsrEngine(), vad: FakeVoiceActivityDetector(), speakers: ChattyEngine()),
+            mode: .record)
+        try await record(conversation.audio[...], into: live)
+        _ = try await live.finish()
+        var reported: [Double] = []
+        for await event in live.events {
+            if case .speakers(let progress) = event { reported.append(progress) }
+        }
+        #expect(reported.count == 101)
+        #expect(reported.first == 0 && reported.last == 1)
+        #expect(zip(reported, reported.dropFirst()).allSatisfy { $0 < $1 })
+    }
+
+    @Test func percentStepsOnlyGoForward() {
+        let steps = PercentSteps()
+        #expect(steps.advance(to: 0))
+        #expect(!steps.advance(to: 0.004))
+        #expect(steps.advance(to: 0.5))
+        #expect(!steps.advance(to: 0.2))
+        #expect(!steps.advance(to: .nan))
+        #expect(steps.advance(to: 7)) // more than all of it: 100 %
+        #expect(!steps.advance(to: 1))
     }
 
     @Test func importTellsSpeakersApart() async throws {

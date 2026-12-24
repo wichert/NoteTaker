@@ -60,7 +60,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      # A simulator's first start takes minutes: it starts while the code compiles.
+      # A cold simulator takes minutes to start here. Left to xcodebuild, that sometimes takes longer
+      # than it waits ("The test runner hung before establishing connection"), so it starts now,
+      # while the code compiles. ci-test.sh waits until it is ready before it runs the tests.
       - name: Start the simulator in the background
         run: nohup sh -c 'xcrun simctl bootstatus "$(./scripts/ios-simulator.sh)" -b' > "$RUNNER_TEMP/simulator.log" 2>&1 &
       - uses: ./.github/actions/apple-setup

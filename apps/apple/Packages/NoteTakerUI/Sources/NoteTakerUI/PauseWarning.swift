@@ -4,13 +4,16 @@ import os
 import UserNotifications
 #endif
 
-/// Tells the person that a recording stays paused after a call or another interruption (ADR
-/// 0011): with the phone locked on the table, nothing else would. Never a recording's title.
+/// Tells the person that a recording stays paused after a call or another interruption, or that
+/// finishing it stands still (ADR 0011): with the phone locked on the table, nothing else would.
+/// Never a recording's title.
 @MainActor public protocol PauseWarning: AnyObject {
     /// A recording has started: asks for permission, the first time.
     func prepare()
     /// The interruption is over, but the recording doesn't go on.
     func warn(byCall: Bool, for recording: UUID)
+    /// Finishing it stands still until the app is opened.
+    func warnUnfinished(for recording: UUID)
     /// It goes on, or is over: takes the warning back, also one not shown yet.
     func clear(for recording: UUID)
 }
@@ -31,11 +34,25 @@ public final class PauseNotification: PauseWarning {
     }
 
     public func warn(byCall: Bool, for recording: UUID) {
+        notify(
+            String(localized: "De opname is gepauzeerd", bundle: .module),
+            byCall
+                ? String(localized: "Er kwam een gesprek tussen. Open Notulist om verder op te nemen.", bundle: .module)
+                : String(localized: "De microfoon was even niet beschikbaar. Open Notulist om verder op te nemen.", bundle: .module),
+            for: recording)
+    }
+
+    /// Planned ahead too: work that is just done in the last seconds takes it back.
+    public func warnUnfinished(for recording: UUID) {
+        notify(
+            String(localized: "De opname is nog niet klaar", bundle: .module),
+            String(localized: "Open Notulist om af te ronden.", bundle: .module), for: recording)
+    }
+
+    private func notify(_ title: String, _ body: String, for recording: UUID) {
         let content = UNMutableNotificationContent()
-        content.title = String(localized: "De opname is gepauzeerd", bundle: .module)
-        content.body = byCall
-            ? String(localized: "Er kwam een gesprek tussen. Open Notulist om verder op te nemen.", bundle: .module)
-            : String(localized: "De microfoon was even niet beschikbaar. Open Notulist om verder op te nemen.", bundle: .module)
+        content.title = title
+        content.body = body
         content.sound = .default
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: Self.delay, repeats: false)
         warned.insert(recording)
