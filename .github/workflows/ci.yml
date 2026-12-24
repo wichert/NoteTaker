@@ -30,66 +30,79 @@ jobs:
       - run: cargo test --workspace --exclude stt-eval
       - run: cargo build --release -p stt-wasm --target wasm32-unknown-unknown
 
-  apple:
-    name: SttKit, macOS app
-    # GitHub's Xcode 27 image (macOS 27, Apple silicon).
+  # The Apple jobs run on GitHub's Xcode 27 image (macOS 27, Apple silicon), each on its own so
+  # they don't wait for each other. With warm caches (.github/actions/apple-setup) they take less
+  # than 10 minutes. The time limits leave room for cold ones, after an update of Xcode or a package.
+  mac-tests:
+    name: macOS tests
     runs-on: xcode-27
-    # A normal run takes about 20 minutes; a hung one should not take the default 6 hours.
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/apple-setup
         with:
-          workspaces: stt/core
-      # macOS only here: the ios job builds and checks the iOS slices.
-      - name: Build the Rust core for macOS
-        run: ./scripts/build-apple-core.sh
-      # The wrapper streams the test output into the log and stops a run that hangs, with the
-      # test processes' stacks (scripts/ci-swift-test.sh).
-      - name: SttKit tests
-        run: ./scripts/ci-swift-test.sh stt/apple/SttKit
-      - name: NoteTakerUI tests
-        run: ./scripts/ci-swift-test.sh apps/apple/Packages/NoteTakerUI
-      - name: macOS app tests
-        run: >
-          xcodebuild test -project apps/apple/NoteTaker.xcodeproj -scheme NoteTaker-macOS
-          -destination 'platform=macOS' -derivedDataPath build/DerivedData
+          cache: mac-tests
+          derived-data: build/DerivedData
       - name: String catalogs
         run: python3 scripts/check-strings.py
-      - name: Release build, up to signing
-        run: ./scripts/release.sh --unsigned
+      - name: SttKit, NoteTakerUI and macOS app tests
+        run: ./scripts/ci-test.sh mac
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-results-mac
+          path: build/TestResults-mac.xcresult
 
-  ios:
-    name: SttKit, iPhone and iPad app
+  # ADR 0011: the packages and the app on an iPhone simulator, the parity reference included.
+  ios-tests:
+    name: iOS tests
     runs-on: xcode-27
-    # A normal run takes about 30 minutes (the simulator is slow); a hung test is stopped by
-    # xcodebuild's own time allowance first.
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # A simulator's first start takes minutes: it starts while the code compiles.
+      - name: Start the simulator in the background
+        run: nohup sh -c 'xcrun simctl bootstatus "$(./scripts/ios-simulator.sh)" -b' > "$RUNNER_TEMP/simulator.log" 2>&1 &
+      - uses: ./.github/actions/apple-setup
         with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim
-      - uses: Swatinem/rust-cache@v2
+          cache: ios-tests
+          derived-data: build/DerivedData-iosapp
+      - name: SttKit, NoteTakerUI and iOS app tests
+        run: ./scripts/ci-test.sh ios
+      - name: Simulator log
+        if: failure()
+        run: cat "$RUNNER_TEMP/simulator.log"
+      - uses: actions/upload-artifact@v4
+        if: failure()
         with:
-          workspaces: stt/core
-      - name: Build the Rust core for Apple platforms
-        run: ./scripts/build-apple-core.sh
+          name: test-results-ios
+          path: build/TestResults-ios.xcresult
+
+  mac-release:
+    name: macOS release build, up to signing
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/apple-setup
+        with:
+          cache: mac-release
+          derived-data: build/DerivedData-release
+      - run: ./scripts/release.sh --unsigned
         env:
-          REQUIRE_IOS: "1"
-      # ADR 0011: the packages on an iPhone simulator, the parity reference included.
-      - name: SttKit tests on iOS
-        run: ./scripts/ios-test.sh stt/apple/SttKit SttKit
-      - name: NoteTakerUI tests on iOS
-        run: ./scripts/ios-test.sh apps/apple/Packages/NoteTakerUI NoteTakerUI-Package
-      - name: iOS app tests
-        run: >
-          xcodebuild test -project apps/apple/NoteTaker.xcodeproj -scheme NoteTaker-iOS
-          -destination "platform=iOS Simulator,id=$(./scripts/ios-simulator.sh)"
-          -derivedDataPath build/DerivedData-iosapp
-          -test-timeouts-enabled YES -default-test-execution-time-allowance 300
-          -maximum-test-execution-time-allowance 1200
-      # The iPhone and iPad app for devices, as for TestFlight, without signing, and its checks.
-      - name: iOS release build, up to signing
-        run: ./scripts/release-ios.sh --unsigned
+          CORE_BUILT: "1"
+
+  # The iPhone and iPad app for devices, as for TestFlight, without signing, and its checks.
+  ios-release:
+    name: iOS release build, up to signing
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/apple-setup
+        with:
+          cache: ios-release
+          derived-data: build/DerivedData-iosapp
+      - run: ./scripts/release-ios.sh --unsigned
+        env:
+          CORE_BUILT: "1"
