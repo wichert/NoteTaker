@@ -191,8 +191,8 @@ impl CoreConfig {
 const LIVE_OVERLAP_MS: u32 = 1_000;
 
 /// Where a crashed or stopped session can pick up again: every segment that starts before
-/// `resume_sample` is final. A new core made with [`Core::resume`] continues from there, given the
-/// recording's audio from `resume_sample` on.
+/// `resume_sample` is final, but for the one in `continued`. A new core made with
+/// [`Core::resume`] continues from there, given the recording's audio from `resume_sample` on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct Checkpoint {
@@ -209,6 +209,21 @@ pub struct Checkpoint {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "uniffi", uniffi(default = None))]
     pub vocabulary: Option<Vec<VocabularyTerm>>,
+    /// The utterance `next_segment_id`, when it is the rest of a long one cut in the middle of
+    /// speech: it is open at `resume_sample`. None otherwise (and in older journals).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "uniffi", uniffi(default = None))]
+    pub continued: Option<ContinuedUtterance>,
+}
+
+/// An utterance that began where a long one was cut (see [`Checkpoint::continued`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct ContinuedUtterance {
+    /// The cut: inside a frame, before the checkpoint's `resume_sample`.
+    pub start_sample: u64,
+    /// Where the cut was decided, up to 3 s later: all frames until there count as speech.
+    pub speech_until_sample: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -393,9 +408,19 @@ pub enum Output {
     SpeakersUpdated,
 }
 
+/// How an utterance that began at a cut in a long one can be resumed (for checkpoints).
+#[derive(Clone, Copy)]
+struct Cut {
+    /// Start of the first whole frame after the cut.
+    resume_at: u64,
+    /// See [`ContinuedUtterance::speech_until_sample`].
+    speech_until: u64,
+}
+
 struct OpenUtterance {
     id: u64,
     start: u64,
+    cut: Option<Cut>,
     last_speech_end: u64,
     speech_samples: u64,
     last_live_at: u64,
@@ -442,6 +467,7 @@ struct PendingJob {
     segment_id: u64,
     /// End of the utterance before this one when the job was made (for checkpoints).
     prev_closed_end: Option<u64>,
+    cut: Option<Cut>,
     pass: Pass,
     context_start_sample: u64,
     /// Words whose midpoint lies before this belong to the previous segment.
@@ -466,6 +492,7 @@ struct PendingEmbed {
     windows: Vec<(u64, u64)>,
     start_sample: u64,
     prev_closed_end: Option<u64>,
+    cut: Option<Cut>,
     answer: Option<Vec<Vec<f32>>>,
 }
 
@@ -479,6 +506,8 @@ enum Diarization {
 /// The sans-IO pipeline state machine.
 pub struct Core {
     cfg: CoreConfig,
+    /// Where this core's audio starts (a resumed one's checkpoint): its frames count from here.
+    origin: u64,
     /// Samples segmented so far (frame aligned).
     pos: u64,
     /// Samples pushed so far.
@@ -536,6 +565,7 @@ impl Core {
         }
         Core {
             cfg,
+            origin: 0,
             pos: 0,
             pushed: 0,
             carry: Vec::new(),
@@ -568,6 +598,7 @@ impl Core {
     pub fn resume(cfg: CoreConfig, checkpoint: &Checkpoint, segments: Vec<Segment>) -> Self {
         let mut core = Core::new(cfg);
         let at = checkpoint.resume_sample;
+        core.origin = at;
         core.pos = at;
         core.pushed = at;
         core.vad_cursor = at;
@@ -585,6 +616,23 @@ impl Core {
                 core.segments.insert(segment.id, segment);
             }
         }
+        if let Some(c) = &checkpoint.continued {
+            // Open, as right after the cut; `step` adds the frames up to `speech_until` again.
+            core.utt = Some(OpenUtterance {
+                id: core.next_segment,
+                start: c.start_sample,
+                cut: Some(Cut {
+                    resume_at: at,
+                    speech_until: c.speech_until_sample,
+                }),
+                last_speech_end: c.speech_until_sample,
+                speech_samples: 0,
+                last_live_at: c.speech_until_sample,
+                announced: false,
+                frames: Vec::new(),
+            });
+            core.next_segment += 1;
+        }
         core
     }
 
@@ -595,26 +643,31 @@ impl Core {
             .jobs
             .values()
             .filter(|j| j.pass == Pass::Final)
-            .map(|j| (j.start_sample, j.segment_id, j.prev_closed_end))
+            .map(|j| (j.start_sample, j.segment_id, j.prev_closed_end, j.cut))
             .chain(
                 self.embeds
                     .iter()
-                    .map(|(id, e)| (e.start_sample, *id, e.prev_closed_end)),
+                    .map(|(id, e)| (e.start_sample, *id, e.prev_closed_end, e.cut)),
             )
             .min_by_key(|j| j.0);
-        let (at, next_segment_id, last_closed_end_sample) = match (earliest_final, &self.utt) {
+        let (at, next_segment_id, last_closed_end_sample, cut) = match (earliest_final, &self.utt) {
             (Some(job), _) => job,
-            (None, Some(u)) => (u.start, u.id, self.last_closed_end),
-            (None, None) => (self.pos, self.next_segment, self.last_closed_end),
+            (None, Some(u)) => (u.start, u.id, self.last_closed_end, u.cut),
+            (None, None) => (self.pos, self.next_segment, self.last_closed_end, None),
         };
-        // On the segmenter's frame grid, so the resumed core sees the same frames, unless that
-        // would reach back into the previous utterance (a long one cut in the middle).
+        // On the segmenter's frame grid, so the resumed core sees the same frames. After a cut in
+        // the middle of a long utterance that is the first whole frame, with the rest of the
+        // utterance open; else the last one before `at`, unless that would reach back into the
+        // previous utterance (the end of the audio, in a frame that is not whole).
         let fs = self.segment_frame_samples() as u64;
-        let aligned = at / fs * fs;
-        let resume_sample = if last_closed_end_sample.is_none_or(|end| end <= aligned) {
-            aligned
-        } else {
-            at
+        let offset = self.origin % fs;
+        let aligned = at.saturating_sub(offset) / fs * fs + offset;
+        let resume_sample = match cut {
+            Some(cut) => cut.resume_at,
+            None if aligned <= at && last_closed_end_sample.is_none_or(|end| end <= aligned) => {
+                aligned
+            }
+            None => at,
         };
         Checkpoint {
             resume_sample,
@@ -625,6 +678,10 @@ impl Core {
             // the host writes it once per change (ADR 0010 D39), and a resumed core has the same
             // history (`set_vocabulary` may reopen a closed entry).
             vocabulary: self.changed.then(|| self.history.clone()),
+            continued: cut.map(|cut| ContinuedUtterance {
+                start_sample: at,
+                speech_until_sample: cut.speech_until,
+            }),
         }
     }
 
@@ -955,6 +1012,7 @@ impl Core {
                         windows,
                         start_sample: job.start_sample,
                         prev_closed_end: job.prev_closed_end,
+                        cut: job.cut,
                         answer: None,
                     },
                 );
@@ -1339,6 +1397,7 @@ impl Core {
                 self.utt = Some(OpenUtterance {
                     id,
                     start: f.start.saturating_sub(ms_to_samples(self.cfg.pre_roll_ms)),
+                    cut: None,
                     last_speech_end: f.end,
                     speech_samples: f.end - f.start,
                     last_live_at: f.end,
@@ -1350,6 +1409,12 @@ impl Core {
         };
 
         u.frames.push(candidate);
+        if u.cut.is_some_and(|cut| f.end <= cut.speech_until) {
+            // Resumed at a cut: these frames were heard before it was decided (the tail below).
+            u.speech_samples += f.end - f.start;
+            self.utt = Some(u);
+            return;
+        }
         if f.speech {
             u.last_speech_end = f.end;
             u.speech_samples += f.end - f.start;
@@ -1385,6 +1450,10 @@ impl Core {
             self.utt = Some(OpenUtterance {
                 id,
                 start: cut,
+                cut: Some(Cut {
+                    resume_at: tail.first().map_or(end, |c| c.start),
+                    speech_until: end,
+                }),
                 last_speech_end: end,
                 speech_samples: tail_speech,
                 last_live_at: end,
@@ -1401,14 +1470,14 @@ impl Core {
         {
             u.last_live_at = end;
             u.announced = true;
-            out.push(self.job(u.id, Pass::Live, u.start, end));
+            out.push(self.job(&u, Pass::Live, end));
         }
         self.utt = Some(u);
     }
 
     fn close(&mut self, u: OpenUtterance, end: u64, out: &mut Vec<Output>) {
         if u.speech_samples >= ms_to_samples(self.cfg.min_speech_ms) {
-            out.push(self.job(u.id, Pass::Final, u.start, end));
+            out.push(self.job(&u, Pass::Final, end));
             self.last_closed_end = Some(end);
         } else if u.announced {
             self.segments.remove(&u.id);
@@ -1416,7 +1485,8 @@ impl Core {
         }
     }
 
-    fn job(&mut self, segment_id: u64, pass: Pass, start_sample: u64, end_sample: u64) -> Output {
+    fn job(&mut self, u: &OpenUtterance, pass: Pass, end_sample: u64) -> Output {
+        let (segment_id, start_sample) = (u.id, u.start);
         let job_id = self.next_job;
         self.next_job += 1;
         let context_start_sample = match pass {
@@ -1443,6 +1513,7 @@ impl Core {
             PendingJob {
                 segment_id,
                 prev_closed_end: self.last_closed_end,
+                cut: u.cut,
                 pass,
                 context_start_sample,
                 keep_from_sample,
@@ -2024,6 +2095,300 @@ mod tests {
             &audio,
             &[40 * 16_000, 95 * 16_000, 150 * 16_000],
         );
+    }
+
+    /// What a host keeps at a checkpoint: the checkpoint, how many final segments it has written,
+    /// and its detector's memory at the resume point (None: it never stopped there).
+    type Kept = (Checkpoint, usize, Option<f32>);
+
+    /// Two minutes and a bit of mostly speech, with dips too short to end an utterance: long ones
+    /// are cut in the middle. Not a whole number of VAD frames.
+    fn long_speech(seed: u64) -> Vec<f32> {
+        let mut state = seed;
+        let mut random = move || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 40) as f32 / (1u64 << 24) as f32
+        };
+        let mut audio = Vec::new();
+        while audio.len() < 130 * 16_000 {
+            let (secs, amp) = match random() {
+                r if r < 0.006 => (1.5, 0.0),
+                r if r < 0.2 => (0.1 + 0.4 * random() as f64, 0.01),
+                _ => (0.1 + 0.4 * random() as f64, 0.3 + 0.4 * random()),
+            };
+            audio.extend(tone(secs, amp));
+        }
+        audio
+    }
+
+    /// Runs `audio[from..]` through a host with a detector that has memory, like Silero: each
+    /// probability depends on the frame's own samples and on everything heard before. Answers
+    /// final passes once more than `lag` wait. Returns what was kept after every final segment.
+    fn run_hearing(
+        core: &mut Core,
+        audio: &[f32],
+        from: u64,
+        mut memory: f32,
+        lag: usize,
+    ) -> (Vec<Segment>, Vec<Kept>) {
+        let (mut finals, mut kept) = (Vec::new(), Vec::new());
+        let mut states = HashMap::from([(from, memory)]);
+        let mut waiting = VecDeque::new();
+        let mut chunks = audio[from as usize..].chunks(1_024);
+        let mut ended = false;
+        while !ended {
+            let (outs, lag) = match chunks.next() {
+                Some(chunk) => (core.push_audio(chunk), lag),
+                None => {
+                    ended = true;
+                    (core.finish(), 0)
+                }
+            };
+            let written = finals.len();
+            let mut queue = VecDeque::from(outs);
+            loop {
+                let Some(o) = queue.pop_front() else {
+                    if waiting.len() <= lag {
+                        break;
+                    }
+                    queue.extend(waiting.pop_front());
+                    let Some(Output::RunAsr { job }) = queue.pop_front() else {
+                        unreachable!()
+                    };
+                    let n = job.end_sample - job.context_start_sample;
+                    queue.extend(core.submit_asr(job.job_id, crate::synth::fake_asr(n)));
+                    continue;
+                };
+                match o {
+                    Output::RunVad { job } => {
+                        let range = job.start_sample as usize..job.end_sample as usize;
+                        let mut at = job.start_sample;
+                        let mut probabilities = Vec::new();
+                        for frame in audio[range].chunks(job.frame_samples as usize) {
+                            memory = 0.4 * memory + 0.6 * (rms(frame) * 2.5).min(1.0);
+                            probabilities.push(memory);
+                            at += frame.len() as u64;
+                            states.insert(at, memory);
+                        }
+                        queue.extend(core.submit_vad(job.job_id, probabilities));
+                    }
+                    Output::RunAsr { ref job } if job.pass == Pass::Final => waiting.push_back(o),
+                    o => {
+                        let mut more = Vec::new();
+                        drain(core, vec![o], audio, &mut more);
+                        finals.extend(more);
+                    }
+                }
+            }
+            if finals.len() > written {
+                let checkpoint = core.checkpoint();
+                let state = states.get(&checkpoint.resume_sample).copied();
+                kept.push((checkpoint, finals.len(), state));
+            }
+        }
+        assert_eq!(core.pending_jobs(), 0);
+        (finals, kept)
+    }
+
+    /// Resuming from every checkpoint in `kept` gives the rest of the run: the same transcript,
+    /// and (without `lag`) the same checkpoints after it, so a second crash changes nothing either.
+    fn assert_resumes_anywhere(
+        cfg: &CoreConfig,
+        audio: &[f32],
+        whole: &Transcript,
+        (finals, kept): &(Vec<Segment>, Vec<Kept>),
+        lag: usize,
+    ) {
+        for (i, (checkpoint, written, state)) in kept.iter().enumerate() {
+            let at = checkpoint.resume_sample;
+            let case = format!("lag {lag}, checkpoint {i} at sample {at}");
+            let state = state.unwrap_or_else(|| panic!("no detector state: {case}"));
+            let line = journal_checkpoint_line(checkpoint);
+            let read = read_journal(&line).checkpoint.expect("reads back");
+            let before = finals[..*written].to_vec();
+            let mut resumed = Core::resume(cfg.clone(), &read, before);
+            let (_, after) = run_hearing(&mut resumed, audio, at, state, lag);
+            assert_eq!(resumed.transcript(), *whole, "{case}");
+            if lag == 0 {
+                let rest: Vec<_> = after.iter().map(|k| (&k.0, k.2)).collect();
+                let expected: Vec<_> = kept[i + 1..].iter().map(|k| (&k.0, k.2)).collect();
+                assert_eq!(rest, expected, "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn resume_in_the_middle_of_speech_matches_an_uninterrupted_run() {
+        for cfg in [CoreConfig::import(), CoreConfig::live()] {
+            let cfg = CoreConfig {
+                speakers: false,
+                ..cfg
+            };
+            for seed in 1..=8 {
+                let audio = long_speech(seed);
+                for lag in [0, 2] {
+                    let mut core = Core::new(cfg.clone());
+                    let run = run_hearing(&mut core, &audio, 0, 0.0, lag);
+                    let cuts = run.0.windows(2).filter(|s| s[0].end == s[1].start).count();
+                    assert!(cuts >= 1, "seed {seed}: no utterance was cut");
+                    assert_resumes_anywhere(&cfg, &audio, &core.transcript(), &run, lag);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn resume_right_after_a_cut_when_speech_stops_there_matches_an_uninterrupted_run() {
+        // Speech to just past 25 s, cut at the dip, stops soon after: the rest of the utterance
+        // then is mostly what was heard before the cut was decided, which a resume counts again.
+        let cfg = CoreConfig {
+            speakers: false,
+            ..CoreConfig::import()
+        };
+        let mut short_rests = 0;
+        for tenths in 10..22 {
+            let mut audio = Vec::new();
+            for (secs, amp) in [
+                (1.0, 0.0),
+                (22.5, 0.5),
+                (0.3, 0.01),
+                (tenths as f64 * 0.1, 0.5),
+                (2.0, 0.0),
+                (3.0, 0.5),
+                (1.0, 0.0),
+            ] {
+                audio.extend(tone(secs, amp));
+            }
+            let mut core = Core::new(cfg.clone());
+            let run = run_hearing(&mut core, &audio, 0, 0.0, 0);
+            let whole = core.transcript();
+            for cut in run.1.iter().filter_map(|k| k.0.continued.as_ref()) {
+                let start = samples_to_secs(cut.start_sample);
+                let until = samples_to_secs(cut.speech_until_sample);
+                short_rests += whole
+                    .segments
+                    .iter()
+                    .filter(|s| s.start == start && s.end < until + 1.0)
+                    .count();
+            }
+            assert_resumes_anywhere(&cfg, &audio, &whole, &run, 0);
+        }
+        assert!(short_rests > 0, "speech never stopped right after a cut");
+    }
+
+    /// Runs `audio[from..]`, answering everything at once. Returns a checkpoint taken before each
+    /// voice embedding is answered, with the final segments until then and whether the utterance
+    /// waiting for it began at a cut.
+    fn run_asking_before_embeddings(
+        core: &mut Core,
+        audio: &[f32],
+        from: u64,
+    ) -> Vec<(Checkpoint, Vec<Segment>, bool)> {
+        let (mut finals, mut kept) = (Vec::new(), Vec::new());
+        let mut chunks = audio[from as usize..].chunks(1_024);
+        let mut ended = false;
+        while !ended {
+            let mut queue = VecDeque::from(match chunks.next() {
+                Some(chunk) => core.push_audio(chunk),
+                None => {
+                    ended = true;
+                    core.finish()
+                }
+            });
+            while let Some(o) = queue.pop_front() {
+                match o {
+                    Output::RunVad { job } => {
+                        let range = job.start_sample as usize..job.end_sample as usize;
+                        let probabilities = audio[range]
+                            .chunks(job.frame_samples as usize)
+                            .map(|frame| (rms(frame) * 2.5).min(1.0))
+                            .collect();
+                        queue.extend(core.submit_vad(job.job_id, probabilities));
+                    }
+                    Output::RunAsr { job } => {
+                        let n = job.end_sample - job.context_start_sample;
+                        queue.extend(core.submit_asr(job.job_id, crate::synth::fake_asr(n)));
+                    }
+                    o => {
+                        if matches!(o, Output::RunEmbedding { .. }) {
+                            let start = core.embeds.values().map(|e| e.start_sample).min();
+                            let checkpoint = core.checkpoint();
+                            let cut = checkpoint.last_closed_end_sample == start;
+                            kept.push((checkpoint, finals.clone(), cut));
+                        }
+                        drain(core, vec![o], audio, &mut finals);
+                    }
+                }
+            }
+        }
+        assert_eq!(core.pending_jobs(), 0);
+        kept
+    }
+
+    #[test]
+    fn resume_while_a_cut_utterance_waits_for_its_voice_matches_an_uninterrupted_run() {
+        // A host that answers embeddings later may checkpoint when a cut utterance has its text
+        // but not its speaker yet (`PendingEmbed::cut`).
+        let cfg = CoreConfig {
+            live_interval_ms: 0,
+            ..CoreConfig::live()
+        };
+        let mut cuts = 0;
+        for seed in 1..=8 {
+            let audio = long_speech(seed);
+            let mut core = Core::new(cfg.clone());
+            let kept = run_asking_before_embeddings(&mut core, &audio, 0);
+            let whole = core.transcript();
+            for (checkpoint, finals, cut) in kept {
+                let at = checkpoint.resume_sample;
+                let case = format!("seed {seed}, checkpoint at sample {at}");
+                assert_eq!(checkpoint.continued.is_some(), cut, "{case}");
+                cuts += usize::from(cut);
+                let mut resumed = Core::resume(cfg.clone(), &checkpoint, finals);
+                run_asking_before_embeddings(&mut resumed, &audio, at);
+                assert_eq!(resumed.transcript(), whole, "{case}");
+            }
+        }
+        assert!(cuts > 0, "no cut utterance waited for its voice");
+    }
+
+    #[test]
+    fn an_older_checkpoint_in_the_middle_of_speech_still_resumes() {
+        // Before `continued`, a checkpoint after a cut was at the cut itself, off the frame grid
+        // and without the detector's state. What a core resumed from it keeps is exact again.
+        let cfg = CoreConfig {
+            speakers: false,
+            ..CoreConfig::import()
+        };
+        let audio = long_speech(1);
+        let (finals, kept) = run_hearing(&mut Core::new(cfg.clone()), &audio, 0, 0.0, 0);
+        let (checkpoint, written, _) = kept
+            .iter()
+            .find(|(c, ..)| c.continued.is_some())
+            .expect("an utterance was cut");
+        let cut = checkpoint.continued.as_ref().unwrap().start_sample;
+        assert_ne!(cut % 4_096, 0);
+        let line = format!(
+            r#"{{"type":"checkpoint","checkpoint":{{"resume_sample":{cut},"next_segment_id":{},"last_closed_end_sample":{cut},"speakers":[]}}}}"#,
+            checkpoint.next_segment_id
+        );
+        let old = read_journal(&line).checkpoint.expect("reads");
+        assert_eq!(old.continued, None);
+        let before = finals[..*written].to_vec();
+        let mut resumed = Core::resume(cfg.clone(), &old, before.clone());
+        let (after, kept) = run_hearing(&mut resumed, &audio, cut, 0.0, 0);
+        let whole = resumed.transcript();
+        assert_eq!(whole.duration, samples_to_secs(audio.len() as u64));
+        assert_eq!(whole.segments.len(), before.len() + after.len());
+        // A second crash, after this one, changes nothing.
+        let finals = [before.clone(), after].concat();
+        let kept = kept
+            .into_iter()
+            .map(|(c, n, state)| (c, before.len() + n, state))
+            .collect();
+        assert_resumes_anywhere(&cfg, &audio, &whole, &(finals, kept), 0);
     }
 
     fn word_list(terms: &[&str]) -> Vec<Term> {

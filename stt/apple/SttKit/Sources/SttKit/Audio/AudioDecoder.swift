@@ -14,7 +14,7 @@ public enum AudioDecoderError: Error, LocalizedError, Equatable {
 }
 
 /// Turns any audio or video file AVFoundation reads (m4a, mp3, wav, aac, caf, mp4, mov, …) into the
-/// 16 kHz mono Float32 the engines use, written as a raw file for ``MappedAudioFile``. Several audio
+/// 16 kHz mono Float32 the engines use, written as a raw file for ``RawAudioFile``. Several audio
 /// tracks are mixed into one.
 public enum AudioDecoder {
     public static let sampleRate = 16_000.0

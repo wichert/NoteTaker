@@ -62,7 +62,7 @@ The core is sans-IO (ADR 0001), so none of this reaches it: it is all host work 
 - **The settings** are a sheet from the gear: "Agenda gebruiken", a self-test (not during a recording) and "Over Notulist", with the measured size of the downloaded speech recognition.
 
 ### Distribution: TestFlight first, the App Store later
-- **TestFlight** for v1: an internal group first, signed for team RW4C3Y8FJF and uploaded with an App Store Connect API key in the release Mac's keychain, named by the scripts only, as for the Mac (ADR 0008).
+- **TestFlight** for v1: an internal group first, signed for team RW4C3Y8FJF and uploaded with an App Store Connect API key. The key is a file on the release Mac, outside the repository (`~/.appstoreconnect/private_keys`, where `altool` looks); the scripts only name it, as for the Mac (ADR 0008). `scripts/release-ios.sh` builds, checks and, after a question, uploads (`docs/release.md`).
 - **The App Store** once the on-device numbers and the crash tests below hold.
 - **No Sparkle:** iOS updates through TestFlight or the App Store (ADR 0008). Sparkle stays in the Mac app target only.
 - Version numbers follow the Mac's: the same `MARKETING_VERSION`, and the commit count as `CFBundleVersion`.
@@ -81,7 +81,11 @@ The core is sans-IO (ADR 0001), so none of this reaches it: it is all host work 
   - The record screen says why it paused: "Gepauzeerd tijdens een gesprek", "Gepauzeerd: een andere app had de microfoon nodig", or "Gepauzeerd: de microfoon is even niet beschikbaar" (`ActiveRecording.pause`). After Stop it no longer does.
   - `AppModel` listens before the capture makes the session active, so an interruption at the very start is seen too. Pause and resume are taken only once the capture has started.
 - **When it ends with `.shouldResume`,** the capture goes on by itself.
+  - **In the background iOS refuses that to an app that wants the sound for itself** (`cannotInterruptOthers`), although it has just advised to resume. Seen on an iPhone on 2026-12-24: a call rejected after five seconds with the app in the background paused a recording for good, and 74 minutes of a meeting were lost. So `AudioSession.reactivate` then shares the sound (`.mixWithOthers`) and tries again. The price: until that recording ends, another app's sound no longer stops when it goes on, and may be recorded. A recording that starts, or goes on with the app in front, still has the sound for itself. Tried on the same phone that day: two recordings went on after a declined call.
+  - If iOS still refuses, it is tried again after 1 and 3 seconds (`AppModel.resumeRetries`); iOS suspends the app about 5 seconds after the interruption.
 - **Otherwise** the recording stays paused, and the record screen says so, with "Verder opnemen".
+- **A recording that stays paused says so:** a notification with a sound (`PauseWarning`, `PauseNotification`), without the recording's title. It is planned 5 seconds ahead, so it comes when the app is suspended too, and is taken back when the recording goes on or stops. The first recording asks for permission. Not when an interruption has no end: iOS doesn't always tell.
+- **Opening the app** lets a recording go on that the system paused, once the interruption is over (`AppModel.resumeAfterInterruption`), also without `.shouldResume`.
 - **A pause of the person's own stays theirs:** an interruption during it neither changes it nor resumes it.
 
 ### Recording with the screen locked
@@ -91,7 +95,7 @@ The core is sans-IO (ADR 0001), so none of this reaches it: it is all host work 
   - An app in the background may use the Neural Engine, but not the GPU.
   - FluidAudio's Parakeet encoder and Silero VAD already default to `.cpuAndNeuralEngine` (its preprocessor runs on the CPU). `ParakeetScorer` runs the decoder and joint with Accelerate on the CPU, from the compiled models' weights, and otherwise uses the ASR models as loaded.
   - **The gap:** FluidAudio's diarizer models default to `.all`, which may pick the GPU, so the final `RunDiarization` could fail or slow down in the background. `FluidSpeakerEngine` pins them to `.cpuAndNeuralEngine` on iOS.
-- **The GPU never runs during a recording.** Whether it is worth using for an import in the foreground (faster, for more battery) is decided by measurements only, and an import falls back to the Neural Engine when the app goes to the background.
+- **The GPU isn't used for an import either.** An import in the foreground might have been faster on it, for more battery, so that was measured: on an iPhone 17 Pro every import on the GPU failed (`docs/release/base-iphone.md`, "The GPU"), and the Neural Engine does an hour in 50 s.
 
 ### The recording on the Lock Screen and in the Dynamic Island
 - **A Live Activity** shows a running recording while the phone is locked or another app is in front (mockups 2e–2h in `docs/design/mockups-ios.html`). A recorder that is put away needs a way to see that it still runs, and to pause or stop it without unlocking.
@@ -134,14 +138,25 @@ The core is sans-IO (ADR 0001), so none of this reaches it: it is all host work 
 - **Known limit:** only the start is checked. A phone that leaves wifi halfway goes on over mobile data, because FluidAudio's download session can't be told otherwise.
 
 ## Evidence
-None yet: the spike ran on a Mac only. Before TestFlight, on an A17 Pro or A18 iPhone, with the results in `docs/release/base-iphone.md` (like `base-m1.md`):
-- speed (× real time) and peak memory of importing the FLEURS-nl hour, on the Neural Engine and on the GPU;
-- a one-hour live recording with the screen locked: battery, thermal state, peak memory, and WER against the Mac on the same audio, in both audio session modes;
-- the crash tests of `docs/release/crash-safety.md`: killed during a recording, a call during a recording, a full disk;
+`docs/release/base-iphone.md` (like `base-m1.md`) has the commands, the result tables and the checklist for what a person does by hand. Measured so far, on an iPhone 17 Pro, with files and the app in front:
+- **an hour's import** takes 50 s (77× real time) on the Neural Engine, with the Mac's accuracy (7.87% WER), and peaks at 1.2 GB of memory; three hours take 199 s and peak at 1.4 GB;
+- **an hour's recording** at real time never ran more than 0.4 s behind, and stayed at 600 to 650 MB; it was ready 76 s after Stop, with a peak of 1.1 GB;
+- **killed** five times, during a recording and while finishing it: the text is identical;
+- **the GPU** is out: with speech recognition on it, all six imports failed for lack of memory or address space, three of them ending the app.
+
+Still to measure before TestFlight:
+- speed and peak memory of importing the FLEURS-nl hour on an older phone (an A17 Pro or A18 iPhone);
+- a one-hour live recording with the screen locked, on the older phone too: battery, thermal state, peak memory, and WER against the Mac on the same audio, in both audio session modes;
+- the crash tests of `docs/release/crash-safety.md` that are left: a call during a recording, a full disk;
 - the `BGContinuedProcessingTask`: that it is accepted with only `audio` in `UIBackgroundModes` (otherwise `processing` is added), its progress on the Lock Screen, and a queue of three shared files with the phone locked;
 - the Live Activity: Pause, Stop and "Verder opnemen" from the Lock Screen after a call, with the app in the background; and whether the system shows the `BGContinuedProcessingTask`'s progress next to it.
 
-`apple-eval` is a Mac command-line tool, so these run from `SelfTest` with a measuring mode (Debug builds only) that writes a JSON report. The parity reference (88 segments, 907 words) also runs on the iOS simulator, as SttKit's `roundTripMatchesRustHost`: a third host.
+`apple-eval` is a Mac command-line tool, so the app measures itself, in Debug builds only (`MeasurementProbe`, `MeasuringRun`), through its own import and recording:
+- `eval/ios/measure.sh` runs an import or a recording of a file and brings back a JSON report;
+- `eval/ios/pull.sh` brings back a recording made by hand with `-Measure YES`;
+- `eval/crash/ios-kill-runs.sh` does the kill runs. On an iPhone and the simulator they pass, as does the full-disk run on the simulator (`docs/release/crash-safety.md`, "Runs on iOS").
+
+The parity reference (88 segments, 907 words) also runs on the iOS simulator, as SttKit's `roundTripMatchesRustHost`: a third host.
 
 ## Consequences
 - **Nothing on the Mac changes,** but for two decisions above: the calendar applies to every recording, and a Stop while the recording starts is honoured. The macOS-only code is gated, not changed. The Mac app, its tests and `release.sh --unsigned` stay as they are.

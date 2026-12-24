@@ -5583,6 +5583,54 @@
           }
         }
       }
+    },
+    "De opname is gepauzeerd": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De opname is gepauzeerd"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording is paused"
+          }
+        }
+      }
+    },
+    "Er kwam een gesprek tussen. Open Notulist om verder op te nemen.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Er kwam een gesprek tussen. Open Notulist om verder op te nemen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A call came in. Open Note Taker to go on recording."
+          }
+        }
+      }
+    },
+    "De microfoon was even niet beschikbaar. Open Notulist om verder op te nemen.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De microfoon was even niet beschikbaar. Open Notulist om verder op te nemen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The microphone wasn’t available for a moment. Open Note Taker to go on recording."
+          }
+        }
+      }
     }
   }
 }

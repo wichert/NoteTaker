@@ -117,6 +117,7 @@ mod tests {
             last_closed_end_sample: Some(next * 16_000 - 100),
             speakers: Vec::new(),
             vocabulary: None,
+            continued: None,
         }
     }
 

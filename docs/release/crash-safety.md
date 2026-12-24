@@ -69,6 +69,9 @@ The rule throughout: what was recorded or written by the user is never lost or o
    - **Fix:** the app waits for pending saves before it quits.
 13. **A word-list change lost in a crash** (ADR 0010). Words added during a recording are used from the next utterance not yet transcribed, and the next checkpoint keeps the list (`Checkpoint.vocabulary`), so a resume uses the same words for the same segments as an uninterrupted recording. A change made after the last checkpoint is lost with the crash. The app then gives the recording's current words when it reopens it (`setVocabulary` after resume), so the change is made again from the first utterance not transcribed.
     - Tests: `resume_with_a_changed_word_list_matches_an_uninterrupted_run` (core), `aChangeLostInACrashIsMadeAgainOnOpen`, `theListIsInTheJournalOncePerChange`.
+14. **A resume in the middle of speech changed the text after it.** Found in the iOS kill runs, but the same on the Mac. An utterance longer than 25 s is cut at its quietest point, inside a detector frame. A checkpoint there pointed at the cut itself, so a resume lost three things: the detector's state (kept at the ends of frames only, so no `detector` line was written), the frame grid (every later frame was shifted), and the open utterance (it began again at the next onset). Nothing was lost from the recording, but words and segment boundaries after that point differed from an uninterrupted run. The runs below missed it: FLEURS utterances are short, with a second of silence between them.
+    - **Fix:** the checkpoint is at the first whole frame after the cut and says which utterance is open there (`continued` in the checkpoint line: where it starts, and until where it counts as speech). A journal from an older version, without it, still opens and finishes as it did.
+    - Tests: `resume_in_the_middle_of_speech_matches_an_uninterrupted_run` and `an_older_checkpoint_in_the_middle_of_speech_still_resumes` (core), `aRecordingInterruptedInTheMiddleOfSpeechIsFinishedTheSame`. They resume from every checkpoint.
 
 ## Left as is
 
@@ -104,3 +107,54 @@ Against the same audio recorded without a kill, every segment before the kill is
 | After freeing 40 MB | | finished: ready, all 39:21 |
 
 **Power cut.** Not simulated: forcing one needs hardware. What the order of writes guarantees is in finding 1, and `aCheckpointPastTheAudioStartsOver` covers a journal ahead of its audio.
+
+## Runs on iOS
+
+The iPhone app writes the same files with the same code, so the findings above hold there too. What differs is who ends the app: the system, when it needs the memory, while the phone is locked. Going to the background and a memory warning therefore sync the audio and the journal at once (ADR 0011).
+
+Run on an iPhone 17 Pro and on the iPhone 18 Pro simulator on this Mac, both with iOS 27.3, on 18 December 2026. The app itself runs, not `apple-eval`: `eval/crash/ios-kill-runs.sh` (`--simulator`) launches a Debug build, kills it, and relaunches it with `-FinishInterrupted YES`, which does what "Afronden" does. Output goes to a folder per run in `build/crash-runs-ios/` or `$OUT`.
+
+**Kills (iPhone 17 Pro).** The 60-minute conversation (`conversation-60m`), recorded at 20× speed and killed with 3,012 s of audio on disk. A copy of that state was finished without further kills, as the reference: 8,361 words, 187 segments.
+
+| Killed (SIGKILL) | State left | Last checkpoint |
+|---|---|---|
+| while recording | "recording" | 2,979.33 s |
+| 1.5 s, 3 s and 5 s into finishing | "recording" | 3,006.46 s |
+| during the speaker pass | "recording" | 3,006.46 s |
+
+The kills came one after another on the same recording. Then it was finished:
+- **identical text** to the reference, in the same 187 segments;
+- the 184 segments before 3,002 s are identical to those of the same audio recorded without a kill;
+- the journal is gone, and no temporary files are listed (hidden ones can't be seen from the Mac).
+
+An earlier run with 10 minutes of audio had the same result for the two kills that landed. The phone had finished before the other three.
+
+**Kills (simulator).** The 10-minute conversation (`conversation-10m`), recorded at 100× speed and killed with 481.6 s of audio on disk. A copy of that state was finished without further kills, as the reference: 1,343 words, 29 segments.
+
+| Killed (SIGKILL) | State left | Last checkpoint |
+|---|---|---|
+| while recording | "recording" | 13.82 s |
+| 1.5 s and 3 s into finishing | "recording" | 13.82 s |
+| 5 s into finishing | "recording" | 36.61 s, in the middle of speech |
+| during the speaker pass | "recording" | 475.14 s |
+| right after `transcript.json` was saved | "recording", with the transcript | 481.60 s |
+
+The kills came one after another on the same recording. Then it was finished:
+- **identical text** to the reference, in the same 29 segments;
+- the 27 segments before 472 s are identical to those of the same audio recorded without a kill;
+- the journal is gone, and no temporary files are left.
+
+Before the fix for 14, the text differed: 1,355 words against 1,353, in 29 segments against 27.
+
+**Full disk (simulator).** The FLEURS hour, recorded at 100× speed into a library on a 200 MB disk image, with 40 MB taken up.
+
+| | With the free-space check (the app) |
+|---|---|
+| Free at the start | 159 MB |
+| Recording stopped at | 18:00, by the app, which says the iPhone is almost full and the recording was kept |
+| Then | finished: ready, 2,245 words, with 74 MB left |
+| `audio-16k.f32` | whole samples |
+
+The app has no `--no-space-check`, so a write that fails was only tested on the Mac.
+
+**On an iPhone,** the script does the same kills as on the simulator, without the one after `transcript.json` and the full disk; those were not run on a phone. It records the 60-minute conversation instead of the first 10 minutes, because a phone finishes those before the later kills can land. It records at 20× instead of 100×, because every look at the phone takes a while, and kills once 50 minutes of audio are on the phone. Wherever it runs, it fails when a kill didn't land where it was meant to (the recording was over already, for one), so it can't pass without having tested a crash. A call during a recording, and the system ending the app, are in the checklist of `docs/release/base-iphone.md`.

@@ -25,7 +25,7 @@ M2 adds live recording. A meeting can last hours and is gone if the recording is
 - **Only one live job is outstanding at a time.** The host also skips (`cancel_live`) live jobs whose audio ended more than 2 s before the end of the recording. If the engines fall behind, live text updates less often. Final passes are never skipped.
 
 ### Crash recovery
-- **Checkpoint:** `Core::checkpoint()` gives the earliest point that is not final yet: the start of the earliest unanswered final job, else of the open utterance. The point is aligned to the segmenter's frame grid, so a resumed core sees the same frames.
+- **Checkpoint:** `Core::checkpoint()` gives the earliest point that is not final yet: the start of the earliest unanswered final job, else of the open utterance. The point is aligned to the segmenter's frame grid, so a resumed core sees the same frames. An utterance that began at a cut in the middle of speech (a long one) is resumed at the first whole frame after the cut, and the checkpoint has the open utterance with it (`Checkpoint.continued`: where it starts, and until where it counts as speech).
 - **Journal:** the host appends each final segment and then the new checkpoint to `journal.jsonl` (`journal_segment_line`, `journal_checkpoint_line`).
 - **Reading it back:** `read_journal` takes the last complete checkpoint and the final segments before it. A line cut off by the crash is ignored.
 - **Resuming:** `Core::resume(config, checkpoint, segments)` continues from there, with the recording's audio from `resume_sample` on.
