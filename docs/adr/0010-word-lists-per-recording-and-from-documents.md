@@ -131,7 +131,10 @@ SttKit gets `DocumentText`: a file in, plain text out, with line breaks kept (he
 |---|---|
 | PDF | PDFKit (`PDFDocument.string`) |
 | Scanned PDF, image | Vision text recognition (`RecognizeTextRequest`, Dutch), for pages without text |
-| Word (.docx), RTF, HTML, OpenDocument text | `NSAttributedString` (`officeOpenXML`, `rtf`, `html`, `openDocument`) |
+| Word (.docx) | A zip of XML: the `<w:t>` text of the main part (`word/document.xml`), a line per paragraph; no headers, footers, notes, comments or deleted text |
+| OpenDocument text (.odt) | A zip of XML: the paragraphs and headings of `content.xml`, with the same left out |
+| RTF | `NSAttributedString` (`rtf`; `rtfd` on the Mac only) |
+| HTML | As text, without its tags (`HTMLText`) |
 | PowerPoint (.pptx) | A zip of XML: the `<a:t>` text of `ppt/slides/slide*.xml` and the notes |
 | Plain text, Markdown, e-mail (.eml) | As text; for e-mail the subject, the names in From/To/Cc and the body |
 | Keynote, Pages | Not in this step |

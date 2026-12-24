@@ -24,9 +24,9 @@ public enum DocumentText {
     public static let contentTypes: [UTType] = {
         var types: [UTType] = [.pdf, .png, .jpeg, .heic, .tiff, .gif, .rtf]
         #if os(macOS)
-        types += [.rtfd] + ["docx", "odt"].compactMap { UTType(filenameExtension: $0) }
+        types += [.rtfd]
         #endif
-        types += [.html] + ["pptx"].compactMap { UTType(filenameExtension: $0) }
+        types += [.html] + ["docx", "odt", "pptx"].compactMap { UTType(filenameExtension: $0) }
         types += [.plainText] + ["md", "markdown"].compactMap { UTType(filenameExtension: $0, conformingTo: .plainText) }
         types += [.emailMessage] + ["eml"].compactMap { UTType(filenameExtension: $0) }
         var seen = Set<UTType>()
@@ -72,7 +72,7 @@ public enum DocumentText {
 
     /// What a file is read as.
     enum Kind: Equatable {
-        case pdf, image, attributed(NSAttributedString.DocumentType), html, presentation, text, mail
+        case pdf, image, attributed(NSAttributedString.DocumentType), html, word, openDocument, presentation, text, mail
 
         init?(_ url: URL) {
             switch url.pathExtension.lowercased() {
@@ -81,10 +81,10 @@ public enum DocumentText {
             case "rtf": self = .attributed(.rtf)
             #if os(macOS)
             case "rtfd": self = .attributed(.rtfd)
-            case "docx": self = .attributed(.officeOpenXML)
-            case "odt": self = .attributed(.openDocument)
             #endif
             case "html", "htm": self = .html
+            case "docx": self = .word
+            case "odt": self = .openDocument
             case "pptx": self = .presentation
             case "txt", "md", "markdown", "text": self = .text
             case "eml": self = .mail
@@ -98,12 +98,17 @@ public enum DocumentText {
             }
         }
 
+        private static let wordType = UTType(filenameExtension: "docx")
+        private static let openDocumentType = UTType(filenameExtension: "odt")
+
         /// The kind for a file's type; nil for a type that isn't read.
         init?(_ type: UTType) {
             if type.conforms(to: .pdf) { self = .pdf }
             else if type.conforms(to: .emailMessage) { self = .mail }
             else if type.conforms(to: .html) { self = .html }
             else if type.conforms(to: .rtf) { self = .attributed(.rtf) }
+            else if Self.wordType.map(type.conforms) == true { self = .word }
+            else if Self.openDocumentType.map(type.conforms) == true { self = .openDocument }
             else if type.conforms(to: .image) { self = .image }
             else if type.conforms(to: .plainText) { self = .text }
             else { return nil }
@@ -140,6 +145,10 @@ public enum DocumentText {
             return try NSAttributedString(url: url, options: [.documentType: type], documentAttributes: nil).string
         case .html:
             return HTMLText.plain(plainText(try Data(contentsOf: url)))
+        case .word:
+            return try WordText.plain(ZipArchive(data: Data(contentsOf: url)))
+        case .openDocument:
+            return try OpenDocumentText.plain(ZipArchive(data: Data(contentsOf: url)))
         case .presentation:
             return try PresentationText.plain(ZipArchive(data: Data(contentsOf: url)))
         case .text:
@@ -158,7 +167,7 @@ public enum DocumentText {
     }
 
     /// Every kind of line break as "\n": CR LF, a lone CR, a page break (PDF), and the line and
-    /// paragraph separators a Word document's soft breaks become. Soft hyphens and the marks
+    /// paragraph separators an RTF document's soft breaks become. Soft hyphens and the marks
     /// that stand for a picture in a document's text are dropped, so they don't cut a word.
     static func normalized(_ text: String) -> String {
         var out = String.UnicodeScalarView()

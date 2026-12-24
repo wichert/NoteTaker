@@ -230,7 +230,7 @@ struct Doc {
 const BULLETS: [char; 5] = ['-', '•', '*', '–', '·'];
 
 /// What ends a line: also a carriage return on its own, a page break (PDF text) and a line
-/// separator (a soft line break in a Word document, as `NSAttributedString` reads it).
+/// separator (a soft line break).
 const LINE_BREAKS: [char; 7] = [
     '\n', '\r', '\u{0b}', '\u{0c}', '\u{85}', '\u{2028}', '\u{2029}',
 ];
