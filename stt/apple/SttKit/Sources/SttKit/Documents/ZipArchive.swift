@@ -1,9 +1,9 @@
 import Compression
 import Foundation
 
-/// A zip file's entries, read from its central directory (enough for an Office file such as a
-/// `.pptx`). Entries are stored (method 0) or deflated (method 8). Zip64 and encrypted entries
-/// are refused, and so is anything that doesn't add up.
+/// A zip file's entries, read from its central directory (enough for an Office or OpenDocument
+/// file). Entries are stored (method 0) or deflated (method 8). Zip64 and encrypted entries are
+/// refused, and so is anything that doesn't add up.
 struct ZipArchive {
     struct Entry: Equatable {
         var name: String
