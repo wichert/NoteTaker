@@ -19,6 +19,8 @@ struct CommitField: View {
             .onChange(of: value) { _, new in if !focused { draft = new } }
             .onChange(of: focused) { _, now in if !now { save() } }
             .onSubmit(save)
+            // Gone while someone types in it (a word list shown by document gets other rows).
+            .onDisappear { if focused { save() } }
     }
 
     private func save() {

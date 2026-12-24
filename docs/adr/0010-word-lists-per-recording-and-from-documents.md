@@ -66,7 +66,8 @@ A **context** groups recordings: a client, a project, a recurring meeting. It ha
 - **Trade-off:** a recording can't have another language than its context. An English meeting in a Dutch context needs an English context.
 
 **Storage.**
-- `contexts.json` replaces `word-lists.json`. Each context has an id, a name, a language, its words (`WordListTerm`, unchanged) and its dismissed word suggestions. Written atomically, like the rest.
+- `contexts.json` replaces `word-lists.json`. Each context has an id, a name, a language, its words (`WordListTerm`) and its dismissed word suggestions. Written atomically, like the rest.
+  - A word has an optional `added`: when it came on the list, left out for words from before this was kept. It is only for showing the list by date; the stored order is the list's own, and showing it in another order never changes it.
 - `recording.json` gets, all left out when empty:
   - `contextId`;
   - `language`, left out for Dutch, so older files read as Dutch;

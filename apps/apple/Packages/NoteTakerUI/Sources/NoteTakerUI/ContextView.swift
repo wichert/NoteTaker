@@ -54,6 +54,8 @@ struct ContextView: View {
                     Text("\(context.terms.count) woorden", bundle: .module)
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    WordOrderMenu(model: model, target: .context(context.id))
                 }
                 .padding(.top, 4)
                 searchRow

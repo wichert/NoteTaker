@@ -190,8 +190,13 @@ extension AppModel {
     /// Adds words in one go (D42): one save, one undo step, one change of the list in use. A word
     /// already on the list gets the new alternatives instead. Returns the ids of the words added
     /// or added to, in order.
+    ///
+    /// Every way onto a list comes through here, so a new word gets its date here (`now`); one
+    /// that was on a list already (a prepared recording's) keeps the one it has.
     @discardableResult
-    public func addWords(_ terms: [WordListTerm], to target: WordTarget, undo: UndoManager? = nil) -> [UUID] {
+    public func addWords(
+        _ terms: [WordListTerm], to target: WordTarget, undo: UndoManager? = nil, now: Date = .now
+    ) -> [UUID] {
         guard exists(target) else { return [] }
         var list = words(of: target)
         var ids: [UUID] = []
@@ -205,7 +210,8 @@ extension AppModel {
             } else {
                 // Words copied from another list keep their id, unless this list has it already.
                 let id = list.contains { $0.id == term.id } ? UUID() : term.id
-                let added = WordListTerm(id: id, text: text, alternatives: alternatives, source: term.source)
+                let added = WordListTerm(
+                    id: id, text: text, alternatives: alternatives, source: term.source, added: term.added ?? now)
                 list.append(added)
                 ids.append(added.id)
             }

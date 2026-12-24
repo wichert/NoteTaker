@@ -26,6 +26,10 @@ struct WordListTests {
         #expect(WordDetail.of(typed, showsOrigin: false) == WordDetail.none)
         // In the sheet (mockup 7): "zelf toegevoegd".
         #expect(WordDetail.of(typed, showsOrigin: true) == .own)
+        // Under the document's title, only the alternatives.
+        #expect(WordDetail.of(said, showsOrigin: true, grouped: true) == .alternatives(["aerius", "a-rius"]))
+        #expect(WordDetail.of(found, showsOrigin: true, grouped: true) == WordDetail.none)
+        #expect(WordDetail.of(typed, showsOrigin: true, grouped: true) == WordDetail.none)
     }
 
     @Test func anUnchangedWordIsNotSaved() {

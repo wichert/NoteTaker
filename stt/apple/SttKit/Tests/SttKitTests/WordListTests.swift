@@ -98,6 +98,27 @@ struct WordListTests {
         #expect(old.source == nil && old.alternatives.isEmpty)
     }
 
+    @Test func aWordKeepsTheDateItWasAdded() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000.75)
+        let term = WordListTerm(text: "Zuidrand", source: "agenda.pdf", added: now)
+        // To the second, as the library's files write it.
+        #expect(term.added == Date(timeIntervalSince1970: 1_800_000_000))
+        // contexts.json and recording.json give the same word back.
+        let contexts = [RecordingContext(name: "Algemeen", terms: [term, WordListTerm(text: "Kees")])]
+        try await store.saveContexts(contexts)
+        #expect(try await store.contexts(defaultName: "Algemeen") == contexts)
+        let recording = try await store.addRecording(title: "Overleg", words: [term], applied: [term])
+        let stored = try #require(await store.all().first { $0.id == recording.id })
+        #expect(stored.words == [term] && stored.applied == [term])
+        // Left out without a date; merging keeps the first entry's.
+        let typed = String(decoding: try JSONEncoder().encode(WordListTerm(text: "Kees")), as: UTF8.self)
+        #expect(!typed.contains("added"))
+        let later = WordListTerm(text: "Zuidrand", added: now.addingTimeInterval(60))
+        #expect(WordListTerm.merged([[term], [later]]).map(\.added) == [term.added])
+        // The date is no change of the word.
+        #expect(WordListTerm.added(from: [WordListTerm(text: "Zuidrand")], to: [later]).isEmpty)
+    }
+
     @Test func aWordListFileHasOneTermPerLine() {
         let terms = WordList.parse(text: "# namen\nFluidAudio | fluid audio | floid audio\n\nSimplon\n")
         #expect(terms.map(\.text) == ["FluidAudio", "Simplon"])
