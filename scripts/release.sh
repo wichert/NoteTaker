@@ -6,6 +6,10 @@
 #   scripts/release.sh --unsigned everything up to signing (ad-hoc signed): builds and checks
 #                                 what can be checked without the Developer ID certificate
 #
+# For CI, with --unsigned only: CORE_BUILT=1 uses the Rust core that is already built, and
+# COMPILATION_CACHE=FOLDER takes compiled files from Xcode's compilation cache in FOLDER. A signed
+# release always builds everything itself.
+#
 # One-time setup (docs/release.md): a "Developer ID Application" certificate for team
 # RW4C3Y8FJF in the login keychain, and notarization credentials stored under the profile
 # name in $NOTARY_PROFILE (default "notetaker") with `xcrun notarytool store-credentials`.
@@ -47,13 +51,19 @@ if [ "$UNSIGNED" = 0 ]; then
 fi
 
 # 2. Build.
-step "Rust core (release)"
-PROFILE=release "$ROOT/scripts/build-apple-core.sh"
+if [ "$UNSIGNED" = 1 ] && [ "${CORE_BUILT:-0}" = 1 ]; then
+  step "Rust core: already built"
+else
+  step "Rust core (release)"
+  PROFILE=release "$ROOT/scripts/build-apple-core.sh"
+fi
 
 step "Archive"
 ARCHIVE="$OUT/NoteTaker.xcarchive"
 if [ "$UNSIGNED" = 1 ]; then
   set -- CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= OTHER_CODE_SIGN_FLAGS=--timestamp=none
+  [ -z "${COMPILATION_CACHE:-}" ] ||
+    set -- "$@" COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_CAS_PATH=$COMPILATION_CACHE"
 else
   set -- "CODE_SIGN_IDENTITY=$IDENTITY" "DEVELOPMENT_TEAM=$TEAM" OTHER_CODE_SIGN_FLAGS=--timestamp
 fi

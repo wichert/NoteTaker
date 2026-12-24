@@ -7,6 +7,10 @@
 #                                      y/N question, uploaded to TestFlight
 #   scripts/release-ios.sh --unsigned  build and check without signing (CI); no IPA
 #
+# For CI, with --unsigned only: CORE_BUILT=1 uses the Rust core that is already built, and
+# COMPILATION_CACHE=FOLDER takes compiled files from Xcode's compilation cache in FOLDER. A signed
+# release always builds everything itself.
+#
 # Signing is automatic for team RW4C3Y8FJF: Xcode may register the two bundle IDs and make the
 # profiles and a distribution certificate in the team's developer account.
 #
@@ -67,13 +71,19 @@ rm -rf "$OUT" && mkdir -p "$OUT"
 step "Note Taker for iPhone and iPad $VERSION (build $BUILD) from $(git rev-parse --short HEAD) → $OUT"
 
 # 2. Build.
-step "Rust core (release)"
-PROFILE=release REQUIRE_IOS=1 "$ROOT/scripts/build-apple-core.sh"
+if [ "$UNSIGNED" = 1 ] && [ "${CORE_BUILT:-0}" = 1 ]; then
+  step "Rust core: already built"
+else
+  step "Rust core (release)"
+  PROFILE=release REQUIRE_IOS=1 "$ROOT/scripts/build-apple-core.sh"
+fi
 
 step "Archive"
 ARCHIVE="$OUT/NoteTaker-iOS.xcarchive"
 if [ "$UNSIGNED" = 1 ]; then
   set -- CODE_SIGNING_ALLOWED=NO
+  [ -z "${COMPILATION_CACHE:-}" ] ||
+    set -- "$@" COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_CAS_PATH=$COMPILATION_CACHE"
 else
   set -- -allowProvisioningUpdates
   [ -z "$KEY" ] || set -- "$@" -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"

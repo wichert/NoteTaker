@@ -14,7 +14,8 @@ GEN="$CORE/target/uniffi-swift"
 PROFILE="${PROFILE:-release}"
 
 cd "$CORE"
-cargo build --profile "$PROFILE" -p uniffi-bindgen
+# The generator only writes the Swift bindings: optimizing it takes longer than running it.
+cargo build -p uniffi-bindgen
 targets="aarch64-apple-darwin"
 for t in aarch64-apple-ios aarch64-apple-ios-sim; do
   if rustup target list --installed 2>/dev/null | grep -qx "$t"; then
@@ -24,12 +25,14 @@ for t in aarch64-apple-ios aarch64-apple-ios-sim; do
     exit 1
   fi
 done
-for t in $targets; do
-  cargo build --profile "$PROFILE" -p stt-ffi --target "$t"
-done
+# One cargo run for all targets: it builds them side by side.
+target_args=""
+for t in $targets; do target_args="$target_args --target $t"; done
+# shellcheck disable=SC2086
+cargo build --profile "$PROFILE" -p stt-ffi $target_args
 
 rm -rf "$GEN" && mkdir -p "$GEN/include"
-./target/$PROFILE/uniffi-bindgen generate --library "target/aarch64-apple-darwin/$PROFILE/libstt_ffi.dylib" \
+./target/debug/uniffi-bindgen generate --library "target/aarch64-apple-darwin/$PROFILE/libstt_ffi.dylib" \
   --language swift --out-dir "$GEN" --no-format
 cp "$GEN/stt_coreFFI.h" "$GEN/include/"
 cp "$GEN/stt_coreFFI.modulemap" "$GEN/include/module.modulemap"
