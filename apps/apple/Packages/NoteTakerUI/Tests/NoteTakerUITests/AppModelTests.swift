@@ -25,7 +25,8 @@ struct AppModelTests {
     }
 
     func waitUntil(_ condition: () -> Bool) async throws {
-        for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
+        // Up to 30 s: the iOS simulator under the whole suite is much slower than a Mac.
+        for _ in 0..<600 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
         #expect(condition())
     }
 
@@ -87,7 +88,8 @@ struct RecordingTests {
     let speech = syntheticAudio(seconds: 30, seed: 3)
 
     func waitUntil(_ condition: () -> Bool) async throws {
-        for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
+        // Up to 30 s: the iOS simulator under the whole suite is much slower than a Mac.
+        for _ in 0..<600 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
         #expect(condition())
     }
 
@@ -145,7 +147,10 @@ struct RecordingTests {
     }
 
     @Test func pauseRecordsNothing() async throws {
-        let model = await model(.fake(speech, speed: 20))
+        // The fake delivers by the clock, however far behind the processing is. Under load (the
+        // whole suite on the iOS simulator) 30 s at 20× was all delivered before the pause, and
+        // nothing was left for after it: 300 s at 5× can't run out.
+        let model = await model(.fake(Array([[Float]](repeating: speech, count: 10).joined()), speed: 5))
         await model.startRecording()
         try await waitUntil { (model.active?.status.duration ?? 0) >= 5 }
         model.pauseRecording()
@@ -153,7 +158,7 @@ struct RecordingTests {
         // Sound captured before the pause is still being processed; under load
         // (the whole suite at once) that can take longer than a fixed wait.
         var paused = model.active?.status.duration ?? 0
-        for _ in 0..<50 {
+        for _ in 0..<300 {
             try await Task.sleep(for: .milliseconds(100))
             let now = model.active?.status.duration ?? 0
             if now == paused { break }
@@ -268,7 +273,8 @@ struct SpeakerTests {
     let base = FileManager.default.temporaryDirectory.appendingPathComponent("NoteTakerUISpk-\(UUID().uuidString)")
 
     func waitUntil(_ condition: () -> Bool) async throws {
-        for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
+        // Up to 30 s: the iOS simulator under the whole suite is much slower than a Mac.
+        for _ in 0..<600 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
         #expect(condition())
     }
 

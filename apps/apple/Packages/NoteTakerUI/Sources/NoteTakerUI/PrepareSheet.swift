@@ -136,7 +136,7 @@ struct PrepareSheet: View {
                     } label: {
                         if isOpen { Text("Verbergen", bundle: .module) } else { Text("Bekijken", bundle: .module) }
                     }
-                    .buttonStyle(.link)
+                    .linkButtonStyle()
                 }
                 Button { model.removeDocument(named: name, from: target, undo: undo) } label: {
                     Image(systemName: "xmark")
@@ -157,7 +157,7 @@ struct PrepareSheet: View {
                             )) {
                                 Text(verbatim: term.text).lineLimit(1)
                             }
-                            .toggleStyle(.checkbox)
+                            .checkboxToggleStyle()
                             // On the context's list already: used from there, not taken off here.
                             .disabled(listing != nil)
                             .help(listing.map {
@@ -207,7 +207,7 @@ struct PrepareSheet: View {
             Image(systemName: "doc.badge.plus")
             Text("Sleep stukken hierheen, of", bundle: .module)
             Button { model.addDocumentsRequest = target } label: { Text("Stukken toevoegen…", bundle: .module) }
-                .buttonStyle(.link)
+                .linkButtonStyle()
                 .foregroundStyle(.tint)
         }
         .font(.callout)
@@ -231,7 +231,7 @@ struct PrepareSheet: View {
                     Button { showsContextWords.toggle() } label: {
                         if showsContextWords { Text("Verbergen", bundle: .module) } else { Text("Bekijken", bundle: .module) }
                     }
-                    .buttonStyle(.link)
+                    .linkButtonStyle()
                     .foregroundStyle(.tint)
                 }
                 if showsContextWords {

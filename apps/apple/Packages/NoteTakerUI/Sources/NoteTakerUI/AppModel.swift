@@ -35,26 +35,39 @@ public struct AudioInput: Sendable {
     public var makeCapture: @Sendable () -> any AudioCapture
     /// For an online meeting on this Mac (``Recording/Source/meeting``).
     public var makeMeetingCapture: @Sendable () -> any AudioCapture
+    /// Whether online meetings can be recorded here: on a Mac, not on iOS, where no app may
+    /// record what others play (ADR 0011). Without it the meeting buttons are hidden.
+    public var canRecordMeetings: Bool
 
     /// Without `makeMeetingCapture`, a meeting is `makeCapture`'s audio with a silent Mac.
     public init(
         permission: @escaping @Sendable () -> MicrophoneCapture.Permission,
         requestPermission: @escaping @Sendable () async -> Bool,
         makeCapture: @escaping @Sendable () -> any AudioCapture,
-        makeMeetingCapture: (@Sendable () -> any AudioCapture)? = nil
+        makeMeetingCapture: (@Sendable () -> any AudioCapture)? = nil,
+        canRecordMeetings: Bool = true
     ) {
         self.permission = permission
         self.requestPermission = requestPermission
         self.makeCapture = makeCapture
+        self.canRecordMeetings = canRecordMeetings
         self.makeMeetingCapture = makeMeetingCapture
             ?? { MeetingCapture(microphone: makeCapture(), system: FakeAudioCapture(samples: [])) }
     }
 
+    #if os(macOS)
     public static let microphone = AudioInput(
         permission: { MicrophoneCapture.permission },
         requestPermission: { await MicrophoneCapture.requestPermission() },
         makeCapture: { MicrophoneCapture() },
         makeMeetingCapture: { MeetingCapture() })
+    #else
+    public static let microphone = AudioInput(
+        permission: { MicrophoneCapture.permission },
+        requestPermission: { await MicrophoneCapture.requestPermission() },
+        makeCapture: { MicrophoneCapture() },
+        canRecordMeetings: false)
+    #endif
 
     /// Plays `samples` as the "microphone", then silence until stopped.
     public static func fake(_ samples: [Float], speed: Double = .infinity, permitted: Bool = true) -> AudioInput {
@@ -645,6 +658,9 @@ public final class AppModel {
     // MARK: Recording
 
     public var canRecord: Bool { setup == .ready && active == nil }
+
+    /// Whether "Vergadering opnemen" is offered at all (not on iOS, ADR 0011).
+    public var canRecordMeetings: Bool { input.canRecordMeetings }
 
     /// A recording interrupted by a quit or crash: neither being recorded nor being finished.
     public func isInterrupted(_ recording: Recording) -> Bool {
