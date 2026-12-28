@@ -34,6 +34,11 @@
 //       DIR/live/<id>.rttm    the labels shown while "recording" it at --speed × real time,
 //       DIR/live-final/<id>.rttm  the same recording's words after Stop.
 //       DIR/summary.json: durations and timings.
+//   apple-eval voices --audio A[,B...] --out DIR [--rttm DIR] [--window 3] [--models DIR]
+//       Voice embeddings per speaker, for eval/voices.py (ADR 0012). Per file DIR/<id>.json: the
+//       turns in which nobody else speaks, an embedding per --window seconds of them, and the
+//       speaker pass's own embedding per speaker (`centroids`). The turns are the app's speaker
+//       pass, or with --rttm those of DIR/<id>.rttm (no centroids then).
 //   apple-eval correct --dir DIR --tasks T.json --out O.json [--models DIR]
 //       Fixes (M5): for each task {name, edit}, searches the transcript `concat --keep DIR` left
 //       for the other places the fix may apply to. Output: per task its proposals and seconds.
@@ -663,6 +668,22 @@ struct AppleEval {
                 files: audio.split(separator: ",").map { URL(fileURLWithPath: String($0)) },
                 out: URL(fileURLWithPath: out), live: CommandLine.arguments.contains("--live"),
                 speed: Double(arg("--speed") ?? "10") ?? 10, engines: engines, scratch: scratch)
+            return
+        }
+        if mode == "voices" {
+            guard let audio = arg("--audio"), let out = arg("--out") else {
+                log("usage: apple-eval voices --audio A[,B...] --out DIR [--rttm DIR] [--window 3] [--models DIR]")
+                exit(2)
+            }
+            let base = arg("--models").map { URL(fileURLWithPath: $0) } ?? SpeechModels.defaultBaseDirectory
+            let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("apple-eval-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: scratch) }
+            try await voices(
+                files: audio.split(separator: ",").map { URL(fileURLWithPath: String($0)) },
+                out: URL(fileURLWithPath: out), rttm: arg("--rttm").map { URL(fileURLWithPath: $0) },
+                window: arg("--window").flatMap(Double.init) ?? 3,
+                models: SpeechModels(baseDirectory: base).modelsDirectory, scratch: scratch)
             return
         }
         guard ["concat", "fleurs", "live", "resume"].contains(mode), let tsv = arg("--tsv"), let dir = arg("--audio-dir"),
