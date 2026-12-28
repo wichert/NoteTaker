@@ -7,8 +7,10 @@ struct RecordingDetailView: View {
     let recording: Recording
     @State private var player: PlayerModel?
     #if os(macOS)
-    @State private var exporting: ExportFormat?
+    @State private var exporting: ExportChoice?
     #endif
+    /// The recording's sound, to export or share.
+    @State private var audio: RecordingAudio?
     /// The speaker being named, and the name typed so far.
     @State private var naming: UInt32?
     @State private var name = ""
@@ -30,6 +32,11 @@ struct RecordingDetailView: View {
 
     private var transcript: Transcript? {
         recording.state == .ready ? model.transcripts[recording.id] : nil
+    }
+
+    /// What an exported file is called: a damaged recording has no title.
+    private var exportTitle: String {
+        recording.title.isEmpty ? String(localized: "Onleesbare opname", bundle: .module) : recording.title
     }
 
     private var suggestions: [Suggestion] { transcript.map(Suggestions.list) ?? [] }
@@ -85,9 +92,9 @@ struct RecordingDetailView: View {
                 }
                 ToolbarItem {
                     #if os(iOS)
-                    ShareMenu(transcript: transcript, title: recording.title)
+                    ShareMenu(transcript: transcript, audio: audio, title: exportTitle)
                     #else
-                    ExportMenu(enabled: transcript != nil) { exporting = $0 }
+                    ExportMenu(hasTranscript: transcript != nil, audio: audio) { exporting = $0 }
                     #endif
                 }
                 #if os(iOS)
@@ -118,10 +125,13 @@ struct RecordingDetailView: View {
         #if os(macOS)
         .fileExporter(
             isPresented: Binding(get: { exporting != nil }, set: { if !$0 { exporting = nil } }),
-            document: exporting.flatMap { format in transcript.map { ExportedText(transcript: $0, format: format, title: recording.title) } },
-            contentType: exporting.map(ExportedText.contentType) ?? .plainText,
-            defaultFilename: recording.title
-        ) { _ in exporting = nil }
+            document: exporting.flatMap { ExportedDocument($0, transcript: transcript, title: exportTitle) },
+            contentType: exporting?.contentType ?? .plainText,
+            defaultFilename: exporting?.fileName(exportTitle)
+        ) { result in
+            exporting = nil
+            if case .failure(let error) = result { model.exportFailed(error) }
+        }
         #endif
         .task(id: recording.state) {
             // A recording made here gets its playback file when it ends.
@@ -129,6 +139,7 @@ struct RecordingDetailView: View {
                 player = PlayerModel(url: model.audioURL(for: recording), duration: recording.duration)
             }
             if recording.state == .ready { _ = await model.transcript(for: recording.id) }
+            audio = await RecordingAudio(recording, at: model.audioURL(for: recording))
         }
         .task(id: recording.id) {
             // Opened: look for its context's words that it hasn't been searched for (ADR 0010).

@@ -439,6 +439,7 @@ public final class AppModel {
             }
             libraryLock = lock
         }
+        ExportedFile.removeShared()
         recordings = await store.all()
         await loadContexts()
         if models.isDownloaded() {
@@ -728,6 +729,7 @@ public final class AppModel {
         transcripts[id] = nil
         liveSegments[id] = nil
         importProgress[id] = nil
+        ExportedFile.removeShared()
         try? await store.delete(id)
     }
 
@@ -841,6 +843,13 @@ public final class AppModel {
     func saveFailed(_ error: Error) {
         saveError = String(
             localized: "Een wijziging kon niet worden bewaard. Misschien is er te weinig ruimte op deze Mac.", bundle: .module)
+    }
+
+    /// An export was not written (the disk is full, or the file is gone).
+    func exportFailed(_ error: Error) {
+        guard (error as? CocoaError)?.code != .userCancelled else { return }
+        saveError = String(
+            localized: "Het bestand kon niet worden bewaard. Misschien is er te weinig ruimte op de schijf.", bundle: .module)
     }
 
     /// Waits until every edit is on disk.
