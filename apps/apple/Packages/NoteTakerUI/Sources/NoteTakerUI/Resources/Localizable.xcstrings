@@ -778,7 +778,7 @@
         }
       }
     },
-    "Het verslag bewaren als bestand": {
+    "Het verslag of de opname bewaren als bestand": {
       "localizations": {
         "nl": {
           "variations": {
@@ -786,25 +786,25 @@
               "iphone": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Het verslag delen"
+                  "value": "Het verslag of de opname delen"
                 }
               },
               "ipad": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Het verslag delen"
+                  "value": "Het verslag of de opname delen"
                 }
               },
               "mac": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Het verslag bewaren als bestand"
+                  "value": "Het verslag of de opname bewaren als bestand"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Het verslag delen"
+                  "value": "Het verslag of de opname delen"
                 }
               }
             }
@@ -816,25 +816,25 @@
               "iphone": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Share the transcript"
+                  "value": "Share the transcript or the recording"
                 }
               },
               "ipad": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Share the transcript"
+                  "value": "Share the transcript or the recording"
                 }
               },
               "mac": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Save the transcript as a file"
+                  "value": "Save the transcript or the recording as a file"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Share the transcript"
+                  "value": "Share the transcript or the recording"
                 }
               }
             }
@@ -5304,6 +5304,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "Paused"
+          }
+        }
+      }
+    },
+    "Geluidsopname": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geluidsopname"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio Recording"
+          }
+        }
+      }
+    },
+    "Video-opname": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video-opname"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video Recording"
+          }
+        }
+      }
+    },
+    "Het bestand kon niet worden bewaard. Misschien is er te weinig ruimte op de schijf.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Het bestand kon niet worden bewaard. Misschien is er te weinig ruimte op de schijf."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file couldn’t be saved. The disk may be low on space."
           }
         }
       }

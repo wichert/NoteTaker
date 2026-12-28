@@ -164,7 +164,7 @@ The parity reference (88 segments, 907 words) also runs on the iOS simulator, as
 - **Nothing on the Mac changes,** but for two decisions above: the calendar applies to every recording, and a Stop while the recording starts is honoured. The macOS-only code is gated, not changed. The Mac app, its tests and `release.sh --unsigned` stay as they are.
 - **CI builds and tests for iOS too:** the iOS Rust targets, SttKit and NoteTakerUI on the iOS simulator, and the iOS app unsigned, with its Live Activity extension. An xcframework without iOS slices fails the build instead of being skipped.
 - **Copy that says "Mac"** gets a wording for any device ("op dit apparaat"), or a version per platform where the Mac's text should stay. `scripts/check-strings.py` covers the iOS catalogs.
-- **Two libraries for people with a Mac and an iPhone,** until sync. Export moves a recording's text; moving a whole recording between devices waits for sync.
+- **Two libraries for people with a Mac and an iPhone,** until sync. Export moves a recording's text or its sound; moving a whole recording (both, with its speakers and words) between devices waits for sync.
 - **The transcript text** is a read-only `UITextView` with TextKit 2 next to the Mac's `NSTextView` (`ParagraphText`); its highlights are rendering attributes, as the Mac's are temporary ones. What isn't AppKit (the attributed string, word places, `TextHighlight`) is shared code (`ParagraphContent.swift`), so both views and `HighlightTests` use it, and the fix flow later adds selection to the same view.
 
 ## Next steps (not in v1)
