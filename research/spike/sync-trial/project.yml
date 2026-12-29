@@ -1,0 +1,27 @@
+# The sync trial (docs: README.md here). xcodegen makes the project in build/sync-trial.
+name: SyncTrial
+options:
+  bundleIdPrefix: biz.simplon.notetaker
+  deploymentTarget: { macOS: "27.0", iOS: "27.0" }
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: RW4C3Y8FJF
+    CODE_SIGN_STYLE: Automatic
+    PRODUCT_BUNDLE_IDENTIFIER: biz.simplon.notetaker.synctrial
+    PRODUCT_NAME: SyncTrial
+    # YES only in builds signed with the iCloud entitlement: without it CloudKit ends the app.
+    SYNC_TRIAL_CLOUD: "NO"
+    GENERATE_INFOPLIST_FILE: YES
+    INFOPLIST_FILE: ${SYNC_TRIAL_DIR}/Info.plist
+targets:
+  SyncTrial-macOS:
+    type: application
+    platform: macOS
+    sources: [Sources]
+    settings: { base: { ENABLE_HARDENED_RUNTIME: YES } }
+  SyncTrial-iOS:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    settings: { base: { INFOPLIST_KEY_UILaunchScreen_Generation: YES } }

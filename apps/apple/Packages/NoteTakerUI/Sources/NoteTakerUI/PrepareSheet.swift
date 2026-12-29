@@ -36,6 +36,11 @@ struct PrepareSheet: View {
     }
 
     var body: some View {
+        // Another context may take the recording out of iCloud: asked here, over the sheet.
+        content.modifier(SyncQuestions(model: model))
+    }
+
+    @ViewBuilder private var content: some View {
         #if os(iOS)
         Group {
             if layout == .stack {
@@ -115,7 +120,7 @@ struct PrepareSheet: View {
                 .frame(width: 70, alignment: .leading)
             if let context {
                 Picker(selection: Binding(get: { context.id }, set: setContext)) {
-                    ForEach(model.sidebarContexts) { c in Text(verbatim: c.name).tag(c.id) }
+                    ForEach(model.sidebarContexts) { c in ContextChoice(model: model, context: c).tag(c.id) }
                 } label: {
                     Text("Context", bundle: .module)
                 }
@@ -149,7 +154,7 @@ struct PrepareSheet: View {
                 if let context {
                     Section {
                         Picker(selection: Binding(get: { context.id }, set: setContext)) {
-                            ForEach(model.sidebarContexts) { c in Text(verbatim: c.name).tag(c.id) }
+                            ForEach(model.sidebarContexts) { c in ContextChoice(model: model, context: c).tag(c.id) }
                         } label: {
                             Label { Text("Context", bundle: .module) } icon: { Image(systemName: "folder") }
                         }

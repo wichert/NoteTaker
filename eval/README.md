@@ -395,3 +395,17 @@ open -W --stderr /tmp/macsound.log /tmp/apple-eval.app --args macsound --seconds
 ```
 
 Results are in ADR 0009.
+
+## iCloud (ADR 0012)
+
+`make cloud-check` tries out on iCloud itself what sync counts on, step by step: saving over a version, deleting, removing, large files, and data deleted by the person. It takes about 40 seconds and uses this Mac's iCloud account, in CloudKit's Development environment, in zones of its own that it removes again. It needs a development profile with the container (`make app-run-icloud` makes one). The unit tests run the same check on the stand-in, `FakeCloud`.
+
+To try the app itself on iCloud without your own library, start two copies of the build from `make app-run-icloud` (it opens your own library unless you give it `ARGS`), each with its own folder:
+
+```
+"build/DerivedData-icloud/Build/Products/Debug/Note Taker.app/Contents/MacOS/Note Taker" -LibraryFolder /tmp/a -ICloudZones Try- -SyncEvery 5
+```
+
+`eval/cloud/check.sh --remove Try-` removes those zones again.
+
+`eval/cloud/devices.py` does that by itself, with this Mac and an iPhone or with two copies on this Mac: it records, edits, deletes and kills, and checks that both end up the same. See `docs/release/sync-runs.md`.

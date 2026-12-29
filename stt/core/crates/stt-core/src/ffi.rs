@@ -7,8 +7,8 @@ use crate::suggestions::{LlmAnswer, LlmJob, Suggestion, SuggestionKind, Suggesti
 use crate::vocabulary::{Term, VocabularyTerm};
 use crate::wordlist_search::{WordListSearch, WordListSearchTerm};
 use crate::{
-    AsrResult, Checkpoint, Core, CoreConfig, CoreError, ExportFormat, JournalState, Output,
-    Paragraph, ScoreJob, Segment, SequenceScores, SpeakerTurn, Transcript,
+    AsrResult, Checkpoint, Core, CoreConfig, CoreError, ExportFormat, JournalState, MergeSide,
+    Output, Paragraph, ScoreJob, Segment, SequenceScores, SpeakerTurn, Transcript,
 };
 use std::sync::{Arc, Mutex};
 
@@ -200,6 +200,17 @@ pub fn transcript_give_words(
 ) -> Transcript {
     transcript.give_words(first as usize, count as usize, speaker);
     transcript
+}
+
+/// Puts the changes `mine` and `theirs` made to `base` together (see `Transcript::merge`).
+#[uniffi::export]
+pub fn transcript_merge(
+    base: Transcript,
+    mine: Transcript,
+    theirs: Transcript,
+    prefer: MergeSide,
+) -> Transcript {
+    Transcript::merge(&base, &mine, &theirs, prefer)
 }
 
 #[uniffi::export]

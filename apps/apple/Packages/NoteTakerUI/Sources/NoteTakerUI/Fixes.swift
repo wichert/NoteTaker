@@ -37,13 +37,20 @@ extension AppModel {
         }
     }
 
+    /// Where "Onthouden in" starts for this recording: the last choice, but a private recording's
+    /// words don't go on the list of a context that syncs by themselves (ADR 0012 section 1).
+    public func firstRemember(for id: UUID) -> Remember {
+        guard lastRemember == .context, let r = recording(id), isPrivateInSyncedContext(r) else { return lastRemember }
+        return .recording
+    }
+
     /// The other places in a recording that `edit` may apply to.
     public func searchFix(_ id: UUID, edit: Edit) async throws -> CorrectionSearch {
-        guard let transcript = await transcript(for: id) else { throw CancellationError() }
+        guard let transcript = await transcript(for: id), let recording = recording(id) else { throw CancellationError() }
         let engines = try await readyEngines()
-        let audio = try RawAudioFile(url: store.analysisURL(for: id))
+        let audio = try await analysisAudio(for: recording)
         return try await Corrections.search(
-            transcript, edit: edit, audio: audio, asr: engines.asr, language: recording(id)?.spokenLanguage ?? .nl)
+            transcript, edit: edit, audio: audio, asr: engines.asr, language: recording.spokenLanguage)
     }
 
     /// Writes a fix: here only, or also at the `accepted` places of `search` (which must be the
@@ -71,7 +78,11 @@ extension AppModel {
                 switch remember {
                 case .nowhere: nil
                 case .recording: .recording(id)
-                case .context: recording(id).map { .context(context(of: $0).id) }
+                // One whose context isn't here can only remember it itself (ADR 0012).
+                case .context: recording(id).map { r in
+                    r.contextId != nil && RecordingStore.knownContext(of: r, in: contexts) == nil
+                        ? .recording(id) : .context(context(of: r).id)
+                }
                 }
             if let target {
                 // The fix's own search covered the word (D14): it is applied first, so the list's
@@ -81,7 +92,8 @@ extension AppModel {
             }
             // A word a person wrote counts as said (ADR 0010 section 5), remembered or not.
             updateSpoken(id, adding: [term])
-            lastRemember = remember
+            // Not when it only started at the recording because that one is private.
+            if remember != firstRemember(for: id) { lastRemember = remember }
         }
         undo?.setActionName(action)
     }

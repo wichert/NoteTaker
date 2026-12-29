@@ -107,8 +107,15 @@ struct LibraryView: View {
             Button(role: .destructive) {
                 Task { await model.delete(r.id) }
             } label: { Text("Verwijderen", bundle: .module) }
-        } message: { _ in
-            Text("De opname en het verslag gaan naar de prullenmand.", bundle: .module)
+        } message: { r in
+            let here = String(localized: "De opname en het verslag gaan naar de prullenmand.", bundle: .module)
+            switch model.reachOfDeleting(r) {
+            case .onlyHere: Text(verbatim: here)
+            case .everywhere:
+                Text("De opname verdwijnt ook van je andere apparaten. Op je Macs gaat hij naar de prullenmand.", bundle: .module)
+            case .everywhereLater:
+                Text(verbatim: here + " " + String(localized: "Zodra synchroniseren weer aanstaat, verdwijnt hij ook van je andere apparaten.", bundle: .module))
+            }
         }
         // The context's, from the sidebar or the Archief menu (mockup 10).
         .confirmationDialog(
@@ -161,9 +168,10 @@ struct LibraryView: View {
         } message: {
             Text("Een opname van een uur heeft ongeveer 250 MB nodig. Maak ruimte vrij, of neem korter op.", bundle: .module)
         }
+        .modifier(SyncQuestions(model: model, shown: { !settingsShown && model.prepare == nil }))
         // On iOS from the record screen while that is over the library (they come during it), and
         // here only once it has finished closing: never on a cover that is going away.
-        .modifier(RecordingAlerts(model: model, shown: { !alertsOnTheRecordScreen }))
+        .modifier(RecordingAlerts(model: model, shown: { !alertsOnTheRecordScreen && !settingsShown }))
 
         #if os(iOS)
         .fullScreenCover(
@@ -191,6 +199,15 @@ struct LibraryView: View {
             // On the iPhone the list stays where it is after an import (ADR 0011).
             model.selectsNewImports = layout == .split
         }
+        #endif
+    }
+
+    /// The settings lie over the library (iOS): the questions about sync are asked there.
+    private var settingsShown: Bool {
+        #if os(iOS)
+        showsSettings
+        #else
+        false
         #endif
     }
 
@@ -482,6 +499,7 @@ struct LibraryView: View {
                     Text("Naam wijzigen…", bundle: .module)
                 }
                 .disabled(r.isDamaged == true)
+                if model.offersSync { RecordingPrivacyPicker(model: model, recording: r) }
                 Button(role: .destructive) { confirmDelete = r } label: {
                     Text("Verwijderen…", bundle: .module)
                 }
@@ -497,6 +515,7 @@ struct LibraryView: View {
         HStack {
             Label { Text(verbatim: context.name).lineLimit(1) } icon: { Image(systemName: "folder") }
             Spacer()
+            if model.inCloud(context) { CloudIcon() }
             if !isExpanded(context.id).wrappedValue {
                 Text(verbatim: "\(model.recordings(in: context.id).count)")
                     .monospacedDigit()
@@ -525,8 +544,13 @@ struct LibraryView: View {
     private func deleteMessage(_ context: RecordingContext) -> String {
         let count = model.recordings(in: context.id).count
         let list = String(localized: "De woordenlijst van \(context.name) wordt verwijderd.", bundle: .module)
-        guard count > 0 else { return list }
-        return String(localized: "De \(count) opnames in deze context gaan naar de prullenmand.", bundle: .module) + " " + list
+        let elsewhere = switch model.reachOfDeleting(context) {
+        case .onlyHere: ""
+        case .everywhere: " " + String(localized: "Wat synchroniseert, verdwijnt ook van je andere apparaten.", bundle: .module)
+        case .everywhereLater: " " + String(localized: "Wat in iCloud staat, verdwijnt ook van je andere apparaten zodra synchroniseren weer aanstaat.", bundle: .module)
+        }
+        guard count > 0 else { return list + elsewhere }
+        return String(localized: "De \(count) opnames in deze context gaan naar de prullenmand.", bundle: .module) + " " + list + elsewhere
     }
 }
 
@@ -671,6 +695,22 @@ struct RecordingAlerts: ViewModifier {
                 Button(role: .cancel) {} label: { Text("OK", bundle: .module) }
             } message: {
                 Text(model.recordingError ?? "")
+            }
+            // Another device of the person records already (mockups-sync 5).
+            .alert(
+                Text("\(model.otherRecorder ?? "") neemt al op", bundle: .module),
+                isPresented: Binding(
+                    get: { shown() && model.otherRecorder != nil },
+                    set: {
+                        if !$0, shown() {
+                            model.otherRecorder = nil
+                            Task { model.messageClosed() }
+                        }
+                    })
+            ) {
+                Button(role: .cancel) {} label: { Text("OK", bundle: .module) }
+            } message: {
+                Text("Stop daar eerst. Dan kun je hier opnemen.", bundle: .module)
             }
     }
 }

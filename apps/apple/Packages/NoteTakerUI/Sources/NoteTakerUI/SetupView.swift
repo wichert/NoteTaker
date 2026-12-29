@@ -72,7 +72,7 @@ struct SetupView: View {
                 .padding(.bottom, 4)
             Text("Notulist klaarmaken", bundle: .module)
                 .font(.title2.weight(.medium))
-            Text("Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten je Mac nooit.", bundle: .module)
+            Text("Dit gebeurt één keer. Daarna werkt alles zonder internet: je opnames worden op deze Mac zelf uitgeschreven.", bundle: .module)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)
@@ -167,7 +167,7 @@ struct SetupView: View {
                 .padding(.top, 16)
                 .padding(.bottom, 6)
                 .accessibilityAddTraits(.isHeader)
-            Text("Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten je Mac nooit.", bundle: .module)
+            Text("Dit gebeurt één keer. Daarna werkt alles zonder internet: je opnames worden op deze Mac zelf uitgeschreven.", bundle: .module)
                 .foregroundStyle(.secondary)
             if case .downloading(let p, let started) = model.setup {
                 VStack(spacing: 8) {

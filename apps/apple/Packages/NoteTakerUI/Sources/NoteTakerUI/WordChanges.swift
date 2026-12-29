@@ -84,7 +84,8 @@ extension AppModel {
     /// recordings waiting: the one opened, or whose own words just changed. Without the
     /// language model (D13).
     public func bringUpToDate(_ id: UUID) {
-        guard showsSuggestions, let r = recording(id), r.state == .ready, r.isDamaged != true else { return }
+        guard showsSuggestions, let r = recording(id), r.state == .ready, r.isDamaged != true,
+              !missingSound.contains(id) else { return }
         if suggesting == id {
             // Being searched: again after, if it misses words (D41).
             if let snapshot = searchSnapshot, snapshot.id == id,
@@ -151,7 +152,8 @@ extension AppModel {
     public func searchAll(in context: UUID) {
         guard showsSuggestions, self.context(context) != nil else { return }
         let ready = recordings(in: context).filter { $0.state == .ready && $0.isDamaged != true }
-        let stale = ready.filter { !isUpToDate($0) }.map(\.id)
+        // One whose sound isn't here yet is searched when it comes.
+        let stale = ready.filter { !isUpToDate($0) && !missingSound.contains($0.id) }.map(\.id)
         contextSearch = ContextSearch(
             context: context, ids: ready.map(\.id), done: ready.count - stale.count, found: 0, waiting: Set(stale))
         for id in stale { queueSuggestions(id, first: false) }
@@ -239,7 +241,8 @@ extension AppModel {
         var order: [String] = []
         var count: [String: Int] = [:]
         var alternatives: [String: [String]] = [:]
-        for r in recordings(in: context) where r.isDamaged != true {
+        // A private recording's words don't leave through its context's list (ADR 0012).
+        for r in recordings(in: context) where r.isDamaged != true && !isPrivateInSyncedContext(r) {
             for term in WordListTerm.merged([r.spoken ?? []])
             where !onList.contains(term.text) && !dismissed.contains(term.text) {
                 if count[term.text] == nil { order.append(term.text) }

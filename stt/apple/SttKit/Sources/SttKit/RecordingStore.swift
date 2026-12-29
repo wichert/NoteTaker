@@ -56,12 +56,26 @@ public struct Recording: Codable, Identifiable, Sendable, Hashable {
     public var midway: [MidwayTerm]? = nil
     /// Words of its own list, or from fixes, that occur in its transcript (ADR 0010 section 5).
     public var spoken: [WordListTerm]? = nil
+    /// The person's choice for this recording (ADR 0012): true syncs it, false keeps it on this
+    /// device only, nil follows its context.
+    public var sync: Bool? = nil
+    /// The device it was recorded or imported on; nil for recordings from before this was kept.
+    public var device: RecordingDevice? = nil
+    /// When it really recorded, without the pauses; nil for imports and older recordings.
+    public var recorded: [RecordedStretch]? = nil
+    /// When a person last changed it (``edited(now:)``); what the app does by itself doesn't count.
+    public var editedAt: Date? = nil
+    /// The language model has looked for suggestions in it, on one of the person's devices.
+    public var suggested: Bool? = nil
     /// `recording.json` could not be read: this stands in for it, so the recording stays in the
     /// library (to delete it, or to look at its folder). Never saved.
     public var isDamaged: Bool? = nil
 
     /// The language spoken: ``language``, Dutch when it is not set.
     public var spokenLanguage: SpokenLanguage { language ?? .nl }
+
+    /// A person changed it now.
+    public mutating func edited(now: Date = .now) { editedAt = Date.edit(now, after: editedAt) }
 }
 
 /// A word added during a recording or import, and the first segment it was used for.
@@ -81,6 +95,7 @@ extension Recording {
     enum CodingKeys: String, CodingKey {
         case id, title, createdAt, importedAt, duration, audioFileName, originalFileName, state, failure
         case wordCount, source, isDamaged, contextId, language, words, applied, midway, spoken
+        case sync, device, recorded, editedAt, suggested
         /// Older files' word list (read only): now ``applied``.
         case wordList
     }
@@ -106,6 +121,11 @@ extension Recording {
             ?? c.decodeIfPresent([WordListTerm].self, forKey: .wordList)
         midway = try c.decodeIfPresent([MidwayTerm].self, forKey: .midway)
         spoken = try c.decodeIfPresent([WordListTerm].self, forKey: .spoken)
+        sync = try c.decodeIfPresent(Bool.self, forKey: .sync)
+        device = try c.decodeIfPresent(RecordingDevice.self, forKey: .device)
+        recorded = try c.decodeIfPresent([RecordedStretch].self, forKey: .recorded)
+        editedAt = try c.decodeIfPresent(Date.self, forKey: .editedAt)
+        suggested = try c.decodeIfPresent(Bool.self, forKey: .suggested)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -128,6 +148,34 @@ extension Recording {
         try c.encodeIfPresent(applied, forKey: .applied)
         try c.encodeIfPresent(midway, forKey: .midway)
         try c.encodeIfPresent(spoken, forKey: .spoken)
+        try c.encodeIfPresent(sync, forKey: .sync)
+        try c.encodeIfPresent(device, forKey: .device)
+        try c.encodeIfPresent(recorded, forKey: .recorded)
+        try c.encodeIfPresent(editedAt, forKey: .editedAt)
+        try c.encodeIfPresent(suggested, forKey: .suggested)
+    }
+}
+
+extension Recording {
+    /// Takes over what only the person or the app's screens change, never a recording session or
+    /// an import, from a newer copy.
+    public mutating func keepPersonsChoices(of newer: Recording) {
+        title = newer.title
+        contextId = newer.contextId
+        words = newer.words
+        sync = newer.sync
+        recorded = newer.recorded
+        editedAt = newer.editedAt
+    }
+}
+
+extension Date {
+    /// The time of an edit at `now`: whole seconds, as the files keep them, and always later than
+    /// the edit before it, so two edits in one second still differ.
+    static func edit(_ now: Date, after last: Date?) -> Date {
+        let now = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))
+        guard let last, last >= now else { return now }
+        return last.addingTimeInterval(1)
     }
 }
 
@@ -149,10 +197,18 @@ public actor RecordingStore {
         return d
     }()
 
-    public init(baseDirectory: URL = SpeechModels.defaultBaseDirectory) {
+    /// `syncName`: the folder with what sync remembers (``CloudTransport/folderName``).
+    public init(baseDirectory: URL = SpeechModels.defaultBaseDirectory, syncName: String = "Sync") {
         root = baseDirectory.appendingPathComponent("Recordings", isDirectory: true)
+        self.syncName = syncName
     }
 
+    private nonisolated let syncName: String
+
+    /// What sync keeps, `<base>/Sync` (ADR 0012).
+    nonisolated var syncFolder: SyncFolder {
+        SyncFolder(root.deletingLastPathComponent().appendingPathComponent(syncName, isDirectory: true))
+    }
     public nonisolated func folder(for id: UUID) -> URL { root.appendingPathComponent(id.uuidString, isDirectory: true) }
     public nonisolated func audioURL(for recording: Recording) -> URL {
         folder(for: recording.id).appendingPathComponent(recording.audioFileName)
@@ -202,9 +258,10 @@ public actor RecordingStore {
     ///   - language: its context's language (stored only when it is English).
     ///   - words: its own word list.
     ///   - applied: the merged words it is transcribed with.
+    ///   - device: the device it is made on.
     public func add(
         copying file: URL, context: UUID? = nil, language: SpokenLanguage = .nl, words: [WordListTerm] = [],
-        applied: [WordListTerm] = [], now: Date = .now
+        applied: [WordListTerm] = [], device: RecordingDevice? = nil, now: Date = .now
     ) throws -> Recording {
         let id = UUID()
         let folder = folder(for: id)
@@ -225,16 +282,18 @@ public actor RecordingStore {
             id: id, title: file.deletingPathExtension().lastPathComponent, createdAt: min(created, now),
             importedAt: now, duration: 0, audioFileName: audioName, originalFileName: file.lastPathComponent,
             state: .importing, failure: nil, wordCount: 0)
+        recording.device = device
         Self.give(&recording, context: context, language: language, words: words, applied: applied)
         try write(recording)
         return recording
     }
 
     /// A new, empty recording to record into. The parameters are those of
-    /// ``add(copying:context:language:words:applied:now:)``.
+    /// ``add(copying:context:language:words:applied:device:now:)``.
     public func addRecording(
         title: String, context: UUID? = nil, language: SpokenLanguage = .nl, words: [WordListTerm] = [],
-        applied: [WordListTerm] = [], source: Recording.Source = .microphone, now: Date = .now
+        applied: [WordListTerm] = [], source: Recording.Source = .microphone, device: RecordingDevice? = nil,
+        now: Date = .now
     ) throws -> Recording {
         let id = UUID()
         try FileManager.default.createDirectory(at: folder(for: id), withIntermediateDirectories: true)
@@ -243,6 +302,7 @@ public actor RecordingStore {
             id: id, title: title, createdAt: now, importedAt: now, duration: 0, audioFileName: "audio.m4a",
             originalFileName: "", state: .recording, failure: nil, wordCount: 0,
             source: source == .microphone ? nil : source)
+        recording.device = device
         Self.give(&recording, context: context, language: language, words: words, applied: applied)
         try write(recording)
         return recording
@@ -301,17 +361,16 @@ public actor RecordingStore {
         try encoder.encode(lists).write(to: wordListsURL, options: .atomic)
     }
 
-    /// Writes `recording.json`. The title, the context and the recording's own words are the
-    /// person's (``rename(_:to:)``, ``update(_:_:)``): a save from an import or a recording, which
-    /// started with an older copy, keeps what a person changed meanwhile. Returns what was written.
+    /// Writes `recording.json`. What is the person's (``Recording/keepPersonsChoices(of:)``) is
+    /// changed with ``rename(_:to:)`` and ``update(_:_:)``: a save from an import or a recording,
+    /// which started with an older copy, keeps what a person changed meanwhile. Returns what was
+    /// written.
     @discardableResult
     public func save(_ recording: Recording) throws -> Recording {
         guard recording.isDamaged != true else { return recording }
         var recording = recording
         if let stored = stored(recording.id) {
-            recording.title = stored.title
-            recording.contextId = stored.contextId
-            recording.words = stored.words
+            recording.keepPersonsChoices(of: stored)
         }
         try write(recording)
         return recording
@@ -354,9 +413,13 @@ public actor RecordingStore {
         return try transcriptFromJson(json: String(decoding: data, as: UTF8.self))
     }
 
-    /// Moves the recording's folder to the Trash, so it can still be recovered.
-    public func delete(_ id: UUID) throws {
+    /// Moves the recording's folder to the Trash, so it can still be recovered. `elsewhere`: it
+    /// was deleted on another device, so the others know. Else that is noted first, for the next
+    /// sync (ADR 0012): a missing folder alone never counts as deleted. `isPrivate`: it was kept
+    /// on this device, so the others keep theirs.
+    public func delete(_ id: UUID, elsewhere: Bool = false, isPrivate: Bool = false) throws {
         let folder = folder(for: id)
+        if !elsewhere { try syncFolder.noteDeleted(SyncRecordID(.recording, id), isPrivate: isPrivate) }
         guard FileManager.default.fileExists(atPath: folder.path) else { return }
         #if os(macOS)
         try FileManager.default.trashItem(at: folder, resultingItemURL: nil)

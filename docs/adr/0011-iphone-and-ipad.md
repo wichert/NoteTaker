@@ -33,7 +33,7 @@ The core is sans-IO (ADR 0001), so none of this reaches it: it is all host work 
   - the fix flow: selecting words, `FixView`, and "Spreker kiezen" for selected words (`give_words`). The text is read-only in v1;
   - suggestions (`SuggestionsView`, and the word-list suggestions of ADR 0010). One model flag, `AppModel.showsSuggestions`, is off in the iOS app: `findSuggestions` doesn't run after a recording or import, and no word-list search is queued (`bringUpToDate`, `searchAll`), so no battery goes to cards nobody sees. The views leave out what makes or shows them: the suggestions button and inspector, `FixView` and "Verbeteren…", "Spreker kiezen", the context page's word cards and "Zoeken in alle opnames". Word lists still work in the final pass.
 - **No meeting recording.** iOS doesn't let an app capture other apps' sound, so there is no counterpart of the Core Audio tap (ADR 0009). `SystemAudioCapture` and `MeetingCapture` are macOS-only (`#if os(macOS)`), and "Vergadering opnemen" is hidden on iOS, not disabled. A meeting on the same phone, or through its speaker, is recorded with the microphone like any other.
-- **No sync in v1.** Each device has its own library. Export and the share sheet move files between devices. Sync is a decision of its own (which service, conflicts, a recording that is open on two devices, the 230 MB an hour of `audio-16k.f32`) and gets its own ADR.
+- **No sync in v1.** Each device has its own library. Export and the share sheet move files between devices. Sync was a decision of its own (which service, conflicts, a recording that is open on two devices, the 230 MB an hour of `audio-16k.f32`), and has its own ADR since: 0012, through iCloud, off until a person turns it on. It gives the iPhone no other new features.
 
 ### Word lists during and after a recording, and the calendar
 - **No "Woorden…" or "Stukken toevoegen…" during or after a recording on iOS** (Mac mockups 8 and 11). What they find in text already spoken comes back as suggestions, and suggestions aren't in v1. Words come from the context's list and from the sheet "Opname voorbereiden", before the recording starts.
@@ -164,13 +164,13 @@ The parity reference (88 segments, 907 words) also runs on the iOS simulator, as
 - **Nothing on the Mac changes,** but for two decisions above: the calendar applies to every recording, and a Stop while the recording starts is honoured. The macOS-only code is gated, not changed. The Mac app, its tests and `release.sh --unsigned` stay as they are.
 - **CI builds and tests for iOS too:** the iOS Rust targets, SttKit and NoteTakerUI on the iOS simulator, and the iOS app unsigned, with its Live Activity extension. An xcframework without iOS slices fails the build instead of being skipped.
 - **Copy that says "Mac"** gets a wording for any device ("op dit apparaat"), or a version per platform where the Mac's text should stay. `scripts/check-strings.py` covers the iOS catalogs.
-- **Two libraries for people with a Mac and an iPhone,** until sync. Export moves a recording's text or its sound; moving a whole recording (both, with its speakers and words) between devices waits for sync.
+- **Two libraries for people with a Mac and an iPhone,** unless they turn on sync (ADR 0012). Without it, export moves a recording's text or its sound, not a whole recording with its speakers and words.
 - **The transcript text** is a read-only `UITextView` with TextKit 2 next to the Mac's `NSTextView` (`ParagraphText`); its highlights are rendering attributes, as the Mac's are temporary ones. What isn't AppKit (the attributed string, word places, `TextHighlight`) is shared code (`ParagraphContent.swift`), so both views and `HighlightTests` use it, and the fix flow later adds selection to the same view.
 
 ## Next steps (not in v1)
 - The fix flow on iOS: selection in the text, `FixView` in a sheet or popover, `give_words`.
 - Suggestions on iOS: `showsSuggestions` on, with the cards, the word-list suggestions and "Zoeken in alle opnames".
-- Sync between devices (its own ADR).
+- Sync between devices: ADR 0012.
 - A Share extension, to import a sound file or add a document's words from another app.
 - An Action button control (and a Control Center control) to start a recording.
 - The App Store, after TestFlight.

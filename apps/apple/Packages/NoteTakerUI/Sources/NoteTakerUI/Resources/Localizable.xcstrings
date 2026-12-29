@@ -458,70 +458,6 @@
         }
       }
     },
-    "Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten je Mac nooit.": {
-      "localizations": {
-        "nl": {
-          "variations": {
-            "device": {
-              "iphone": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten deze iPhone nooit."
-                }
-              },
-              "ipad": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten deze iPad nooit."
-                }
-              },
-              "mac": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten je Mac nooit."
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Dit gebeurt één keer. Daarna werkt alles zonder internet, en je opnames verlaten dit apparaat nooit."
-                }
-              }
-            }
-          }
-        },
-        "en": {
-          "variations": {
-            "device": {
-              "iphone": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "This happens once. After that everything works without internet, and your recordings never leave this iPhone."
-                }
-              },
-              "ipad": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "This happens once. After that everything works without internet, and your recordings never leave this iPad."
-                }
-              },
-              "mac": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "This happens once. After that everything works without internet, and your recordings never leave your Mac."
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "This happens once. After that everything works without internet, and your recordings never leave this device."
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "Doorgaan": {
       "localizations": {
         "nl": {
@@ -5804,6 +5740,1494 @@
           "stringUnit": {
             "state": "translated",
             "value": "Keep Note Taker open until the recording is ready."
+          }
+        }
+      }
+    },
+    "Synchroniseren via iCloud": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Synchroniseren via iCloud"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync with iCloud"
+          }
+        }
+      }
+    },
+    "Naam van dit apparaat": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Naam van dit apparaat"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name of this device"
+          }
+        }
+      }
+    },
+    "Zo heet het op je andere apparaten.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zo heet het op je andere apparaten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is what your other devices call it."
+          }
+        }
+      }
+    },
+    "Contexten": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contexten"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contexts"
+          }
+        }
+      }
+    },
+    "Privacy": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Privacy"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Privacy"
+          }
+        }
+      }
+    },
+    "Synchroniseert": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Synchroniseert"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syncs"
+          }
+        }
+      }
+    },
+    "Synchroniseert via iCloud": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Synchroniseert via iCloud"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syncs with iCloud"
+          }
+        }
+      }
+    },
+    "Wat synchroniseert, staat in je eigen iCloud. Wij kunnen er niet bij. Apple kan er niet bij als in iCloud ‘Geavanceerde gegevensbeveiliging’ aanstaat.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wat synchroniseert, staat in je eigen iCloud. Wij kunnen er niet bij. Apple kan er niet bij als in iCloud ‘Geavanceerde gegevensbeveiliging’ aanstaat."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What syncs is stored in your own iCloud. We can’t read it. Apple can’t read it if Advanced Data Protection is on in iCloud."
+          }
+        }
+      }
+    },
+    "Mensen in de buurt kunnen zien dat er een apparaat opneemt, maar niet wat.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mensen in de buurt kunnen zien dat er een apparaat opneemt, maar niet wat."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "People nearby can see that a device is recording, but not what."
+          }
+        }
+      }
+    },
+    "Opnames en woorden van de contexten die je kiest, staan dan op al je apparaten.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opnames en woorden van de contexten die je kiest, staan dan op al je apparaten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recordings and words of the contexts you choose will be on all your devices."
+          }
+        }
+      }
+    },
+    "Bezig…": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bezig…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syncing…"
+          }
+        }
+      }
+    },
+    "Bijgewerkt: %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bijgewerkt: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to date: %@"
+          }
+        }
+      }
+    },
+    "Je bent niet ingelogd bij iCloud.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je bent niet ingelogd bij iCloud."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You’re not signed in to iCloud."
+          }
+        }
+      }
+    },
+    "Geen internetverbinding. Notulist synchroniseert zodra het kan.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geen internetverbinding. Notulist synchroniseert zodra het kan."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No internet connection. Note Taker syncs as soon as it can."
+          }
+        }
+      }
+    },
+    "Synchroniseren lukt nu niet. Notulist probeert het straks opnieuw.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Synchroniseren lukt nu niet. Notulist probeert het straks opnieuw."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syncing isn’t working right now. Note Taker tries again later."
+          }
+        }
+      }
+    },
+    "Werk Notulist bij om verder te synchroniseren.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Werk Notulist bij om verder te synchroniseren."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Note Taker to go on syncing."
+          }
+        }
+      }
+    },
+    "Alleen op dit apparaat bewaren": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alleen op dit apparaat bewaren"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep on this device only"
+          }
+        }
+      }
+    },
+    "Opnames en woorden van deze context worden via iCloud gesynchroniseerd met je andere apparaten.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opnames en woorden van deze context worden via iCloud gesynchroniseerd met je andere apparaten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recordings and words in this context sync with your other devices through iCloud."
+          }
+        }
+      }
+    },
+    "Opnames en woorden van deze context worden niet gesynchroniseerd.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opnames en woorden van deze context worden niet gesynchroniseerd."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recordings and words in this context don’t sync."
+          }
+        }
+      }
+    },
+    "Synchroniseren staat uit.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Synchroniseren staat uit."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync is off."
+          }
+        }
+      }
+    },
+    "Instellingen…": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instellingen…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings…"
+          }
+        }
+      }
+    },
+    "Zoals de context (synchroniseert)": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoals de context (synchroniseert)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Same as the context (syncs)"
+          }
+        }
+      }
+    },
+    "Zoals de context (alleen op dit apparaat)": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoals de context (alleen op dit apparaat)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Same as the context (this device only)"
+          }
+        }
+      }
+    },
+    "De kopie in iCloud wordt verwijderd. Wat al op je andere apparaten staat, blijft daar.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De kopie in iCloud wordt verwijderd. Wat al op je andere apparaten staat, blijft daar."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The copy in iCloud is deleted. What is already on your other devices stays there."
+          }
+        }
+      }
+    },
+    "Is dit dezelfde context?": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Is dit dezelfde context?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Is this the same context?"
+          }
+        }
+      }
+    },
+    "Samenvoegen": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Samenvoegen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Combine"
+          }
+        }
+      }
+    },
+    "Apart houden": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apart houden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Apart"
+          }
+        }
+      }
+    },
+    "„%@” bestaat ook op een ander apparaat. Samenvoegen zet de opnames en woorden bij elkaar.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„%@” bestaat ook op een ander apparaat. Samenvoegen zet de opnames en woorden bij elkaar."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” is also on another device. Combining puts their recordings and words together."
+          }
+        }
+      }
+    },
+    "Geluid wordt opgehaald…": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geluid wordt opgehaald…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Getting the sound…"
+          }
+        }
+      }
+    },
+    "Geluid nog niet opgehaald": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geluid nog niet opgehaald"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sound not here yet"
+          }
+        }
+      }
+    },
+    "Opnieuw": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opnieuw"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try Again"
+          }
+        }
+      }
+    },
+    "Tegelijk opgenomen met %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tegelijk opgenomen met %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recorded at the same time as on %@"
+          }
+        }
+      }
+    },
+    "Bekijk die opname": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bekijk die opname"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show That Recording"
+          }
+        }
+      }
+    },
+    "%@ neemt ook op": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ neemt ook op"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is recording too"
+          }
+        }
+      }
+    },
+    "%@ neemt al op": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ neemt al op"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is already recording"
+          }
+        }
+      }
+    },
+    "Stop daar eerst. Dan kun je hier opnemen.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop daar eerst. Dan kun je hier opnemen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop there first. Then you can record here."
+          }
+        }
+      }
+    },
+    "Opgenomen met %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opgenomen met %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recorded with %@"
+          }
+        }
+      }
+    },
+    "Geïmporteerd op %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geïmporteerd op %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imported on %@"
+          }
+        }
+      }
+    },
+    "Nog niet gesynchroniseerd": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nog niet gesynchroniseerd"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not synced yet"
+          }
+        }
+      }
+    },
+    "Synchroniseren…": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Synchroniseren…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syncing…"
+          }
+        }
+      }
+    },
+    "De opname verdwijnt ook van je andere apparaten. Op je Macs gaat hij naar de prullenmand.": {
+      "localizations": {
+        "nl": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "De opname wordt ook van je andere apparaten verwijderd. Dit kan niet ongedaan worden gemaakt. Alleen op een Mac gaat hij naar de prullenmand."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "De opname wordt ook van je andere apparaten verwijderd. Dit kan niet ongedaan worden gemaakt. Alleen op een Mac gaat hij naar de prullenmand."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "De opname verdwijnt ook van je andere apparaten. Op je Macs gaat hij naar de prullenmand."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "De opname wordt ook van je andere apparaten verwijderd. Dit kan niet ongedaan worden gemaakt. Alleen op een Mac gaat hij naar de prullenmand."
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The recording is also deleted from your other devices. This can't be undone. Only on a Mac does it go to the Trash."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The recording is also deleted from your other devices. This can't be undone. Only on a Mac does it go to the Trash."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The recording is also removed from your other devices. On your Macs it goes to the Trash."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The recording is also deleted from your other devices. This can't be undone. Only on a Mac does it go to the Trash."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Wat synchroniseert, verdwijnt ook van je andere apparaten.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wat synchroniseert, verdwijnt ook van je andere apparaten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What syncs is also removed from your other devices."
+          }
+        }
+      }
+    },
+    "Alleen op deze Mac": {
+      "localizations": {
+        "nl": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Alleen op deze iPhone"
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Alleen op deze iPad"
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Alleen op deze Mac"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Alleen op dit apparaat"
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "On this iPhone only"
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "On this iPad only"
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "On this Mac only"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "On this device only"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "„%@” alleen op deze Mac bewaren?": {
+      "localizations": {
+        "nl": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "„%@” alleen op deze iPhone bewaren?"
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "„%@” alleen op deze iPad bewaren?"
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "„%@” alleen op deze Mac bewaren?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "„%@” alleen op dit apparaat bewaren?"
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Keep “%@” on this iPhone only?"
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Keep “%@” on this iPad only?"
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Keep “%@” on this Mac only?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Keep “%@” on this device only?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "De gegevens in iCloud zijn verwijderd. Je opnames op deze Mac staan er nog.": {
+      "localizations": {
+        "nl": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "De gegevens in iCloud zijn verwijderd. Je opnames op deze iPhone staan er nog."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "De gegevens in iCloud zijn verwijderd. Je opnames op deze iPad staan er nog."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "De gegevens in iCloud zijn verwijderd. Je opnames op deze Mac staan er nog."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "De gegevens in iCloud zijn verwijderd. Je opnames op dit apparaat staan er nog."
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The data in iCloud was deleted. Your recordings on this iPhone are still there."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The data in iCloud was deleted. Your recordings on this iPad are still there."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The data in iCloud was deleted. Your recordings on this Mac are still there."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The data in iCloud was deleted. Your recordings on this device are still there."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Er is iemand anders ingelogd bij iCloud. Je opnames op deze Mac staan er nog.": {
+      "localizations": {
+        "nl": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Er is iemand anders ingelogd bij iCloud. Je opnames op deze iPhone staan er nog."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Er is iemand anders ingelogd bij iCloud. Je opnames op deze iPad staan er nog."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Er is iemand anders ingelogd bij iCloud. Je opnames op deze Mac staan er nog."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Er is iemand anders ingelogd bij iCloud. Je opnames op dit apparaat staan er nog."
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Someone else is signed in to iCloud. Your recordings on this iPhone are still there."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Someone else is signed in to iCloud. Your recordings on this iPad are still there."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Someone else is signed in to iCloud. Your recordings on this Mac are still there."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Someone else is signed in to iCloud. Your recordings on this device are still there."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "iCloud is vol. Nieuwe opnames blijven op deze Mac.": {
+      "localizations": {
+        "nl": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iCloud is vol. Nieuwe opnames blijven op deze iPhone."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iCloud is vol. Nieuwe opnames blijven op deze iPad."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iCloud is vol. Nieuwe opnames blijven op deze Mac."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iCloud is vol. Nieuwe opnames blijven op dit apparaat."
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iCloud is full. New recordings stay on this iPhone."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iCloud is full. New recordings stay on this iPad."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iCloud is full. New recordings stay on this Mac."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iCloud is full. New recordings stay on this device."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "De reservekopie van dit apparaat in iCloud bevat je opnames wel.": {
+      "localizations": {
+        "nl": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "De reservekopie van deze iPhone in iCloud bevat je opnames wel."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "De reservekopie van deze iPad in iCloud bevat je opnames wel."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "De reservekopie van deze Mac in iCloud bevat je opnames wel."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "De reservekopie van dit apparaat in iCloud bevat je opnames wel."
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The iCloud backup of this iPhone does contain your recordings."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The iCloud backup of this iPad does contain your recordings."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The iCloud backup of this Mac does contain your recordings."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The iCloud backup of this device does contain your recordings."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "„%@” bestaat ook op een ander apparaat. Samenvoegen zet de opnames en woorden bij elkaar. Wat er op deze Mac in staat, synchroniseert dan ook.": {
+      "localizations": {
+        "nl": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "„%@” bestaat ook op een ander apparaat. Samenvoegen zet de opnames en woorden bij elkaar. Wat er op deze iPhone in staat, synchroniseert dan ook."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "„%@” bestaat ook op een ander apparaat. Samenvoegen zet de opnames en woorden bij elkaar. Wat er op deze iPad in staat, synchroniseert dan ook."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "„%@” bestaat ook op een ander apparaat. Samenvoegen zet de opnames en woorden bij elkaar. Wat er op deze Mac in staat, synchroniseert dan ook."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "„%@” bestaat ook op een ander apparaat. Samenvoegen zet de opnames en woorden bij elkaar. Wat er op dit apparaat in staat, synchroniseert dan ook."
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "“%@” is also on another device. Combining puts their recordings and words together. What it has on this iPhone then syncs too."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "“%@” is also on another device. Combining puts their recordings and words together. What it has on this iPad then syncs too."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "“%@” is also on another device. Combining puts their recordings and words together. What it has on this Mac then syncs too."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "“%@” is also on another device. Combining puts their recordings and words together. What it has on this device then syncs too."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Het geluid staat niet op deze Mac.": {
+      "localizations": {
+        "nl": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Het geluid staat niet op deze iPhone."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Het geluid staat niet op deze iPad."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Het geluid staat niet op deze Mac."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Het geluid staat niet op dit apparaat."
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The sound isn’t on this iPhone."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The sound isn’t on this iPad."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The sound isn’t on this Mac."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The sound isn’t on this device."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Dit gebeurt één keer. Daarna werkt alles zonder internet: je opnames worden op deze Mac zelf uitgeschreven.": {
+      "localizations": {
+        "nl": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Dit gebeurt één keer. Daarna werkt alles zonder internet: je opnames worden op deze iPhone zelf uitgeschreven."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Dit gebeurt één keer. Daarna werkt alles zonder internet: je opnames worden op deze iPad zelf uitgeschreven."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Dit gebeurt één keer. Daarna werkt alles zonder internet: je opnames worden op deze Mac zelf uitgeschreven."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Dit gebeurt één keer. Daarna werkt alles zonder internet: je opnames worden op dit apparaat zelf uitgeschreven."
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This happens once. After that everything works without internet: your recordings are transcribed on this iPhone itself."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This happens once. After that everything works without internet: your recordings are transcribed on this iPad itself."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This happens once. After that everything works without internet: your recordings are transcribed on this Mac itself."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This happens once. After that everything works without internet: your recordings are transcribed on this device itself."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Bezig: %lld opnames": {
+      "localizations": {
+        "nl": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Bezig: %lld opname"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Bezig: %lld opnames"
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Syncing: %lld recording"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Syncing: %lld recordings"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Notulist kan niet zien of een ander apparaat opneemt. Zet Notulist aan bij Privacy en beveiliging › Lokaal netwerk.": {
+      "localizations": {
+        "nl": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Notulist kan niet zien of een ander apparaat opneemt. Zet ‘Lokaal netwerk’ aan bij Instellingen › Apps › Notulist."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Notulist kan niet zien of een ander apparaat opneemt. Zet Notulist aan bij Privacy en beveiliging › Lokaal netwerk."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Notulist kan niet zien of een ander apparaat opneemt. Zet ‘Lokaal netwerk’ aan bij Instellingen › Apps › Notulist."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Notulist kan niet zien of een ander apparaat opneemt. Zet ‘Lokaal netwerk’ aan bij Instellingen › Apps › Notulist."
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "device": {
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Note Taker can’t see whether another device is recording. Turn on Local Network in Settings › Apps › Note Taker."
+                }
+              },
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Note Taker can’t see whether another device is recording. Turn on Note Taker in Privacy & Security › Local Network."
+                }
+              },
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Note Taker can’t see whether another device is recording. Turn on Local Network in Settings › Apps › Note Taker."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Note Taker can’t see whether another device is recording. Turn on Local Network in Settings › Apps › Note Taker."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Zodra synchroniseren weer aanstaat, verdwijnt hij ook van je andere apparaten.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zodra synchroniseren weer aanstaat, verdwijnt hij ook van je andere apparaten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Once sync is on again, it is also removed from your other devices."
+          }
+        }
+      }
+    },
+    "Wat in iCloud staat, verdwijnt ook van je andere apparaten zodra synchroniseren weer aanstaat.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wat in iCloud staat, verdwijnt ook van je andere apparaten zodra synchroniseren weer aanstaat."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What is in iCloud is also removed from your other devices once sync is on again."
+          }
+        }
+      }
+    },
+    "De kopie in iCloud wordt verwijderd zodra synchroniseren weer aanstaat. Wat al op je andere apparaten staat, blijft daar.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De kopie in iCloud wordt verwijderd zodra synchroniseren weer aanstaat. Wat al op je andere apparaten staat, blijft daar."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The copy in iCloud is deleted once sync is on again. What is already on your other devices stays there."
+          }
+        }
+      }
+    },
+    "%lld opnames met een eigen instelling synchroniseren wel.": {
+      "localizations": {
+        "nl": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld opname met een eigen instelling synchroniseert wel."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld opnames met een eigen instelling synchroniseren wel."
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld recording with its own setting does sync."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld recordings with their own setting do sync."
+                }
+              }
+            }
           }
         }
       }

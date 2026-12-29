@@ -40,6 +40,7 @@ struct ContextView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                if model.offersSync { ContextPrivacy(model: model, context: context) }
                 // Suggestions are not in version 1 on iOS (ADR 0011).
                 if model.showsSuggestions {
                     ForEach(model.wordSuggestions(for: context.id)) { word in

@@ -41,6 +41,8 @@ version="$(plist CFBundleShortVersionString)"; build="$(plist CFBundleVersion)"
 [ "$(plist ITSAppUsesNonExemptEncryption)" = false ] && ok "export compliance: no non-exempt encryption" || bad "ITSAppUsesNonExemptEncryption is not false (TestFlight would ask with every build)"
 [ -n "$(plist NSMicrophoneUsageDescription)" ] && ok "microphone prompt" || bad "no NSMicrophoneUsageDescription"
 [ -n "$(plist NSCalendarsFullAccessUsageDescription)" ] && ok "calendar prompt" || bad "no NSCalendarsFullAccessUsageDescription"
+[ -n "$(plist NSLocalNetworkUsageDescription)" ] && plist NSBonjourServices | grep -qwF _notulist-rec._tcp && ok "nearby devices prompt" || bad "no NSLocalNetworkUsageDescription, or no _notulist-rec._tcp in NSBonjourServices"
+plist UIBackgroundModes | grep -qw remote-notification && ok "background mode: remote-notification" || bad "UIBackgroundModes has no remote-notification (iCloud's changes would come late)"
 plist UIBackgroundModes | grep -qw audio && ok "background mode: audio" || bad "UIBackgroundModes has no audio (a recording would stop with the screen locked)"
 plist BGTaskSchedulerPermittedIdentifiers | grep -qF "$BUNDLE_ID.finish.*" && ok "background task identifiers" || bad "BGTaskSchedulerPermittedIdentifiers has no $BUNDLE_ID.finish.*"
 [ "$(plist NSSupportsLiveActivities)" = true ] && ok "Live Activities" || bad "NSSupportsLiveActivities is not true"
@@ -144,6 +146,12 @@ if [ -f "$lib" ]; then
   [ -z "$other" ] && ok "libstt_ffi (iOS) exports only UniFFI symbols" || bad "libstt_ffi (iOS) exports other symbols: $other"
 fi
 
+# Whether sync is there has to fit the entitlements: without them, CloudKit ends the app.
+sync=YES; [ "$UNSIGNED" = 0 ] || sync=NO
+[ "$(plist NoteTakerICloud)" = "$sync" ] && ok "sync in this build: $sync" || bad "NoteTakerICloud is '$(plist NoteTakerICloud)', not $sync"
+
+[ "$(plist NoteTakerICloudEnvironment)" = Production ] && ok "sync remembers Production" || bad "NoteTakerICloudEnvironment is '$(plist NoteTakerICloudEnvironment)', not Production"
+
 # The signature: App Store distribution by our team, nothing for debugging.
 if [ "$UNSIGNED" = 0 ]; then
   if codesign --verify --deep --strict "$APP" 2>/dev/null; then ok "signature verifies (deep, strict)"
@@ -157,6 +165,14 @@ if [ "$UNSIGNED" = 0 ]; then
     [ "$(value "$TMP/entitlements.plist" get-task-allow)" = true ] && bad "$name: get-task-allow is set (a development build)" || ok "$name: no get-task-allow"
     id="$(value "$TMP/entitlements.plist" application-identifier)"
     [ "$id" = "$TEAM.$(value "$b/Info.plist" CFBundleIdentifier)" ] && ok "$name: application identifier" || bad "$name: its application identifier is '$id'"
+    # Sync (ADR 0012), in the app only: iCloud and push, in their Production environments.
+    [ "$b" = "$APP" ] && for pair in com.apple.developer.icloud-services=CloudKit \
+      com.apple.developer.icloud-container-identifiers=iCloud.biz.simplon.notetaker \
+      com.apple.developer.icloud-container-environment=Production aps-environment=production; do
+      have="$(value "$TMP/entitlements.plist" "${pair%%=*}")"
+      printf '%s\n' "$have" | sed 's/^ *//' | grep -qxF -- "${pair#*=}" && ok "$name: ${pair%%=*} ${pair#*=}" ||
+        bad "$name: ${pair%%=*} is not ${pair#*=}: '$(printf '%s' "$have" | xargs)'"
+    done
     if security cms -D -i "$b/embedded.mobileprovision" > "$TMP/profile.plist" 2>/dev/null; then
       if [ -n "$(value "$TMP/profile.plist" ProvisionedDevices)" ] || [ -n "$(value "$TMP/profile.plist" ProvisionsAllDevices)" ]; then
         bad "$name: its profile is not an App Store profile"

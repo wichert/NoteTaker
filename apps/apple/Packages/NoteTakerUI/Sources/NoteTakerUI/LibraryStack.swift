@@ -96,7 +96,10 @@ private struct LibraryRoot: View {
             ForEach(model.sidebarContexts) { context in
                 NavigationLink(value: LibraryRoute.context(context.id)) {
                     LabeledContent {
-                        Text(verbatim: "\(model.recordings(in: context.id).count)").monospacedDigit()
+                        HStack(spacing: 6) {
+                            if model.inCloud(context) { CloudIcon() }
+                            Text(verbatim: "\(model.recordings(in: context.id).count)").monospacedDigit()
+                        }
                     } label: {
                         Label { Text(verbatim: context.name).lineLimit(1) } icon: { Image(systemName: "folder") }
                     }
@@ -109,9 +112,12 @@ private struct LibraryRoot: View {
                 Label { Text("Nieuwe context", bundle: .module) } icon: { Image(systemName: "plus") }
             }
         } footer: {
-            Label { Text("Alles blijft op deze Mac", bundle: .module) } icon: { Image(systemName: "lock") }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 18)
+            // Neither is true with sync off and copies still in iCloud.
+            if model.staysHere || model.syncOutline.isOn {
+                PrivacyLabel(inCloud: !model.staysHere)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 18)
+            }
         }
     }
 
@@ -186,6 +192,7 @@ private struct ContextPage: View {
                     }
                     .pickerStyle(.menu)
                 }
+                if model.offersSync { ContextPrivacySection(model: model, context: context) }
                 Section {
                     let recordings = model.recordings(in: context.id)
                     if recordings.isEmpty {
@@ -276,13 +283,14 @@ struct RecordingActions: View {
             set: { model.moveRecording(recording.id, to: $0, undo: undo) }
         )) {
             ForEach(model.sidebarContexts) { context in
-                Text(verbatim: context.name).tag(context.id)
+                ContextChoice(model: model, context: context).tag(context.id)
             }
         } label: {
             Label { Text("Verplaatsen naar", bundle: .module) } icon: { Image(systemName: "folder") }
         }
         .pickerStyle(.menu)
         .disabled(damaged)
+        if model.offersSync { RecordingPrivacyPicker(model: model, recording: recording) }
         Button(role: .destructive) { actions.delete(recording) } label: {
             Label { Text("Verwijderen…", bundle: .module) } icon: { Image(systemName: "trash") }
         }

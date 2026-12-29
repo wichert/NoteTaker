@@ -67,26 +67,22 @@ public enum AudioDecoder {
         // threads of Swift's shared pool to make it. Blocking those threads deadlocks once as many
         // files are decoded at once as the Mac has cores (3 on CI), so the reading runs on a queue
         // of its own.
-        let cancel = Cancel(reader: reader)
         var written = 0
         do {
             try await withTaskExecutorPreference(ReadingExecutor()) {
-                try await withTaskCancellationHandler {
-                    var lastReported = -1.0
-                    while let ready = try await provider.next() {
-                        let data = try ready.withUnsafeSampleBuffer { buffer in try samples(in: buffer) }
-                        guard let data else { continue }
-                        try file.write(contentsOf: data)
-                        written += data.count / MemoryLayout<Float>.size
-                        let done = total > 0 ? min(1, Double(written) / sampleRate / total) : 0
-                        if done - lastReported >= 0.01 {
-                            lastReported = done
-                            progress(done)
-                        }
+                var lastReported = -1.0
+                while !Task.isCancelled, let ready = try await provider.next() {
+                    let data = try ready.withUnsafeSampleBuffer { buffer in try samples(in: buffer) }
+                    guard let data else { continue }
+                    try file.write(contentsOf: data)
+                    written += data.count / MemoryLayout<Float>.size
+                    let done = total > 0 ? min(1, Double(written) / sampleRate / total) : 0
+                    if done - lastReported >= 0.01 {
+                        lastReported = done
+                        progress(done)
                     }
-                } onCancel: {
-                    cancel.run()
                 }
+                if Task.isCancelled { reader.cancelReading() }
             }
         } catch let error as AudioDecoderError {
             throw error
@@ -124,11 +120,5 @@ public enum AudioDecoder {
             let executor = asUnownedTaskExecutor()
             queue.async { job.runSynchronously(on: executor) }
         }
-    }
-
-    /// Stops a reader from the cancellation handler, which may run on any thread.
-    private struct Cancel: @unchecked Sendable {
-        let reader: AVAssetReader
-        func run() { reader.cancelReading() }
     }
 }

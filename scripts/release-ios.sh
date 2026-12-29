@@ -81,17 +81,20 @@ fi
 step "Archive"
 ARCHIVE="$OUT/NoteTaker-iOS.xcarchive"
 if [ "$UNSIGNED" = 1 ]; then
+  ICLOUD=NO
   set -- CODE_SIGNING_ALLOWED=NO
   [ -z "${COMPILATION_CACHE:-}" ] ||
     set -- "$@" COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_CAS_PATH=$COMPILATION_CACHE"
 else
+  # With iCloud and push for sync (ADR 0012); the export makes both Production.
+  ICLOUD=YES
   set -- -allowProvisioningUpdates
   [ -z "$KEY" ] || set -- "$@" -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
 fi
 xcodebuild archive -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" \
   -derivedDataPath "$ROOT/build/DerivedData-iosapp" \
-  CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$TEAM" "$@" -quiet
+  CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$TEAM" NOTETAKER_ICLOUD="$ICLOUD" "$@" -quiet
 APP="$ARCHIVE/Products/Applications/$APP_NAME.app"
 [ -d "$APP" ] || fail "the archive has no $APP_NAME.app"
 built="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :CFBundleVersion' "$APP/Info.plist" | xargs)"

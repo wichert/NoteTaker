@@ -13,6 +13,7 @@ struct RecordingDetailView: View {
     @State private var audio: RecordingAudio?
     /// The speaker being named, and the name typed so far.
     @State private var naming: UInt32?
+    @State private var namingSeen: Transcript?
     @State private var name = ""
     /// The name typed is someone else's: ask whether they are the same person.
     @State private var sameName: (speaker: UInt32, other: UInt32, name: String)?
@@ -39,6 +40,15 @@ struct RecordingDetailView: View {
         recording.title.isEmpty ? String(localized: "Onleesbare opname", bundle: .module) : recording.title
     }
 
+    /// Its sound is on another device, and not here (yet).
+    private var lacksSound: Bool { model.missingSound.contains(recording.id) }
+
+    /// What the page loads again for: the recording is finished, or its sound arrived.
+    private struct Loaded: Hashable {
+        let state: Recording.State
+        let lacksSound: Bool
+    }
+
     private var suggestions: [Suggestion] { transcript.map(Suggestions.list) ?? [] }
 
     /// On iOS the record screen is all there is while it records: over the library (the stack),
@@ -59,12 +69,18 @@ struct RecordingDetailView: View {
                     .padding(.top, 14)
                     .padding(.bottom, 10)
                 #if os(macOS)
-                if let player, recording.state != .recording {
+                if lacksSound {
+                    MissingSoundBar(model: model, recording: recording)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 8)
+                } else if let player, recording.state != .recording {
                     PlayerBar(player: player)
                         .padding(.horizontal, 20)
                         .padding(.bottom, 8)
                 }
                 #endif
+                SameTimeNotes(model: model, recording: recording)
+                    .padding(.horizontal, 20)
                 Divider()
             }
             content
@@ -72,7 +88,9 @@ struct RecordingDetailView: View {
                 #if os(iOS)
                 // At the bottom, over the text, which scrolls under it (mockups-ios 3a).
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if showsPage, let player, recording.state != .recording {
+                    if showsPage, lacksSound {
+                        MissingSoundBar(model: model, recording: recording)
+                    } else if showsPage, let player, recording.state != .recording {
                         PlayerBar(player: player)
                     }
                 }
@@ -133,13 +151,14 @@ struct RecordingDetailView: View {
             if case .failure(let error) = result { model.exportFailed(error) }
         }
         #endif
-        .task(id: recording.state) {
-            // A recording made here gets its playback file when it ends.
-            if player == nil && recording.state != .recording {
+        .task(id: Loaded(state: recording.state, lacksSound: lacksSound)) {
+            // A recording made here gets its playback file when it ends; another device's, when it
+            // comes in.
+            if player == nil && recording.state != .recording && !lacksSound {
                 player = PlayerModel(url: model.audioURL(for: recording), duration: recording.duration)
             }
             if recording.state == .ready { _ = await model.transcript(for: recording.id) }
-            audio = await RecordingAudio(recording, at: model.audioURL(for: recording))
+            audio = lacksSound ? nil : await RecordingAudio(recording, at: model.audioURL(for: recording))
         }
         .task(id: recording.id) {
             // Opened: look for its context's words that it hasn't been searched for (ADR 0010).
@@ -154,6 +173,8 @@ struct RecordingDetailView: View {
         #endif
         .onChange(of: recording.duration) { _, new in if new > 0 { player?.duration = new } }
         .onDisappear { player?.pause() }
+        // What another device changed waits while a speaker is named or chosen (ADR 0012).
+        .modifier(EditingSpeakers(model: model, recording: recording.id, asking: naming != nil || sameName != nil))
         .alert(
             Text("Naam geven", bundle: .module),
             isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })
@@ -208,30 +229,40 @@ struct RecordingDetailView: View {
         }
     }
 
-    private func askName(_ speaker: UInt32) {
-        name = transcript?.speakers.first { $0.id == speaker }?.name ?? ""
+    /// `seen`: the text the menu was made from, whose numbers these are.
+    private func askName(_ speaker: UInt32, in seen: Transcript) {
+        namingSeen = seen
+        name = seen.speakers.first { $0.id == speaker }?.name ?? ""
         naming = speaker
     }
 
     private func saveName() {
         guard let speaker = naming else { return }
-        let typed = name
+        let typed = name, seen = namingSeen
+        model.beginEditing(recording.id)
         Task {
-            if let other = await model.renameSpeaker(recording.id, speaker: speaker, to: typed, undo: undoManager) {
+            defer { model.endEditing(recording.id) }
+            if let other = await model.renameSpeaker(recording.id, speaker: speaker, to: typed, seen: seen, undo: undoManager) {
                 // Quote the name as the other speaker has it ("Anna", not "anna").
-                let existing = model.transcripts[recording.id]?.speakers.first { $0.id == other }?.name
+                let existing = (seen ?? model.transcripts[recording.id])?.speakers.first { $0.id == other }?.name
                 sameName = (speaker, other, existing ?? typed.trimmingCharacters(in: .whitespaces))
             }
         }
     }
 
     private func merge(_ same: (speaker: UInt32, other: UInt32, name: String)) {
-        Task { await model.mergeSpeakers(recording.id, from: same.speaker, into: same.other, undo: undoManager) }
+        model.beginEditing(recording.id)
+        Task {
+            defer { model.endEditing(recording.id) }
+            await model.mergeSpeakers(recording.id, from: same.speaker, into: same.other, seen: namingSeen, undo: undoManager)
+        }
     }
 
     private func keepApart(_ same: (speaker: UInt32, other: UInt32, name: String)) {
+        model.beginEditing(recording.id)
         Task {
-            await model.renameSpeaker(recording.id, speaker: same.speaker, to: same.name, force: true, undo: undoManager)
+            defer { model.endEditing(recording.id) }
+            await model.renameSpeaker(recording.id, speaker: same.speaker, to: same.name, force: true, seen: namingSeen, undo: undoManager)
         }
     }
 
@@ -240,12 +271,12 @@ struct RecordingDetailView: View {
         let model = model, id = recording.id, undo = undoManager
         var actions = SpeakerActions(
             transcript: transcript,
-            rename: { askName($0) },
+            rename: { askName($0, in: transcript) },
             move: { paragraph, speaker in
-                Task { await model.setSpeaker(id, of: paragraph, to: speaker, undo: undo) }
+                Task { await model.setSpeaker(id, of: paragraph, to: speaker, seen: transcript, undo: undo) }
             },
             give: { first, count, speaker in
-                Task { await model.giveWords(id, first: first, count: count, to: speaker, undo: undo) }
+                Task { await model.giveWords(id, first: first, count: count, to: speaker, seen: transcript, undo: undo) }
             })
         // "Spreker kiezen" for selected words goes with fixing them (ADR 0011).
         if !model.showsSuggestions { actions.give = nil }
@@ -304,6 +335,13 @@ struct RecordingDetailView: View {
                 }
                 Spacer()
             }
+            // A row of their own: with the others they don't fit a narrow window.
+            if model.offersSync, recording.device != nil || recording.sync != nil {
+                HStack(spacing: 6) {
+                    syncChips
+                    Spacer()
+                }
+            }
             #endif
         }
     }
@@ -322,10 +360,35 @@ struct RecordingDetailView: View {
             if let transcript, recording.state == .ready, transcript.speakers.count > 1 {
                 Chip(String(localized: "\(transcript.speakers.count) sprekers", bundle: .module))
             }
+            syncChips
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
     #endif
+
+    /// The device it was made on; that it syncs otherwise than its context (mockups-sync 4); that
+    /// it isn't in iCloud yet.
+    @ViewBuilder private var syncChips: some View {
+        if model.offersSync, recording.isDamaged != true {
+            if let device = recording.device {
+                // Only an import has the name of a file it came from.
+                Chip(recording.originalFileName.isEmpty
+                    ? String(localized: "Opgenomen met \(device.name)", bundle: .module)
+                    : String(localized: "Geïmporteerd op \(device.name)", bundle: .module))
+                    .lineLimit(1)
+            }
+            if model.syncs(recording) != (model.context(of: recording).sync == true) {
+                if model.syncs(recording) {
+                    Chip(String(localized: "Synchroniseert via iCloud", bundle: .module), systemImage: "icloud").lineLimit(1)
+                } else {
+                    Chip(String(localized: "Alleen op deze Mac", bundle: .module), systemImage: "lock").lineLimit(1)
+                }
+            }
+            if model.inCloud(recording), recording.state == .ready, model.syncOutline.unsent.contains(recording.id) {
+                Chip(String(localized: "Nog niet gesynchroniseerd", bundle: .module), systemImage: "icloud.and.arrow.up").lineLimit(1)
+            }
+        }
+    }
 
     #if os(iOS)
     /// How long it is: while it is finished, what was recorded; interrupted, what is on disk.

@@ -11,8 +11,9 @@
 # release always builds everything itself.
 #
 # One-time setup (docs/release.md): a "Developer ID Application" certificate for team
-# RW4C3Y8FJF in the login keychain, and notarization credentials stored under the profile
-# name in $NOTARY_PROFILE (default "notetaker") with `xcrun notarytool store-credentials`.
+# RW4C3Y8FJF in the login keychain, the provisioning profile "Notulist Developer ID" (iCloud,
+# ADR 0012), and notarization credentials stored under the profile name in $NOTARY_PROFILE
+# (default "notetaker") with `xcrun notarytool store-credentials`.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TEAM=RW4C3Y8FJF
@@ -45,6 +46,8 @@ if [ "$UNSIGNED" = 0 ]; then
     fail "no \"Developer ID Application\" certificate for team $TEAM in the keychain.
   Create it in Xcode → Settings → Accounts → Manage Certificates → + → Developer ID Application
   (docs/release.md), or run with --unsigned to build and check everything up to signing."
+  profile="$("$ROOT/scripts/mac-profile.py" 2>&1)" || fail "$profile"
+  echo "provisioning profile $profile"
   xcrun notarytool history --keychain-profile "$PROFILE_NAME" >/dev/null 2>&1 ||
     fail "no notarization credentials under the profile \"$PROFILE_NAME\".
   Store them once with: xcrun notarytool store-credentials $PROFILE_NAME (docs/release.md)."
@@ -65,7 +68,8 @@ if [ "$UNSIGNED" = 1 ]; then
   [ -z "${COMPILATION_CACHE:-}" ] ||
     set -- "$@" COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_CAS_PATH=$COMPILATION_CACHE"
 else
-  set -- "CODE_SIGN_IDENTITY=$IDENTITY" "DEVELOPMENT_TEAM=$TEAM" OTHER_CODE_SIGN_FLAGS=--timestamp
+  # With iCloud: the project then chooses those entitlements and the provisioning profile.
+  set -- "CODE_SIGN_IDENTITY=$IDENTITY" "DEVELOPMENT_TEAM=$TEAM" OTHER_CODE_SIGN_FLAGS=--timestamp NOTETAKER_ICLOUD=YES
 fi
 xcodebuild archive -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
   -destination 'generic/platform=macOS' -archivePath "$ARCHIVE" \

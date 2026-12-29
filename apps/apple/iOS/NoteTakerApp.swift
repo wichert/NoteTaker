@@ -5,6 +5,7 @@ import UIKit
 /// The iPhone and iPad app (ADR 0011): a thin `@main` around NoteTakerUI, like the Mac's.
 @main
 struct NoteTakerApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model: AppModel
     @Environment(\.scenePhase) private var phase
 
@@ -24,6 +25,11 @@ struct NoteTakerApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(model: model)
+                .onAppear { delegate.model = model }
+                // iCloud tells of what changed on another device (ADR 0012); nobody sees that.
+                .onChange(of: model.wantsPushes, initial: true) { _, on in
+                    if on { UIApplication.shared.registerForRemoteNotifications() }
+                }
                 // A sound or video file opened "in Notulist" (Files, Voice Memos, the share sheet)
                 // is imported into the current context, as on the Mac; one that opens the app
                 // waits until its library is read, and is transcribed once the models are there.
@@ -37,8 +43,13 @@ struct NoteTakerApp: App {
                 }
         }
         .onChange(of: phase) { _, phase in
-            if phase == .background { Task { await model.syncRecording() } }
+            if phase == .background {
+                Task { await model.syncRecording() }
+                model.inUse(false)
+            }
             if phase == .active {
+                // What the other devices changed meanwhile (ADR 0012).
+                model.inUse(true)
                 // A recording that couldn't go on in the background after a call can now.
                 model.resumeAfterInterruption()
                 // A Live Activity that couldn't be made in the background can be now.
@@ -49,5 +60,17 @@ struct NoteTakerApp: App {
         .onChange(of: model.keepsScreenOn, initial: true) { _, on in
             UIApplication.shared.isIdleTimerDisabled = on
         }
+    }
+}
+
+/// iCloud's silent notifications (ADR 0012), also while the app is in the background.
+@MainActor
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    weak var model: AppModel?
+
+    func application(
+        _ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]
+    ) async -> UIBackgroundFetchResult {
+        await model?.changesArrived() == true ? .newData : .noData
     }
 }

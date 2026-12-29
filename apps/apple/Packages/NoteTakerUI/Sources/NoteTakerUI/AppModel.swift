@@ -136,6 +136,8 @@ public struct ActiveRecording: Equatable, Sendable {
         if let speakerProgress { return AppModel.lastWordsShare + (1 - AppModel.lastWordsShare) * speakerProgress }
         return lastWordsProgress.map { AppModel.lastWordsShare * $0 }
     }
+    /// Another device of the person that turned out to record too (ADR 0012): both go on.
+    public var alsoRecording: String?
     /// After Stop: whether finishing goes on when the person leaves the app (iOS); nil on the Mac.
     public var finishingSupport: BackgroundSupport?
     /// A document given during the recording: how many of its words are used from now on, or
@@ -168,7 +170,7 @@ public struct ActiveRecording: Equatable, Sendable {
 
 /// The library: recordings, their imports, and the one-time model setup.
 @MainActor @Observable
-public final class AppModel {
+public final class AppModel: Sendable {
     public enum Setup: Equatable {
         /// The models are not on this Mac yet: show the setup screen.
         case needed
@@ -235,7 +237,7 @@ public final class AppModel {
     let calendar: any CalendarSource
     let models: ModelProvider
     private let input: AudioInput
-    private let space: DiskSpace
+    let space: DiskSpace
     /// Whether the library is locked against other copies of the app (``libraryInUse``).
     private let exclusive: Bool
     private var libraryLock: LibraryLock?
@@ -269,6 +271,8 @@ public final class AppModel {
     var measuringRun: MeasuringRun?
     /// `-FinishInterrupted YES`: interrupted recordings are finished at launch, as "Afronden" does.
     var finishesInterruptedAtStart = false
+    /// Tries sync on real devices (`-SyncRun YES`, ``SyncRun``), once the library is read.
+    var syncRun: SyncRun?
     /// An unattended measuring run goes on (``MeasuringRun``).
     var isMeasuringUnattended = false
     #endif
@@ -310,6 +314,50 @@ public final class AppModel {
     /// Transcripts read so far (see ``transcript(for:)``), updated by edits.
     public private(set) var transcripts: [UUID: Transcript] = [:]
     var saving: Task<Void, Never>?
+    /// Sync with the person's other devices (Sync.swift, ADR 0012); nil in a build without it.
+    let transport: (any SyncTransport)?
+    var sync: LibrarySync?
+    public internal(set) var syncStatus = SyncStatus() {
+        didSet {
+            let new = SyncOutline(syncStatus)
+            if new != syncOutline { syncOutline = new }
+        }
+    }
+    /// The part of it that doesn't change with every round. What isn't about the progress itself
+    /// goes by this: a view drawn again closes a menu that is open in it.
+    private(set) var syncOutline = SyncOutline(SyncStatus())
+    var syncDelay: Task<Void, Never>?
+    var syncTimer: Task<Void, Never>?
+    var accountChanges: Task<Void, Never>?
+    /// How long after a change it is sent, with what changes meanwhile.
+    var syncAfterChange: Duration = .seconds(2)
+    /// How often it is looked for changes while the app is in use.
+    var syncEvery: Duration = .seconds(180)
+    /// This device, once the library is read.
+    public internal(set) var device: RecordingDevice?
+    let deviceName: String
+    /// Recordings from another device whose sound isn't here yet.
+    public internal(set) var missingSound: Set<UUID> = []
+    /// Recordings a person is editing right now, and in how many places: what comes in waits.
+    var beingEdited: [UUID: Int] = [:]
+    /// The check whether another device of the person records nearby (ADR 0012 section 4).
+    let presence: (any RecorderPresence)?
+    var lookingAround: Task<Void, Never>?
+    /// How long another recorder found stops a new recording, and how long is looked at all.
+    var firstLook: Duration = .seconds(2)
+    var wholeLook: Duration = .seconds(30)
+    /// When a recording began, for the others nearby.
+    var clock: () -> Date = { .now }
+    /// Recording was refused: this device of the person records already, for an alert.
+    public var otherRecorder: String?
+    /// The recording last started from the sheet "Opname voorbereiden": refused, the sheet comes back.
+    var preparedStart: UUID?
+    /// Something that is in iCloud is to stay on this device again: asked first (mockup 3).
+    public var confirmPrivate: PrivateChoice?
+    /// For a move that waits for that answer: it is one undo step, as without the question.
+    weak var moveUndo: UndoManager?
+    /// Sync is on, but the system doesn't let the app see other devices nearby.
+    public internal(set) var localNetworkDenied = false
     /// The contexts, in stored order (see Contexts.swift; the sidebar's order is
     /// ``sidebarContexts``). Never empty after ``start()``.
     public internal(set) var contexts: [RecordingContext] = []
@@ -364,8 +412,13 @@ public final class AppModel {
     /// (tests pass their own).
     public init(
         store: RecordingStore, models: ModelProvider, input: AudioInput = .microphone, space: DiskSpace = .system,
-        exclusive: Bool = false, calendar: any CalendarSource = EventKitCalendar(), defaults: UserDefaults = .standard
+        exclusive: Bool = false, calendar: any CalendarSource = EventKitCalendar(), defaults: UserDefaults = .standard,
+        transport: (any SyncTransport)? = nil, presence: (any RecorderPresence)? = nil,
+        deviceName: String = AppModel.systemDeviceName
     ) {
+        self.transport = transport
+        self.presence = presence
+        self.deviceName = deviceName
         self.store = store
         self.models = models
         self.input = input
@@ -405,12 +458,18 @@ public final class AppModel {
             #else
             RecordingStore(baseDirectory: URL(fileURLWithPath: path))
             #endif
-        } ?? RecordingStore()
+        } ?? RecordingStore(syncName: CloudTransport.folderName)
         // The context used last, and the calendar setting: another library's aren't the person's.
         let own = folder != nil || options.run != nil ? UserDefaults(suiteName: "biz.simplon.notetaker.measuring") : nil
         let speech = SpeechModels(encoderComputeUnits: options.computeUnits?.computeUnits)
         var input = AudioInput.microphone
-        if let path = defaults.string(forKey: "FakeMicrophoneFile") { input = .playing(URL(fileURLWithPath: path)) }
+        if let path = defaults.string(forKey: "FakeMicrophoneFile") {
+            #if os(iOS)
+            input = .playing(MeasureOptions.resolve(path, in: .documentsDirectory))
+            #else
+            input = .playing(URL(fileURLWithPath: path))
+            #endif
+        }
         if options.run == .live, let audio = options.audio {
             input = .playing(MeasureOptions.resolve(audio, in: .documentsDirectory), speed: options.speed)
         }
@@ -419,13 +478,46 @@ public final class AppModel {
             AudioSession.shared.mode = mode == "measurement" ? .measurement : .default
         }
         #endif
+        // A library of its own never syncs with the person's iCloud, and nothing does while
+        // measuring. Two copies of the app with the same `-SyncFolder` are two devices of one
+        // person, to try sync without iCloud; with `-ICloudZones <prefix>` they are on iCloud
+        // itself, in zones of their own (a build signed for it, `make app-run-icloud`).
+        let place = { (s: RecordingStore) in s.root.resolvingSymlinksInPath().standardizedFileURL.path }
+        let cloud: (any SyncTransport)? = if folder != nil, place(store) == place(RecordingStore()) {
+            // The person's own library, given as a folder: no test zones, and no `-SyncRun`.
+            nil
+        } else if folder != nil {
+            if let zones = defaults.string(forKey: "ICloudZones"), !zones.isEmpty {
+                CloudTransport.isAvailable ? CloudTransport(zonePrefix: zones) : nil
+            } else {
+                defaults.string(forKey: "SyncFolder").map { FakeCloud(folder: URL(fileURLWithPath: $0)) }
+            }
+        } else {
+            // Test zones are never for the person's own library.
+            options.isOn || defaults.string(forKey: "ICloudZones") != nil ? nil : iCloud()
+        }
         let model = AppModel(
-            store: store, models: .real(speech), input: input, exclusive: true, defaults: own ?? defaults)
+            store: store, models: .real(speech), input: input, exclusive: true, defaults: own ?? defaults,
+            transport: cloud, presence: cloud == nil ? nil : BonjourPresence(),
+            deviceName: defaults.string(forKey: "DeviceName") ?? systemDeviceName)
+        let every = defaults.double(forKey: "SyncEvery")
+        if every > 0 { model.syncEvery = .seconds(every) }
         model.measure(options, computeUnits: speech.computeUnits)
+        if cloud != nil, folder != nil, defaults.bool(forKey: "SyncRun") {
+            model.syncRun = SyncRun(library: store.root.deletingLastPathComponent(), model: model)
+        }
         return model
         #else
-        return AppModel(store: RecordingStore(), models: .real(SpeechModels()), exclusive: true)
+        let cloud = iCloud()
+        return AppModel(
+            store: RecordingStore(syncName: CloudTransport.folderName), models: .real(SpeechModels()), exclusive: true, transport: cloud,
+            presence: cloud == nil ? nil : BonjourPresence())
         #endif
+    }
+
+    /// The person's iCloud, in a build signed for it.
+    private static func iCloud() -> (any SyncTransport)? {
+        CloudTransport.isAvailable ? CloudTransport() : nil
     }
 
     // MARK: Setup
@@ -442,6 +534,7 @@ public final class AppModel {
         ExportedFile.removeShared()
         recordings = await store.all()
         await loadContexts()
+        device = try? await store.device(systemName: deviceName)
         if models.isDownloaded() {
             setup = .ready
             loadEngines(progress: { _ in })
@@ -456,6 +549,7 @@ public final class AppModel {
         }
         #endif
         libraryLoaded = true
+        startSync()
         let early = openedEarly
         openedEarly = []
         if !early.isEmpty {
@@ -470,6 +564,7 @@ public final class AppModel {
             show(recording: id)
         }
         #if DEBUG
+        syncRun?.start()
         if let run = measuringRun {
             measuringRun = nil
             Task {
@@ -663,7 +758,8 @@ public final class AppModel {
                 continue
             }
             guard let recording = try? await store.add(
-                copying: url, context: context.id, language: context.language, words: words, applied: applied)
+                copying: url, context: context.id, language: context.language, words: words, applied: applied,
+                device: device)
             else {
                 recordingError = String(localized: "„\(url.lastPathComponent)” kan niet worden toegevoegd.", bundle: .module)
                 continue
@@ -696,16 +792,7 @@ public final class AppModel {
         guard !title.isEmpty, let i = recordings.firstIndex(where: { $0.id == id }),
               recordings[i].isDamaged != true, recordings[i].title != title else { return }
         let old = recordings[i].title
-        recordings[i].title = title
-        let store = store, previous = saving
-        saving = Task { [weak self] in
-            await previous?.value
-            do {
-                try await store.rename(id, to: title)
-            } catch {
-                self?.saveFailed(error)
-            }
-        }
+        edited(id) { $0.title = title }
         let action = String(localized: "Naam wijzigen", bundle: .module)
         undo?.registerUndo(withTarget: self) { model in
             MainActor.assumeIsolated { model.rename(id, to: old, undo: undo) }
@@ -713,8 +800,17 @@ public final class AppModel {
         undo?.setActionName(action)
     }
 
-    /// Moves the recording to the Trash (stopping its import first).
+    /// Moves the recording to the Trash (stopping its import first), and with sync also on the
+    /// person's other devices.
     public func delete(_ id: UUID) async {
+        await remove(id, elsewhere: false)
+        syncSoon()
+    }
+
+    /// `elsewhere`: it was deleted on another device.
+    func remove(_ id: UUID, elsewhere: Bool) async {
+        // Kept on this device: then the others keep theirs.
+        let isPrivate = recording(id).flatMap { LibrarySync.syncs($0, in: contexts) } == false
         queue.removeAll { $0 == id }
         if suggestionQueue.contains(id) {
             suggestionQueue.removeAll { $0 == id }
@@ -729,8 +825,13 @@ public final class AppModel {
         transcripts[id] = nil
         liveSegments[id] = nil
         importProgress[id] = nil
+        missingSound.remove(id)
         ExportedFile.removeShared()
-        try? await store.delete(id)
+        do {
+            try await store.delete(id, elsewhere: elsewhere, isPrivate: isPrivate)
+        } catch {
+            saveFailed(error)
+        }
     }
 
     public func retry(_ id: UUID) async {
@@ -778,37 +879,59 @@ public final class AppModel {
     /// (``mergeSpeakers(_:from:into:name:undo:)``), or rename anyway with `force`.
     @discardableResult
     public func renameSpeaker(
-        _ id: UUID, speaker: UInt32, to name: String, force: Bool = false, undo: UndoManager? = nil
+        _ id: UUID, speaker: UInt32, to name: String, force: Bool = false, seen: Transcript? = nil,
+        undo: UndoManager? = nil
     ) async -> UInt32? {
         guard let t = await transcript(for: id) else { return nil }
-        if !force, let other = transcriptSpeakerNamed(transcript: t, name: name, except: speaker) { return other }
-        await edit(id, undo: undo, action: String(localized: "Naam geven", bundle: .module)) {
-            transcriptRenameSpeaker(transcript: $0, id: speaker, name: name)
+        if !force, let other = transcriptSpeakerNamed(transcript: seen ?? t, name: name, except: speaker) { return other }
+        await edit(id, seen: seen, undo: undo, action: String(localized: "Naam geven", bundle: .module)) {
+            transcriptRenameSpeaker(transcript: $0, id: $1(speaker), name: name)
         }
         return nil
     }
 
     /// Everything `from` says becomes `into`'s (two names for one person).
-    public func mergeSpeakers(_ id: UUID, from: UInt32, into: UInt32, undo: UndoManager? = nil) async {
-        await edit(id, undo: undo, action: String(localized: "Sprekers samenvoegen", bundle: .module)) {
-            transcriptMergeSpeakers(transcript: $0, from: from, into: into)
+    public func mergeSpeakers(
+        _ id: UUID, from: UInt32, into: UInt32, seen: Transcript? = nil, undo: UndoManager? = nil
+    ) async {
+        await edit(id, seen: seen, undo: undo, action: String(localized: "Sprekers samenvoegen", bundle: .module)) {
+            transcriptMergeSpeakers(transcript: $0, from: $1(from), into: $1(into))
         }
     }
 
     /// Gives a paragraph to another speaker, or to a new one (`nil`).
-    public func setSpeaker(_ id: UUID, of paragraph: Paragraph, to speaker: UInt32?, undo: UndoManager? = nil) async {
-        await edit(id, undo: undo, action: String(localized: "Andere spreker", bundle: .module)) { t in
+    public func setSpeaker(
+        _ id: UUID, of paragraph: Paragraph, to speaker: UInt32?, seen: Transcript? = nil, undo: UndoManager? = nil
+    ) async {
+        await edit(id, seen: seen, undo: undo, action: String(localized: "Andere spreker", bundle: .module)) { t, now in
             transcriptSetSpeaker(
                 transcript: t, start: paragraph.start, end: paragraph.end,
-                speaker: speaker ?? transcriptNewSpeakerId(transcript: t))
+                speaker: speaker.map(now) ?? transcriptNewSpeakerId(transcript: t))
         }
     }
 
     /// Gives selected words (by place among all words) to another speaker, or to a new one
     /// (`nil`): where they start or end inside a sentence, it is split.
-    public func giveWords(_ id: UUID, first: UInt32, count: UInt32, to speaker: UInt32?, undo: UndoManager? = nil) async {
-        await edit(id, undo: undo, action: String(localized: "Andere spreker", bundle: .module)) {
-            transcriptGiveWords(transcript: $0, first: first, count: count, speaker: speaker)
+    public func giveWords(
+        _ id: UUID, first: UInt32, count: UInt32, to speaker: UInt32?, seen: Transcript? = nil, undo: UndoManager? = nil
+    ) async {
+        await edit(id, seen: seen, undo: undo, action: String(localized: "Andere spreker", bundle: .module)) {
+            transcriptGiveWords(transcript: $0, first: first, count: count, speaker: speaker.map($1))
+        }
+    }
+
+    /// A person's choice about speakers. `seen`: the text they chose in. Another device may have
+    /// changed it since (iOS doesn't say that a menu is open), so that words are elsewhere and a
+    /// speaker's number is someone else's: the change is made in what was seen, and merged.
+    /// `change` gets the number that a speaker of then has now.
+    private func edit(
+        _ id: UUID, seen: Transcript?, undo: UndoManager?, action: String,
+        _ change: (Transcript, _ now: (UInt32) -> UInt32) -> Transcript
+    ) async {
+        await edit(id, undo: undo, action: action) { old in
+            guard let seen, seen != old else { return change(old, { $0 }) }
+            let (base, numbers) = seen.numbered(as: old)
+            return transcriptMerge(base: base, mine: change(base) { numbers[$0] ?? $0 }, theirs: old, prefer: .mine)
         }
     }
 
@@ -821,23 +944,46 @@ public final class AppModel {
     }
 
     /// Shows `new` at once and registers the way back (synchronously, so undo and redo pair up);
-    /// saves happen in the order made.
-    func replaceTranscript(_ id: UUID, with new: Transcript, undo: UndoManager?, action: String) {
+    /// saves happen in the order made. `byPerson`: not a search of the app's own, which doesn't
+    /// count as an edit (ADR 0012).
+    func replaceTranscript(
+        _ id: UUID, with new: Transcript, undo: UndoManager?, action: String, byPerson: Bool = true
+    ) {
         guard let old = transcripts[id] else { return }
         transcripts[id] = new
-        let store = store, previous = saving
-        saving = Task { [weak self] in
-            await previous?.value
-            do {
-                try await store.saveTranscript(new, for: id)
-            } catch {
-                self?.saveFailed(error)
-            }
-        }
+        let store = store
+        inOrder { try await store.saveTranscript(new, for: id) }
+        if byPerson { edited(id) { _ in } }
         undo?.registerUndo(withTarget: self) { model in
-            MainActor.assumeIsolated { model.replaceTranscript(id, with: old, undo: undo, action: action) }
+            MainActor.assumeIsolated { model.takeBack(id, from: old, to: new, undo: undo, action: action) }
         }
         undo?.setActionName(action)
+        syncSoon()
+    }
+
+    /// Undoes the change from `old` to `new` in the transcript as it is now: what came after it,
+    /// from this device or another, stays (ADR 0012 section 6).
+    private func takeBack(_ id: UUID, from old: Transcript, to new: Transcript, undo: UndoManager?, action: String) {
+        guard let now = transcripts[id] else { return }
+        replaceTranscript(
+            id, with: transcriptMerge(base: new, mine: now, theirs: old, prefer: .mine), undo: undo, action: action)
+    }
+
+    /// Shows a transcript changed by sync; it is saved with the recording.
+    func show(_ transcript: Transcript, for id: UUID) { transcripts[id] = transcript }
+
+    /// Does a save after those before it. One that fails is said so.
+    @discardableResult
+    func inOrder(_ save: @escaping @Sendable () async throws -> Void) -> Task<Void, any Error> {
+        let previous = saving
+        let task = Task {
+            await previous?.value
+            try await save()
+        }
+        saving = Task { [weak self] in
+            do { try await task.value } catch { self?.saveFailed(error) }
+        }
+        return task
     }
 
     func saveFailed(_ error: Error) {
@@ -1004,7 +1150,7 @@ public final class AppModel {
             let recording = try await store.addRecording(
                 title: title, context: context.id, language: context.language, words: words,
                 applied: WordListTerm.merged([words, context.terms]), source: meeting ? .meeting : .microphone,
-                now: now)
+                device: device, now: now)
             recordings.insert(recording, at: 0)
             selection = recording.id
             created(recording.id)
@@ -1040,6 +1186,7 @@ public final class AppModel {
         guard canRecord, let recording = recording(id), isInterrupted(recording), roomToRecord(anyway: true),
               await microphoneAllowed() else { return }
         selection = id
+        await endOpenStretch(of: id)
         do {
             try await record(recording, new: false)
         } catch {
@@ -1077,6 +1224,7 @@ public final class AppModel {
         guard capture != nil, active?.isStopping == false, active?.isPaused == false else { return }
         capture?.pause()
         active?.pause = .person
+        endStretch()
         showStatus()
         probe?.note("pause", for: active?.id)
     }
@@ -1110,6 +1258,9 @@ public final class AppModel {
     private func resumed() {
         endInterruption()
         active?.pause = nil
+        beginStretch()
+        // Another device may have started meanwhile (a paused iPhone can't be seen).
+        lookAround(refusing: false)
         showStatus()
         probe?.note("resume", for: active?.id)
     }
@@ -1177,6 +1328,7 @@ public final class AppModel {
             }
             if current.pause == nil {
                 capture?.pause()
+                endStretch()
             } else if !(current.pause?.byTheSystem == true && (pause == .call || current.pause == .unavailable)) {
                 // Paused already: only a call learnt of late says better why, or the system's own
                 // word after a pause the capture found by itself (`.unavailable`).
@@ -1227,6 +1379,8 @@ public final class AppModel {
         }
         active?.isStopping = true
         endInterruption()
+        endStretch()
+        stopLookingAround()
         probe?.note("stop", for: id)
         #if os(iOS)
         // The record screen closes and the transcript opens (ADR 0011), also after something
@@ -1292,9 +1446,10 @@ public final class AppModel {
         }
         await eventTask?.value
         probe?.end(id, finished ? "ready" : "failed")
-        finishJob?.end(success: finished)
+        let job = finishJob
         finishJob = nil
         clearRecording()
+        await syncBeforeEnding(job, success: finished, for: id)
     }
 
     private func microphoneAllowed() async -> Bool {
@@ -1344,6 +1499,8 @@ public final class AppModel {
         let stream = try capture.start()
         self.capture = capture
         active?.isStarting = false
+        beginStretch()
+        lookAround(refusing: true)
         preparePauseWarning()
         probe?.begin(id, kind: .recording)
         eventTask = Task {
@@ -1375,7 +1532,25 @@ public final class AppModel {
         if new { try? FileManager.default.removeItem(at: store.folder(for: id)) }
         clearRecording()
         // Right away, so it never shows as interrupted: out of the list, the selection off it.
-        if new { await delete(id) }
+        // Nor on the other devices: they never had it.
+        if new { await remove(id, elsewhere: true) }
+    }
+
+    /// Another device of the person records already (ADR 0012): this recording, just begun, stops
+    /// as if it never was, and the refusal says where.
+    func refuse(_ id: UUID, because name: String) async {
+        guard let current = active, current.id == id, !current.isStopping, let capture else { return }
+        active?.isStopping = true
+        // A Quit meanwhile waits until it is gone, as after a Stop while it started.
+        stopWhenStarted = true
+        endInterruption()
+        capture.stop()
+        await captureTask?.value
+        if shownStatus != nil { endStatus(nil, for: id, dismissAfter: 0) }
+        if !current.isNew { await endOpenStretch(of: id) }
+        if current.isNew, preparedStart == id { keepPrepared(of: id, meeting: current.isMeeting) }
+        await cancelStart(id, new: current.isNew)
+        otherRecorder = name
     }
 
     private func apply(_ event: LiveRecording.Event) {
@@ -1485,6 +1660,7 @@ public final class AppModel {
 
     private func clearRecording() {
         endInterruption()
+        stopLookingAround()
         stopWhenStarted = false
         // A failed start or finish: the system's progress ends too.
         finishJob?.end(success: false)
@@ -1499,6 +1675,9 @@ public final class AppModel {
         eventTask = nil
         interruptionTask?.cancel()
         interruptionTask = nil
+        // What waited for the recording to be over: sounds, and searches that need them.
+        syncSoon()
+        searchReceived()
         let waiters = stopWaiters
         stopWaiters = []
         for waiter in waiters { waiter.resume() }
@@ -1514,15 +1693,40 @@ public final class AppModel {
 
     /// Starts working through the queues, unless that is going on.
     func wakeWorker() {
+        endWaitForSync()
         if worker == nil {
             worker = Task { await drain() }
         }
+    }
+
+    /// The worker waiting until everything is sent (iOS), and which of its waits that is.
+    private var waitForSync: (number: Int, waiter: CheckedContinuation<Void, Never>)?
+    private var syncWaits = 0
+
+    /// Sends what there is, but waits for that only until there is something else to do: all the
+    /// sounds of a library can take hours.
+    private func sendUntilWoken() async {
+        syncWaits += 1
+        let number = syncWaits
+        await withCheckedContinuation { waiter in
+            waitForSync = (number, waiter)
+            Task {
+                await syncNow()
+                if waitForSync?.number == number { endWaitForSync() }
+            }
+        }
+    }
+
+    private func endWaitForSync() {
+        waitForSync?.waiter.resume()
+        waitForSync = nil
     }
 
     /// Transcribes what is queued, then looks for suggestions, one recording at a time.
     private func drain() async {
         let hold = backgroundWork?.hold()
         defer { hold?.end(success: true) }
+        var sent = false
         while true {
             if let id = queue.first {
                 if let recording = recording(id) {
@@ -1532,6 +1736,7 @@ public final class AppModel {
                     current = (id, task)
                     await task.value
                     current = nil
+                    sent = false
                 }
                 queue.removeAll { $0 == id }
             } else if let id = suggestionQueue.first {
@@ -1555,6 +1760,10 @@ public final class AppModel {
                 // Words added (or the model asked for) while it was searched: once more, next,
                 // since only the recording opened or just made asks for that (D40, D41).
                 if rerun.remove(id) != nil, recording(id) != nil { suggestionQueue.insert(id, at: 0) }
+            } else if handedOver != nil, !sent, syncStatus.isOn {
+                // iOS lets the app go on for as long as the last job lasts: also to send it.
+                sent = true
+                await sendUntilWoken()
             } else {
                 break
             }
@@ -1642,7 +1851,7 @@ public final class AppModel {
                 // Nothing to look for (words added midway and taken away again): no engines.
                 if !terms.isEmpty || withModel {
                     let engines = try await readyEngines()
-                    let audio = try RawAudioFile(url: store.analysisURL(for: id))
+                    let audio = try await analysisAudio(for: r)
                     if !terms.isEmpty {
                         let result = try await WordListSearches.find(
                             old, terms: terms, language: r.spokenLanguage, audio: audio, asr: engines.asr)
@@ -1657,7 +1866,8 @@ public final class AppModel {
                     }
                 }
                 guard transcripts[id] == old else { continue }
-                if new != old { replaceTranscript(id, with: new, undo: nil, action: "") }
+                if new != old { replaceTranscript(id, with: new, undo: nil, action: "", byPerson: false) }
+                if withModel { markSuggested(id) }
                 searched(id, snapshot: snapshot, found: found)
                 return
             } catch {
@@ -1757,6 +1967,7 @@ public final class AppModel {
         // The one before ends once this one keeps the app running.
         await job?.started()
         passHandedOver(to: job)
+        await endOpenStretch(of: id)
         do {
             let engines = try await readyEngines()
             let words = merged(for: self.recording(id) ?? recording)
@@ -1800,15 +2011,14 @@ public final class AppModel {
         liveSegments[id] = nil
     }
 
-    /// Puts in what an import, a recording or the store returned. The title, the context and the
-    /// recording's own words stay: a change may still be on its way to disk.
+    /// Puts in what an import, a recording or the store returned. What is the person's stays
+    /// (``Recording/keepPersonsChoices(of:)``): a change may still be on its way to disk.
     private func replace(_ r: Recording) {
         guard let i = recordings.firstIndex(where: { $0.id == r.id }) else { return }
         var r = r
-        r.title = recordings[i].title
-        r.contextId = recordings[i].contextId
-        r.words = recordings[i].words
+        r.keepPersonsChoices(of: recordings[i])
         recordings[i] = r
+        if r.state == .ready { syncSoon() }
     }
 
     static func describe(_ error: Error) -> String {
@@ -1860,7 +2070,8 @@ final class FilePlaybackCapture: AudioCapture, @unchecked Sendable {
                 for try await chunk in try inner.start() { continuation.yield(chunk) }
                 continuation.finish()
             } catch {
-                continuation.finish(throwing: error)
+                // Stopped while the file was still being decoded: not an error of the microphone.
+                continuation.finish(throwing: Task.isCancelled ? nil : error)
             }
         }
         lock.withLock { self.task = task }

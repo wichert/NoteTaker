@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>SyncTrialCloud</key>
+	<string>$(SYNC_TRIAL_CLOUD)</string>
+	<key>NSBonjourServices</key>
+	<array><string>_ntktrial._tcp</string></array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>The trial looks for your other device that is recording.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>The trial keeps the microphone on, as a recording does. Nothing is kept.</string>
+	<key>UIBackgroundModes</key>
+	<array><string>audio</string><string>remote-notification</string></array>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+</dict>
+</plist>

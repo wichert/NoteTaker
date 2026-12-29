@@ -11,19 +11,26 @@ public struct RecordingContext: Codable, Sendable, Hashable, Identifiable {
     public var terms: [WordListTerm]
     /// Word suggestions for the list that a person ignored (ADR 0010 section 5).
     public var dismissed: [String]
+    /// Whether it syncs with the person's other devices (ADR 0012); nil and false keep it here.
+    public var sync: Bool? = nil
+    /// Contexts of other devices that were merged into this one: their ids mean this one.
+    public var aliases: [UUID]? = nil
+    /// When a person last changed it.
+    public var editedAt: Date? = nil
 
     public init(
         id: UUID = UUID(), name: String, language: SpokenLanguage = .nl, terms: [WordListTerm] = [],
-        dismissed: [String] = []
+        dismissed: [String] = [], sync: Bool? = nil
     ) {
         self.id = id
         self.name = name
         self.language = language
         self.terms = terms
         self.dismissed = dismissed
+        self.sync = sync
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, language, terms, dismissed }
+    enum CodingKeys: String, CodingKey { case id, name, language, terms, dismissed, sync, aliases, editedAt }
 
     /// Everything but the id and the name may be missing (the format may grow).
     public init(from decoder: any Decoder) throws {
@@ -33,7 +40,13 @@ public struct RecordingContext: Codable, Sendable, Hashable, Identifiable {
         language = try c.decodeIfPresent(SpokenLanguage.self, forKey: .language) ?? .nl
         terms = try c.decodeIfPresent([WordListTerm].self, forKey: .terms) ?? []
         dismissed = try c.decodeIfPresent([String].self, forKey: .dismissed) ?? []
+        sync = try c.decodeIfPresent(Bool.self, forKey: .sync)
+        aliases = try c.decodeIfPresent([UUID].self, forKey: .aliases)
+        editedAt = try c.decodeIfPresent(Date.self, forKey: .editedAt)
     }
+
+    /// A person changed it now.
+    public mutating func edited(now: Date = .now) { editedAt = Date.edit(now, after: editedAt) }
 }
 
 /// Thrown by ``RecordingStore/contexts(defaultName:)`` when the contexts are known (migrated
@@ -122,16 +135,33 @@ extension RecordingStore {
         return contexts
     }
 
-    /// Saves the contexts, in their order (atomically).
-    public func saveContexts(_ contexts: [RecordingContext]) throws {
+    /// Saves the contexts, in their order (atomically). `deleted`: those a person deleted, which
+    /// is noted first for the next sync. `keptHere`: those among them that didn't sync, so other
+    /// devices keep theirs.
+    public func saveContexts(_ contexts: [RecordingContext], deleted: [UUID] = [], keptHere: Set<UUID> = []) throws {
+        for id in deleted { try syncFolder.noteDeleted(SyncRecordID(.context, id), isPrivate: keptHere.contains(id)) }
         try writeContexts(contexts, migratedFrom: nil)
     }
 
-    /// A recording's context: its own, else the first (no id, or one that is not a context).
+    /// A recording's own context, also when that was merged into another; nil when it isn't here.
+    /// What syncs and which words are used go by this one, never by the first (ADR 0012).
+    public nonisolated static func knownContext(
+        of recording: Recording, in contexts: [RecordingContext]
+    ) -> RecordingContext? {
+        recording.contextId.flatMap { context($0, in: contexts) }
+    }
+
+    /// The context with this id, or the one it was merged into.
+    public nonisolated static func context(_ id: UUID, in contexts: [RecordingContext]) -> RecordingContext? {
+        contexts.first { $0.id == id } ?? contexts.first { $0.aliases?.contains(id) == true }
+    }
+
+    /// Where a recording is shown: its own context, else the first (no id, or one that is not a
+    /// context).
     public nonisolated static func context(
         of recording: Recording, in contexts: [RecordingContext]
     ) -> RecordingContext {
-        contexts.first { $0.id == recording.contextId } ?? contexts[0]
+        knownContext(of: recording, in: contexts) ?? contexts[0]
     }
 
     private func decodeContexts(_ data: Data) -> ContextsFile? {

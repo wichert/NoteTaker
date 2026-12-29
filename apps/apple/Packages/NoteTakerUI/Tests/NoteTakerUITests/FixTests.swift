@@ -108,6 +108,8 @@ struct FixTests {
         let (model, id) = try await imported()
         // Before the first fix: the context.
         #expect(model.lastRemember == .context)
+        // The search after an import writes `applied` too: not while it is compared here.
+        try await waitUntil { model.suggestionQueue.isEmpty && model.suggesting == nil }
         let undo = undoManager()
         let before = await model.transcript(for: id)
         let applied = model.recording(id)?.applied

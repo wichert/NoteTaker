@@ -15,7 +15,7 @@ struct NoteTakerAppTests {
 
     @Test func recordsInTheBackground() {
         let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
-        #expect(modes == ["audio"])
+        #expect(modes == ["audio", "remote-notification"])
     }
 
     /// Without it the system refuses to run the finishing work in the background.
