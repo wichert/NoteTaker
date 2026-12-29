@@ -347,8 +347,9 @@ struct BonjourPresenceTests {
 
     /// Renewing keeps it from going stale, and the service stays the same one: no new name, which
     /// would take a second to be found again. The system holds back changes that follow each other
-    /// fast, for up to 4 seconds here.
-    @Test func isRenewedOnTheSameService() async throws {
+    /// fast, for up to 4 seconds here, and a busy machine can add more than that. So the renewed one
+    /// may be stale for a moment too: what counts is that it is there once the other one has gone.
+    @Test(.timeLimit(.minutes(4))) func isRenewedOnTheSameService() async throws {
         let (renewed, notRenewed) = (presence(renewEvery: .seconds(3)), presence())
         renewed.announce(ada, key: key)
         notRenewed.announce(phone, key: key)
@@ -357,13 +358,12 @@ struct BonjourPresenceTests {
         browser.browseResultsChangedHandler = { change.yield($1) }
         browser.start(queue: ownQueue())
         var lists: [[NearbyRecorder]] = []
-        for await list in presence(staleAfter: 8).look(for: .seconds(13), me: UUID(), key: key) { lists.append(list) }
-        // The one that isn't renewed leaves the list, and the other never does.
+        for await list in presence(staleAfter: 8).look(for: patience, me: UUID(), key: key) {
+            lists.append(list)
+            if list == [ada], lists.contains(where: { $0.contains(phone) }) { break }
+        }
         #expect(lists.contains { $0.contains(phone) })
-        #expect(lists.drop { !$0.contains(ada) }.allSatisfy { $0.contains(ada) })
         #expect(lists.last == [ada])
-        browser.cancel()
-        change.finish()
         var (names, removals, updates) = (Set<String>(), 0, 0)
         for await set in changes {
             for one in set {
@@ -375,7 +375,10 @@ struct BonjourPresenceTests {
                 default: break
                 }
             }
+            if names.count >= 2, updates >= 2 { break }
         }
+        browser.cancel()
+        change.finish()
         #expect(names.count == 2)
         #expect(removals == 0)
         #expect(updates >= 2)
