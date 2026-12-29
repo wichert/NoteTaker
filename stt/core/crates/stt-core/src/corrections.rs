@@ -12,7 +12,7 @@
 use crate::language::SpokenLanguage;
 use crate::text::build_sentences;
 use crate::vocabulary::{self, Fix, HypWord, Pieces, ScoreCandidate, SequenceScores, Term};
-use crate::{ScoreJob, Token, Transcript, Word, SAMPLE_RATE};
+use crate::{ScoreJob, Sentence, Token, Transcript, Word, SAMPLE_RATE};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -79,7 +79,8 @@ fn edited_words(old: &[Word], text: &str) -> Vec<Word> {
 impl Transcript {
     /// Replaces `count` words from word `first` with `text`, as a person's edit: the new words
     /// take the old ones' time and are marked edited. An empty `text` removes the words. The
-    /// sentences around the edit are rebuilt (keeping their speakers); the rest stay as they are.
+    /// sentences around the edit are rebuilt (keeping their speakers; the new words are the first
+    /// replaced word's speaker's); the rest stay as they are.
     /// Suggestions on the words it changes are resolved: forgotten, as the person has written
     /// them. Returns false (and changes nothing) for a range outside the transcript.
     pub fn edit_words(&mut self, first: usize, count: usize, text: &str) -> bool {
@@ -116,12 +117,14 @@ impl Transcript {
                     }
                 }
             }
-            let speakers: Vec<Option<u32>> = words.iter().map(|w| w.1).collect();
-            let mut rebuilt = build_sentences(words.into_iter().map(|w| w.0).collect());
-            let mut i = 0;
-            for sentence in &mut rebuilt {
-                sentence.speaker = speakers[i];
-                i += sentence.words.len();
+            // Per speaker, so a sentence never runs on into another speaker's words.
+            let mut rebuilt = Vec::new();
+            for run in words.chunk_by(|a, b| a.1 == b.1) {
+                let sentences = build_sentences(run.iter().map(|w| w.0.clone()).collect());
+                rebuilt.extend(sentences.into_iter().map(|s| Sentence {
+                    speaker: run[0].1,
+                    ..s
+                }));
             }
             self.segments[g].sentences.splice(lo..=hi, rebuilt);
         }
@@ -603,6 +606,26 @@ mod tests {
         assert!(t.edit_words(1, 1, "ja. Dat"));
         assert_eq!(texts(&t), ["ja ja.", "Dat klopt wel"]);
         assert!(t.segments[0].sentences.iter().all(|s| s.speaker == Some(1)));
+    }
+
+    #[test]
+    fn an_edit_over_a_change_of_speaker_leaves_the_other_words_their_speaker() {
+        let mut t = transcript(&["de ja."]);
+        let mut other = sentence("x ja.", 3.0, 3.5);
+        other.speaker = Some(3);
+        t.segments[0].sentences.push(other);
+        t.refresh_speakers();
+        let last = t.words()[3].clone();
+        // The new words are the first speaker's; the last "ja." stays the other's.
+        assert!(t.edit_words(0, 3, "A13 A3 A11"));
+        let got: Vec<(Option<u32>, &str)> = t.segments[0]
+            .sentences
+            .iter()
+            .map(|s| (s.speaker, s.text.as_str()))
+            .collect();
+        assert_eq!(got, [(Some(1), "A13 A3 A11"), (Some(3), "ja.")]);
+        assert_eq!(t.words()[3], last);
+        assert_eq!(t.speakers.iter().map(|s| s.id).collect::<Vec<_>>(), [1, 3]);
     }
 
     #[test]

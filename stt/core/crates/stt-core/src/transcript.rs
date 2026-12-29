@@ -273,6 +273,10 @@ impl Transcript {
         // Back to front, so the places of the sentences still to do stay the same.
         for g in (from.0..=to.0).rev() {
             let sentences = &mut self.segments[g].sentences;
+            // All its words were removed. (The first and last segment have a selected word.)
+            if sentences.is_empty() {
+                continue;
+            }
             let lo = if g == from.0 { from.1 } else { 0 };
             let hi = if g == to.0 { to.1 } else { sentences.len() - 1 };
             for s in (lo..=hi).rev() {
@@ -665,6 +669,41 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(t.speakers.len(), 2);
+    }
+
+    #[test]
+    fn giving_words_across_a_segment_without_words() {
+        let mut t = sample();
+        for (seg, (text, who)) in
+            t.segments
+                .iter_mut()
+                .zip([("Dat is goed.", 1), ("Ja.", 1), ("Dat doe ik.", 2)])
+        {
+            seg.sentences = vec![sentence(text, seg.start, seg.end)];
+            seg.sentences[0].speaker = Some(who);
+        }
+        t.refresh_speakers();
+        // "Ja." is removed, which leaves its segment empty.
+        assert!(t.edit_words(3, 1, ""));
+        assert!(t.segments[1].sentences.is_empty());
+        // "goed." and "Dat", on either side of it.
+        assert!(t.give_words(2, 2, Some(2)));
+        let got: Vec<Vec<(Option<u32>, &str)>> = t
+            .segments
+            .iter()
+            .map(|g| {
+                let sentences = g.sentences.iter();
+                sentences.map(|s| (s.speaker, s.text.as_str())).collect()
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                vec![(Some(1), "Dat is"), (Some(2), "goed.")],
+                vec![],
+                vec![(Some(2), "Dat doe ik.")],
+            ]
+        );
     }
 
     #[test]
