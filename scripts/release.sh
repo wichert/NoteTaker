@@ -122,10 +122,7 @@ step "ZIP and DMG"
 ZIP="$OUT/NoteTaker-$VERSION.zip"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
 DMG="$OUT/NoteTaker-$VERSION.dmg"
-STAGE="$OUT/dmg"
-mkdir -p "$STAGE" && ditto "$APP" "$STAGE/$APP_NAME.app" && ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname "Notulist $VERSION" -srcfolder "$STAGE" -fs APFS -format ULFO -ov "$DMG" -quiet
-rm -rf "$STAGE"
+"$ROOT/scripts/build-dmg.sh" "$APP" "$DMG"
 if [ "$UNSIGNED" = 1 ]; then
   step "Done, without the certificate (--unsigned): $DMG and $ZIP, not signed and not for others"
   exit 0
