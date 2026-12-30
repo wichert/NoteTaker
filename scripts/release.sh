@@ -1,10 +1,11 @@
 #!/bin/sh
 # Builds a release of the macOS app: archive, export (Developer ID), checks, notarization, DMG and
-# ZIP, Gatekeeper checks. Output: build/release/<version>/. Uploads nothing (scripts/publish.sh).
+# ZIP, Gatekeeper checks. Output: build/release/<version>/. Uploads nothing: the release workflow
+# does (.github/workflows/release.yml).
 #
 #   scripts/release.sh            a full, signed and notarized release
-#   scripts/release.sh --unsigned everything up to signing (ad-hoc signed): builds and checks
-#                                 what can be checked without the Developer ID certificate
+#   scripts/release.sh --unsigned the same without the certificate: ad-hoc signed, not notarized, in
+#                                 build/release/<version>-unsigned/. Checks what can be checked
 #
 # For CI, with --unsigned only: CORE_BUILT=1 uses the Rust core that is already built, and
 # COMPILATION_CACHE=FOLDER takes compiled files from Xcode's compilation cache in FOLDER. A signed
@@ -13,7 +14,8 @@
 # One-time setup (docs/release.md): a "Developer ID Application" certificate for team
 # RW4C3Y8FJF in the login keychain, the provisioning profile "Notulist Developer ID" (iCloud,
 # ADR 0012), and notarization credentials stored under the profile name in $NOTARY_PROFILE
-# (default "notetaker") with `xcrun notarytool store-credentials`.
+# (default "notetaker") with `xcrun notarytool store-credentials`. The release workflow has them in
+# a keychain of its own: NOTARY_KEYCHAIN is its path.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TEAM=RW4C3Y8FJF
@@ -32,15 +34,30 @@ cd "$ROOT"
 if [ "$UNSIGNED" = 0 ] && [ -n "$(git status --porcelain)" ]; then
   fail "the working tree has changes; commit or stash them first (a release is built from a commit)"
 fi
+# The build number is the commit count, so a checkout needs its whole history (CI's is one commit).
+if [ "$UNSIGNED" = 0 ] && [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+  fail "this checkout doesn't have the whole history, so the build number would be too low (git fetch --unshallow)"
+fi
 BUILD="$(git rev-list --count HEAD)"
-VERSION="$(sed -n 's/.*MARKETING_VERSION = \(.*\);/\1/p' "$PROJECT/project.pbxproj" | sort -u)"
-[ "$(printf '%s\n' "$VERSION" | wc -l | tr -d ' ')" = 1 ] || fail "MARKETING_VERSION differs between configurations: $VERSION"
+VERSION="$(sed -n 's/^MARKETING_VERSION = \([0-9][0-9.]*\).*/\1/p' "$ROOT/apps/apple/Config/Version.xcconfig")"
+[ -n "$VERSION" ] || fail "no MARKETING_VERSION in apps/apple/Config/Version.xcconfig"
 OUT="$ROOT/build/release/$VERSION"
 [ "$UNSIGNED" = 1 ] && OUT="$ROOT/build/release/$VERSION-unsigned"
 rm -rf "$OUT" && mkdir -p "$OUT"
 step "Note Taker $VERSION (build $BUILD) from $(git rev-parse --short HEAD) → $OUT"
 
 IDENTITY="Developer ID Application"
+notary() { # subcommand and arguments, with the stored credentials
+  xcrun notarytool "$@" --keychain-profile "$PROFILE_NAME" ${NOTARY_KEYCHAIN:+--keychain "$NOTARY_KEYCHAIN"}
+}
+notarize() { # file, name for the results, what it is
+  notary submit "$1" --wait --timeout 45m --output-format json > "$OUT/notarize-$2.json" || true
+  grep -q '"status" *: *"Accepted"' "$OUT/notarize-$2.json" && return
+  cat "$OUT/notarize-$2.json" >&2
+  id="$(sed -n 's/.*"id" *: *"\([^"]*\)".*/\1/p' "$OUT/notarize-$2.json" | head -1)"
+  [ -z "$id" ] || { notary log "$id" "$OUT/notarize-$2-log.json" && cat "$OUT/notarize-$2-log.json" >&2; } || true
+  fail "notarization of $3 was not accepted (above, and in $OUT/notarize-$2*.json)"
+}
 if [ "$UNSIGNED" = 0 ]; then
   security find-identity -v -p codesigning | grep -q "Developer ID Application: .*($TEAM)" ||
     fail "no \"Developer ID Application\" certificate for team $TEAM in the keychain.
@@ -48,7 +65,7 @@ if [ "$UNSIGNED" = 0 ]; then
   (docs/release.md), or run with --unsigned to build and check everything up to signing."
   profile="$("$ROOT/scripts/mac-profile.py" 2>&1)" || fail "$profile"
   echo "provisioning profile $profile"
-  xcrun notarytool history --keychain-profile "$PROFILE_NAME" >/dev/null 2>&1 ||
+  notary history >/dev/null 2>&1 ||
     fail "no notarization credentials under the profile \"$PROFILE_NAME\".
   Store them once with: xcrun notarytool store-credentials $PROFILE_NAME (docs/release.md)."
 fi
@@ -91,24 +108,14 @@ APP="$OUT/export/$APP_NAME.app"
 step "Checks"
 "$ROOT/scripts/check-release.sh" "$APP" $([ "$UNSIGNED" = 1 ] && echo --unsigned)
 
-if [ "$UNSIGNED" = 1 ]; then
-  ditto -c -k --keepParent "$APP" "$OUT/NoteTaker-$VERSION-unsigned.zip"
-  step "Stopped before signing (--unsigned). Built and checked: $APP"
-  exit 0
-fi
-
 # 4. Notarize the app, then staple the ticket to it.
-step "Notarize the app"
-ditto -c -k --keepParent "$APP" "$OUT/notarize.zip"
-xcrun notarytool submit "$OUT/notarize.zip" --keychain-profile "$PROFILE_NAME" --wait \
-  --output-format json > "$OUT/notarize-app.json" || true
-grep -q '"status" *: *"Accepted"' "$OUT/notarize-app.json" || {
-  id="$(sed -n 's/.*"id" *: *"\([^"]*\)".*/\1/p' "$OUT/notarize-app.json" | head -1)"
-  [ -n "$id" ] && xcrun notarytool log "$id" --keychain-profile "$PROFILE_NAME" "$OUT/notarize-app-log.json" || true
-  fail "notarization of the app was not accepted: see $OUT/notarize-app.json and notarize-app-log.json"
-}
-rm "$OUT/notarize.zip"
-xcrun stapler staple "$APP"
+if [ "$UNSIGNED" = 0 ]; then
+  step "Notarize the app"
+  ditto -c -k --keepParent "$APP" "$OUT/notarize.zip"
+  notarize "$OUT/notarize.zip" app "the app"
+  rm "$OUT/notarize.zip"
+  xcrun stapler staple "$APP"
+fi
 
 # 5. Packages: a ZIP for updates (Sparkle) and a DMG for the first install.
 step "ZIP and DMG"
@@ -119,10 +126,12 @@ STAGE="$OUT/dmg"
 mkdir -p "$STAGE" && ditto "$APP" "$STAGE/$APP_NAME.app" && ln -s /Applications "$STAGE/Applications"
 hdiutil create -volname "Notulist $VERSION" -srcfolder "$STAGE" -fs APFS -format ULFO -ov "$DMG" -quiet
 rm -rf "$STAGE"
+if [ "$UNSIGNED" = 1 ]; then
+  step "Done, without the certificate (--unsigned): $DMG and $ZIP, not signed and not for others"
+  exit 0
+fi
 codesign --sign "$IDENTITY" --timestamp "$DMG"
-xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE_NAME" --wait \
-  --output-format json > "$OUT/notarize-dmg.json" || true
-grep -q '"status" *: *"Accepted"' "$OUT/notarize-dmg.json" || fail "notarization of the DMG was not accepted: see $OUT/notarize-dmg.json"
+notarize "$DMG" dmg "the DMG"
 xcrun stapler staple "$DMG"
 
 # 6. Gatekeeper, as a downloaded copy would be judged.
@@ -137,5 +146,4 @@ xattr -w com.apple.quarantine "0081;$(printf '%x' "$(date +%s)");Safari;" "$TRY/
 spctl --assess --type execute --verbose=2 "$TRY/$APP_NAME.app"
 rm -rf "$TRY"
 
-shasum -a 256 "$ZIP" "$DMG" > "$OUT/SHA256SUMS"
-step "Done: $DMG and $ZIP (build $BUILD). Next: make appcast, then scripts/publish.sh $VERSION"
+step "Done: $DMG and $ZIP (build $BUILD)"

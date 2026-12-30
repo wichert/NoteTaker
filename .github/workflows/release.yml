@@ -1,0 +1,137 @@
+name: Release
+
+# How this works, its secrets and settings: docs/release.md. Runs for main only, never for a pull
+# request; what it does is rehearsed there without secrets (ci.yml, scripts/rehearse-appcast.sh).
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  release-please:
+    name: Update release pull request
+    runs-on: ubuntu-latest
+    # Has the token, and only allows the main branch to use it.
+    environment:
+      name: release
+      deployment: false
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+      sha: ${{ steps.release.outputs.sha }}
+    steps:
+      - uses: googleapis/release-please-action@v5.0.4
+        id: release
+        with:
+          # With GITHUB_TOKEN, the checks on the release pull request would wait for approval.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+
+  # Nothing is signed that didn't pass every test. CI runs them for this commit too.
+  tests:
+    name: Wait for CI
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: write # the title of the draft
+    env:
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # Published releases are immutable, so files can only be added while this is a draft.
+      - name: Mark the draft as not ready
+        run: |
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          gh release edit "$TAG" --title "$TAG (not ready)"
+      - name: Wait for CI
+        env:
+          SHA: ${{ needs.release-please.outputs.sha }}
+        run: |
+          while true; do
+            read -r status conclusion url <<< "$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?event=push&head_sha=$SHA" \
+              --jq '.workflow_runs[0] | "\(.status) \(.conclusion) \(.html_url)"')"
+            echo "$status $conclusion $url"
+            [ "$status" != completed ] || break
+            sleep 30
+          done
+          [ "$conclusion" = success ] || { echo "::error::CI did not pass for $SHA: $url"; exit 1; }
+
+  mac:
+    name: Build the Mac app
+    needs: [release-please, tests]
+    runs-on: xcode-27
+    timeout-minutes: 120
+    # Has the signing secrets, and only allows the main branch to use them.
+    environment: release
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # The commit that passed CI; a tag could have been moved. The build number is the commit count, so
+      # the whole history. No caches: what is signed is built here, from this commit.
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Import the signing certificate, the profile and the notarization key
+        env:
+          P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          MAC_PROFILE: ${{ secrets.MAC_PROFILE }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(openssl rand -hex 32)"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          rm "$RUNNER_TEMP/certificate.p12"
+
+          printf '%s' "$MAC_PROFILE" | base64 --decode > "$RUNNER_TEMP/mac.provisionprofile"
+          scripts/mac-profile.py --install "$RUNNER_TEMP/mac.provisionprofile"
+
+          printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+          xcrun notarytool store-credentials notetaker --key "$RUNNER_TEMP/notary.p8" \
+            --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --keychain "$keychain"
+          rm "$RUNNER_TEMP/notary.p8"
+
+      - name: Build, sign and notarize
+        run: NOTARY_KEYCHAIN="$RUNNER_TEMP/signing.keychain-db" scripts/release.sh
+
+      # Installed copies get this from the newest published release, so they do not see the update while this is a draft.
+      - name: Make the update feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          gh release view "$TAG" --json body --jq .body > "$RUNNER_TEMP/notes.md"
+          scripts/appcast.sh "build/release/${TAG#v}" < "$RUNNER_TEMP/notes.md"
+
+      - name: Add the files to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          cd "build/release/${TAG#v}"
+          gh release upload "$TAG" "NoteTaker-${TAG#v}.dmg" "NoteTaker-${TAG#v}.zip" appcast.xml --clobber
+          gh release edit "$TAG" --title "$TAG"
+
+      - name: Remove the signing keys
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary.p8"

@@ -1,5 +1,5 @@
 # Common tasks. Prerequisites: Rust (rustup), Xcode 27, Python 3 for eval scripts.
-.PHONY: apple-core test test-core test-apple test-apple-ios app-test ios-test apple-core-fresh app-debug app-run app-run-icloud cloud-check ios-debug ios-run ios-device ios-device-check ios-device-run release release-unsigned sparkle-tools appcast publish ios-release ios-release-unsigned ios-upload
+.PHONY: apple-core test test-core test-apple test-apple-ios app-test ios-test apple-core-fresh app-debug app-run app-run-icloud cloud-check ios-debug ios-run ios-device ios-device-check ios-device-run release release-unsigned rehearse-appcast sparkle-tools ios-release ios-release-unsigned ios-upload
 
 DEBUG_APP := build/DerivedData/Build/Products/Debug/Note Taker.app
 # The iOS app has a build folder of its own, apart from the Mac app's.
@@ -103,21 +103,18 @@ ios-device-run: ios-device ## The same, then launch it on the device
 	  IOS_DEVICE="$$dev" ./eval/ios/idle.sh && \
 	  xcrun devicectl device process launch --device "$$dev" --terminate-existing biz.simplon.notetaker
 
-# Releases (docs/release.md, ADR 0008)
-release:               ## Signed, notarized DMG and ZIP in build/release/<version>/
+# Releases (docs/release.md, ADR 0008): .github/workflows/release.yml makes them. These try it here.
+release:               ## Signed, notarized DMG and ZIP in build/release/<version>/; uploads nothing
 	./scripts/release.sh
 
-release-unsigned:      ## Everything up to signing (no certificate needed)
+release-unsigned:      ## The same without a certificate, not notarized
 	./scripts/release.sh --unsigned
+
+rehearse-appcast: release-unsigned ## Try the update feed on that, with a throwaway key
+	./scripts/rehearse-appcast.sh
 
 sparkle-tools:         ## Print the folder with Sparkle's generate_keys and generate_appcast
 	@./scripts/sparkle-tools.sh
-
-appcast:               ## Add build/release/$(VERSION) to the update feed: make appcast VERSION=0.1.0
-	./scripts/appcast.sh $(VERSION)
-
-publish:               ## Upload a release to the public releases repository (asks first)
-	./scripts/publish.sh $(VERSION)
 
 # The iPhone and iPad app for TestFlight (docs/release.md, ADR 0011)
 ios-release:           ## Signed IPA in build/release-ios/<version>/; uploads nothing

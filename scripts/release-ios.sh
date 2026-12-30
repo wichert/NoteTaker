@@ -50,9 +50,13 @@ if [ "$UPLOAD" = 1 ] && ! git merge-base --is-ancestor HEAD origin/main; then
   fail "upload from main only: this commit is not on origin/main. The build number is the commit count, and
   a number from a branch would block the uploads from main after it (docs/release.md)"
 fi
+# The build number is the commit count, so a checkout needs its whole history (CI's is one commit).
+if [ "$UNSIGNED" = 0 ] && [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+  fail "this checkout doesn't have the whole history, so the build number would be too low (git fetch --unshallow)"
+fi
 BUILD="$(git rev-list --count HEAD)"
-VERSION="$(sed -n 's/.*MARKETING_VERSION = \(.*\);/\1/p' "$PROJECT/project.pbxproj" | sort -u)"
-[ "$(printf '%s\n' "$VERSION" | wc -l | tr -d ' ')" = 1 ] || fail "MARKETING_VERSION differs between configurations: $VERSION"
+VERSION="$(sed -n 's/^MARKETING_VERSION = \([0-9][0-9.]*\).*/\1/p' "$ROOT/apps/apple/Config/Version.xcconfig")"
+[ -n "$VERSION" ] || fail "no MARKETING_VERSION in apps/apple/Config/Version.xcconfig"
 
 KEY=""
 if [ "$UNSIGNED" = 0 ] && [ -n "${ASC_KEY_ID:-}" ]; then
