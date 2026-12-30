@@ -1,3 +1,3 @@
 // The version of the Mac, iPhone and iPad apps. release-please raises it in the release pull request
 // (docs/release.md). The build number is the commit count, set by the release scripts.
-MARKETING_VERSION = 0.1.0 // x-release-please-version
+MARKETING_VERSION = 0.2.0 // x-release-please-version

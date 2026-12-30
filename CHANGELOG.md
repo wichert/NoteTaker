@@ -3,6 +3,13 @@
 This project uses [Semantic Versioning](https://semver.org/). New versions are added by
 [release-please](https://github.com/googleapis/release-please), from the titles of merged pull requests.
 
+## [0.2.0](https://github.com/wichert/NoteTaker/compare/v0.1.0...v0.2.0) (2026-12-30)
+
+
+### Features
+
+* Give the DMG window a background and a fitting size ([#51](https://github.com/wichert/NoteTaker/issues/51)) ([abdf92e](https://github.com/wichert/NoteTaker/commit/abdf92e58e55af90568c5421c49096585587a649))
+
 ## 0.1.0 (2026-12-30)
 
 
