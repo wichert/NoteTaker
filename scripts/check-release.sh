@@ -87,7 +87,11 @@ if [ "$nested_failed" = 1 ]; then problems=$((problems + 1)); else ok "nested co
 [ -n "$(plist NSLocalNetworkUsageDescription)" ] && plist NSBonjourServices | grep -qwF _notulist-rec._tcp && ok "nearby devices prompt" || bad "no NSLocalNetworkUsageDescription, or no _notulist-rec._tcp in NSBonjourServices"
 if [ -d "$APP/Contents/Frameworks/Sparkle.framework" ]; then
   feed="$(plist SUFeedURL)"; key="$(plist SUPublicEDKey)"
-  case "$feed" in https://*) ok "update feed $feed" ;; *) bad "SUFeedURL is not https: '$feed'" ;; esac
+  [ "$feed" = https://github.com/wichert/NoteTaker/releases/latest/download/appcast.xml ] && ok "update feed $feed" ||
+    bad "SUFeedURL is '$feed': installed copies would look for updates there"
+  # Sparkle doesn't start with the first and without the second.
+  [ "$(plist SURequireSignedFeed)" = true ] && [ "$(plist SUVerifyUpdateBeforeExtraction)" = true ] && ok "only signed feeds" ||
+    bad "SURequireSignedFeed and SUVerifyUpdateBeforeExtraction are not both true"
   if [ -n "$key" ]; then ok "update signing key"
   elif [ "$UNSIGNED" = 1 ]; then echo "  note no SUPublicEDKey yet: this build never looks for updates"
   else bad "no SUPublicEDKey (run generate_keys, docs/release.md)"; fi

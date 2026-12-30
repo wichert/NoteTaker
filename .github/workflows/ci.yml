@@ -5,8 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# A new push to a pull request replaces its run. On main every commit's run goes on: a release waits
+# for the one of its commit (release.yml).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -85,6 +87,8 @@ jobs:
       - run: ./scripts/release.sh --unsigned
         env:
           CORE_BUILT: "1"
+      - name: Rehearse the update feed
+        run: ./scripts/rehearse-appcast.sh
 
   # The iPhone and iPad app for devices, as for TestFlight, without signing, and its checks.
   ios-release:

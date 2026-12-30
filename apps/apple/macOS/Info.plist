@@ -25,13 +25,17 @@
 	<!-- Calendar (ADR 0010): read the meeting happening now, only when turned on in Settings. Translated in InfoPlist.xcstrings. -->
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Note Taker reads the title, description and attendees of the meeting happening now, so their names are written right. Only when you turn this on in Settings.</string>
-	<!-- Updates (ADR 0008): the appcast in the public releases repository, and the public half of
+	<!-- Updates (ADR 0008): the appcast of the newest published release, and the public half of
 	     the update signing key (Sparkle's generate_keys, docs/release.md). Without a key the app
-	     never looks for updates. -->
+	     never looks for updates. The feed has to be signed with that key too. -->
 	<key>SUFeedURL</key>
-	<string>https://github.com/wichert/NoteTaker-releases/releases/latest/download/appcast.xml</string>
+	<string>https://github.com/wichert/NoteTaker/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
-    <string>nNpuV9Kkhm7cWppQ0Yc1egInO3O5NYrfEbHIum4CQro=</string>
+	<string>nNpuV9Kkhm7cWppQ0Yc1egInO3O5NYrfEbHIum4CQro=</string>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 	<!-- Sync (ADR 0012): whether another of the person's devices records nearby. Asked when sync is
 	     turned on. Translated in InfoPlist.xcstrings. -->
 	<key>NSLocalNetworkUsageDescription</key>

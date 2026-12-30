@@ -1,28 +1,44 @@
 #!/bin/sh
-# Adds a built release to the appcast that tells installed copies about updates (Sparkle).
-#   scripts/appcast.sh VERSION
-# Reads build/release/VERSION/NoteTaker-VERSION.zip and apps/apple/release/notes/VERSION.md,
-# signs the zip with the update signing key in the login keychain (Sparkle's generate_keys), and
-# updates apps/apple/release/appcast.xml: the checked-in record of every published version. The
-# copy that installed apps read is uploaded with each release (scripts/publish.sh).
+# Makes the update feed for a built release (scripts/release.sh): appcast.xml, next to its ZIP. Installed
+# copies read the one of the newest published release (SUFeedURL in macOS/Info.plist).
+#
+#   scripts/appcast.sh FOLDER < release-notes.md     for example build/release/0.1.0
+#
+# The ZIP, the feed and the notes in it are signed with the update key: SPARKLE_PRIVATE_KEY if it is
+# set (the release workflow), otherwise the one in the login keychain (Sparkle's generate_keys).
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${1:?usage: scripts/appcast.sh VERSION}"
-REPO="${RELEASES_REPO:-wichert/NoteTaker-releases}"
+fail() { echo "appcast: $*" >&2; exit 1; }
+OUT="${1:?usage: scripts/appcast.sh FOLDER < release-notes.md}"
+[ -d "$OUT" ] || fail "no folder $OUT; run make release first"
+OUT="$(cd "$OUT" && pwd)"
+set -- "$OUT"/NoteTaker-*.zip
+[ $# = 1 ] && [ -f "$1" ] || fail "not one NoteTaker-<version>.zip in $OUT"
+ZIP="$1"
+VERSION="$(basename "$ZIP" .zip)"; VERSION="${VERSION#NoteTaker-}"
 BIN="$("$ROOT/scripts/sparkle-tools.sh")"
-ZIP="$ROOT/build/release/$VERSION/NoteTaker-$VERSION.zip"
-NOTES="$ROOT/apps/apple/release/notes/$VERSION.md"
-APPCAST="$ROOT/apps/apple/release/appcast.xml"
-[ -f "$ZIP" ] || { echo "appcast: no $ZIP; run make release first" >&2; exit 1; }
-[ -f "$NOTES" ] || { echo "appcast: no release notes in $NOTES (Dutch, then English)" >&2; exit 1; }
 
-STAGE="$ROOT/build/appcast-$VERSION"
-rm -rf "$STAGE" && mkdir -p "$STAGE"
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/appcast.XXXXXX")"
+trap 'rm -rf "$STAGE"' EXIT
+rm -f "$OUT/appcast.xml"
 cp "$ZIP" "$STAGE/"
-cp "$NOTES" "$STAGE/NoteTaker-$VERSION.md"
-[ -f "$APPCAST" ] && cp "$APPCAST" "$STAGE/appcast.xml"
-"$BIN/generate_appcast" --download-url-prefix "https://github.com/$REPO/releases/download/v$VERSION/" \
-  --embed-release-notes --maximum-deltas 0 -o "$STAGE/appcast.xml" "$STAGE"
-cp "$STAGE/appcast.xml" "$APPCAST"
-cp "$APPCAST" "$ROOT/build/release/$VERSION/appcast.xml"
-echo "appcast: $APPCAST now lists $VERSION (copy in build/release/$VERSION/)"
+cat > "$STAGE/NoteTaker-$VERSION.md"
+grep -q '[^[:space:]]' "$STAGE/NoteTaker-$VERSION.md" || fail "no release notes on standard input"
+
+set -- --download-url-prefix "https://github.com/wichert/NoteTaker/releases/download/v$VERSION/" \
+  --link https://github.com/wichert/NoteTaker --embed-release-notes --maximum-deltas 0 \
+  -o "$STAGE/appcast.xml" "$STAGE"
+if [ -n "${SPARKLE_PRIVATE_KEY:-}" ]; then
+  printf '%s\n' "$SPARKLE_PRIVATE_KEY" | "$BIN/generate_appcast" --ed-key-file - "$@"
+else
+  "$BIN/generate_appcast" "$@"
+fi
+
+# With a key that doesn't belong to the app's SUPublicEDKey, generate_appcast only warns.
+grep -q "<sparkle:shortVersionString>$VERSION<" "$STAGE/appcast.xml" || fail "the feed does not list $VERSION"
+grep -q 'sparkle:edSignature=' "$STAGE/appcast.xml" ||
+  fail "the update is not signed. Does the private key belong to SUPublicEDKey in apps/apple/macOS/Info.plist?"
+grep -q 'sparkle-signatures' "$STAGE/appcast.xml" ||
+  fail "the feed itself is not signed (SURequireSignedFeed in apps/apple/macOS/Info.plist)"
+mv "$STAGE/appcast.xml" "$OUT/appcast.xml"
+echo "appcast: $OUT/appcast.xml"

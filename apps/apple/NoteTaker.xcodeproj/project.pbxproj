@@ -94,6 +94,7 @@
 		1A0500000000000000000025 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		1A0500000000000000000026 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
 		1A0500000000000000000027 /* NoteTaker-iOSActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "NoteTaker-iOSActivity.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
+		1A0500000000000000000040 /* Version.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Version.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -155,6 +156,7 @@
 		7E127891D9219DD2D4E13F3B = {
 			isa = PBXGroup;
 			children = (
+				1A0500000000000000000041 /* Config */,
 				A0A1DD24C745E9F03221019E /* macOS */,
 				98A45520C60AF05482765C3D /* macOSTests */,
 				1A0500000000000000000008 /* iOS */,
@@ -226,6 +228,14 @@
 				1A0500000000000000000024 /* RecordingActivityBundle.swift */,
 			);
 			path = iOSActivity;
+			sourceTree = "<group>";
+		};
+		1A0500000000000000000041 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				1A0500000000000000000040 /* Version.xcconfig */,
+			);
+			path = Config;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -519,6 +529,7 @@
 		};
 		6CFB3BA3ED650C48EDA872D2 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1A0500000000000000000040 /* Version.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -572,7 +583,6 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -652,6 +662,7 @@
 		};
 		F8619035DBD114C44EFB1BDE /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1A0500000000000000000040 /* Version.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -699,7 +710,6 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
