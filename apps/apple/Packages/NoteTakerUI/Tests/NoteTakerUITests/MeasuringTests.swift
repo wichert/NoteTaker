@@ -28,11 +28,11 @@ struct MeasuringTests {
         return url
     }
 
-    /// The report the run writes, once it is there. Up to four minutes: in CI every test runs at
-    /// once, and half a second of work can take a minute.
+    /// The report the run writes, once it is there. A long wait: in CI every test runs at once,
+    /// and half a second of work can take a minute.
     func report() async throws -> [String: Any] {
         let folder = documents.appendingPathComponent("measure")
-        for _ in 0..<4_800 {
+        for _ in 0..<10_000 {
             if let name = try? FileManager.default.contentsOfDirectory(atPath: folder.path).first(where: { $0.hasSuffix(".json") }) {
                 let data = try Data(contentsOf: folder.appendingPathComponent(name))
                 return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -106,7 +106,7 @@ struct MeasuringTests {
         #expect(MeasureOptions.resolve("/tmp/x.wav", in: documents).path == "/tmp/x.wav")
     }
 
-    @Test(.timeLimit(.minutes(5)))
+    @Test(.timeLimit(.minutes(10)))
     func aRunWithoutTheModelsReportsThatAndStops() async throws {
         _ = try wav("talk.wav", seconds: 2)
         let models = ModelProvider(isDownloaded: { false }, load: { _ in throw CancellationError() })
@@ -163,7 +163,7 @@ struct MeasuringTests {
 
     /// A full disk: the import fails, and that can't be saved either, so the recording stays
     /// "importing". The run still ends with a report.
-    @Test(.timeLimit(.minutes(5)))
+    @Test(.timeLimit(.minutes(10)))
     func anImportWhoseFailureCannotBeSavedIsReported() async throws {
         _ = try wav("talk.wav", seconds: 8)
         let recordings = RecordingStore(baseDirectory: library).root
@@ -217,7 +217,7 @@ struct MeasuringTests {
         #expect(unattended.keepsScreenOn)
         await unattended.start()
         _ = try await report()
-        for _ in 0..<200 where unattended.keepsScreenOn { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<3_000 where unattended.keepsScreenOn { try await Task.sleep(for: .milliseconds(10)) }
         #expect(!unattended.keepsScreenOn)
     }
 
@@ -276,6 +276,7 @@ struct MeasuringTests {
         let model = AppModel(
             store: RecordingStore(baseDirectory: library), models: .fake, input: .playing(url, speed: 20))
         model.measure(options(.live, audio: "talk.wav"), computeUnits: [:], documents: documents)
+        model.measuringRun?.stallSeconds = 3_600 // a busy machine can stand still for a while
         await model.start()
         let report = try await report()
         #expect(report["error"] == nil)
@@ -296,7 +297,7 @@ struct MeasuringTests {
 
     /// `-FinishInterrupted YES` (the kill runs): a recording left by a crash is finished at
     /// launch, as "Afronden" does, with nothing measured unless asked for.
-    @Test(.timeLimit(.minutes(5)))
+    @Test(.timeLimit(.minutes(10)))
     func finishInterruptedFinishesARecordingLeftByACrashAtLaunch() async throws {
         let store = RecordingStore(baseDirectory: library)
         let recording = try await store.addRecording(title: "Onderbroken")
@@ -310,7 +311,7 @@ struct MeasuringTests {
         model.measure(options, computeUnits: [:], documents: documents)
         #expect(model.probe == nil && model.measuringRun == nil)
         await model.start()
-        for _ in 0..<4_800 where model.recording(recording.id)?.state != .ready {
+        for _ in 0..<10_000 where model.recording(recording.id)?.state != .ready {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(model.recording(recording.id)?.state == .ready)
@@ -323,7 +324,8 @@ struct MeasuringTests {
         let id = UUID()
         probe.begin(id, kind: .importing)
         probe.note("background")
-        for _ in 0..<200 where (probe.track(id)?.samples.filter { $0.event == "tick" }.count ?? 0) < 3 {
+        // Far more than three ticks take: a busy machine can hold one up for seconds.
+        for _ in 0..<3_000 where (probe.track(id)?.samples.filter { $0.event == "tick" }.count ?? 0) < 3 {
             try await Task.sleep(for: .milliseconds(10))
         }
         probe.end(id, "ready")

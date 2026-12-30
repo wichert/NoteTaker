@@ -11,20 +11,25 @@ private let log = Logger(subsystem: "biz.simplon.notetaker", category: "presence
 /// random for each recording, so a device can't be followed by it.
 public final class BonjourPresence: RecorderPresence {
     /// Time for the person to read the system's question and answer it.
-    private static let permissionTime: Duration = .seconds(20)
+    private let permissionTime: Duration
 
     private let service: String
     private let staleAfter: TimeInterval
+    private let now: @Sendable () -> Date
     private let announcer: Announcer
     private let queue = DispatchSerialQueue(label: "biz.simplon.notetaker.presence.look")
 
-    /// `service` has to be in the app's `NSBonjourServices` too.
+    /// `service` has to be in the app's `NSBonjourServices` too. `now` is the clock for when an
+    /// announcement was renewed, and whether one is stale.
     public init(
-        service: String = "_notulist-rec._tcp", renewEvery: Duration = .seconds(60), staleAfter: TimeInterval = 180
+        service: String = "_notulist-rec._tcp", renewEvery: Duration = .seconds(60), staleAfter: TimeInterval = 180,
+        permissionTime: Duration = .seconds(20), now: @escaping @Sendable () -> Date = { .now }
     ) {
         self.service = service
+        self.permissionTime = permissionTime
         self.staleAfter = staleAfter
-        announcer = Announcer(service: service, renewEvery: renewEvery)
+        self.now = now
+        announcer = Announcer(service: service, renewEvery: renewEvery, now: now)
     }
 
     deinit { stopAnnouncing() }
@@ -39,7 +44,7 @@ public final class BonjourPresence: RecorderPresence {
 
     public func look(for time: Duration, me: UUID, key: Data) -> AsyncStream<[NearbyRecorder]> {
         let key = Announcement.sealingKey(from: key)
-        return Announcement.look(for: time, me: me, staleAfter: staleAfter) { hear in
+        return Announcement.look(for: time, me: me, staleAfter: staleAfter, now: now) { hear in
             let browsers = Browsers(service: service, key: key, queue: queue, hear: hear)
             browsers.perform { $0.browse() }
             return { browsers.perform { $0.stop() } }
@@ -67,7 +72,7 @@ public final class BonjourPresence: RecorderPresence {
         listener.start(queue: queue)
         browser.start(queue: queue)
         let timeout = Task {
-            try? await Task.sleep(for: Self.permissionTime)
+            try? await Task.sleep(for: permissionTime)
             continuation.finish()
         }
         defer {
@@ -179,6 +184,7 @@ private actor Announcer: OnQueue {
 
     private let service: String
     private let renewEvery: Duration
+    private let now: @Sendable () -> Date
     nonisolated let queue: DispatchSerialQueue
     private var current: Current?
     private var listener: NWListener?
@@ -188,9 +194,10 @@ private actor Announcer: OnQueue {
 
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
-    init(service: String, renewEvery: Duration) {
+    init(service: String, renewEvery: Duration, now: @escaping @Sendable () -> Date) {
         self.service = service
         self.renewEvery = renewEvery
+        self.now = now
         queue = DispatchSerialQueue(label: "biz.simplon.notetaker.presence.announce")
     }
 
@@ -241,7 +248,7 @@ private actor Announcer: OnQueue {
     private func sealedService() -> NWListener.Service? {
         guard let current else { return nil }
         do {
-            let record = try Announcement(recorder: current.me, renewedAt: .now).sealed(with: current.sealingKey)
+            let record = try Announcement(recorder: current.me, renewedAt: now()).sealed(with: current.sealingKey)
             return NWListener.Service(name: current.name, type: service, txtRecord: record)
         } catch {
             log.error("Can't seal the announcement: \(error, privacy: .public)")

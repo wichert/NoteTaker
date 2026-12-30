@@ -12,8 +12,8 @@ struct FixTests {
     let defaults = UserDefaults(suiteName: "NoteTakerUIFix-\(UUID().uuidString)")!
 
     func waitUntil(_ condition: () -> Bool) async throws {
-        // Up to 30 s: the iOS simulator under the whole suite is much slower than a Mac.
-        for _ in 0..<600 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
+        // Only for what never comes: on CI a short import can take a minute, next to all other tests.
+        for _ in 0..<10_000 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
         #expect(condition())
     }
 

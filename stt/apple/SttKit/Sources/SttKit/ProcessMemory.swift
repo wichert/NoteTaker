@@ -15,7 +15,8 @@ public enum ProcessMemory {
             }
         }
         guard result == KERN_SUCCESS else { return (0, 0) }
-        return (info.phys_footprint, UInt64(info.ledger_phys_footprint_peak))
+        // The kernel reads the two one after the other: the peak can be the older one.
+        return (info.phys_footprint, max(info.phys_footprint, UInt64(info.ledger_phys_footprint_peak)))
     }
 
     /// ``footprint()`` in MB (2^20 bytes).

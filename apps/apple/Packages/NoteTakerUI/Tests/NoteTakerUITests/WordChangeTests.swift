@@ -210,12 +210,11 @@ struct WordChangeTests {
         model.addWord("Notulist", alternatives: ["woord"], to: .recording(running))
         #expect(model.rerun.contains(running))
         // One scoring call at a time, until its second search (no scores needed) is done.
-        for _ in 0..<500 where !texts(model.recording(running)?.applied).contains("Notulist") {
+        try await fix.waitUntil {
+            if texts(model.recording(running)?.applied).contains("Notulist") { return true }
             asr.releaseOne()
-            try await Task.sleep(for: .milliseconds(10))
+            return false
         }
-        let applied = texts(model.recording(running)?.applied)
-        #expect(applied.contains("Notulist"))
         try await fix.waitUntil { model.suggesting == queued[2] && asr.waiting > 0 }
         #expect(!model.isUpToDate(model.recording(queued[2])!) && !model.isUpToDate(model.recording(queued[1])!))
 

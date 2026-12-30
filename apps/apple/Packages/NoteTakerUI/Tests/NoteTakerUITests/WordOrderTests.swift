@@ -19,7 +19,9 @@ struct WordOrderTests {
     }
 
     func waitUntil(_ condition: () -> Bool) async throws {
-        for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        // Only for what never comes: all suites share the main thread.
+        for _ in 0..<10_000 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(condition())
     }
 
     func texts(_ order: WordOrder, _ terms: [WordListTerm]) -> [[String]] {
@@ -140,13 +142,10 @@ struct WordOrderTests {
         let kees = try #require(window.contentView.flatMap(field))
         window.makeFirstResponder(kees)
         let editor = try #require(kees.currentEditor() as? NSTextView)
-        // The view hears of the focus, and of the text, on its next update.
-        try await Task.sleep(for: .milliseconds(200))
+        // At once: the view hasn't heard of the focus yet.
         editor.insertText("Kees Vos", replacementRange: NSRange(location: 0, length: 4))
-        try await Task.sleep(for: .milliseconds(200))
         model.wordOrder = .document
         try await waitUntil { model.words(of: context).map(\.text) == ["Zuidrand", "Kees Vos"] }
-        #expect(model.words(of: context).map(\.text) == ["Zuidrand", "Kees Vos"])
     }
     #endif
 }

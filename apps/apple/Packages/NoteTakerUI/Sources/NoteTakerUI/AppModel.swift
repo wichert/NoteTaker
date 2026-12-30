@@ -84,18 +84,20 @@ public struct AudioInput: Sendable {
         interruptions: { AudioSession.shared.interruptions() })
     #endif
 
-    /// Plays `samples` as the "microphone", then silence until stopped.
+    /// Plays `samples` as the "microphone", then silence until stopped, or with `repeats` again.
     /// `interruptions`: what the system does to the microphone meanwhile; `refusesResume`:
     /// whether it refuses the microphone when the recording wants to go on.
     public static func fake(
-        _ samples: [Float], speed: Double = .infinity, permitted: Bool = true,
+        _ samples: [Float], speed: Double = .infinity, repeats: Bool = false, permitted: Bool = true,
         interruptions: (@Sendable () -> AsyncStream<AudioInterruption>)? = nil,
         refusesResume: @escaping @Sendable () -> Bool = { false }
     ) -> AudioInput {
         AudioInput(
             permission: { permitted ? .granted : .denied },
             requestPermission: { permitted },
-            makeCapture: { FakeAudioCapture(samples: samples, speed: speed, refusesResume: refusesResume) },
+            makeCapture: {
+                FakeAudioCapture(samples: samples, speed: speed, repeats: repeats, refusesResume: refusesResume)
+            },
             interruptions: interruptions)
     }
 }
@@ -242,16 +244,18 @@ public final class AppModel: Sendable {
     private let exclusive: Bool
     private var libraryLock: LibraryLock?
     var session: LiveRecording?
-    private var capture: (any AudioCapture)?
+    private(set) var capture: (any AudioCapture)?
     private var captureTask: Task<Void, Never>?
     private var eventTask: Task<Void, Never>?
     private var interruptionTask: Task<Void, Never>?
     /// The interruption the recording is paused for is over, but it doesn't go on yet.
     private var interruptionOver = false
     /// Tries to go on again after a refusal (``resumeRetries``).
-    private var resumeRetry: Task<Void, Never>?
+    private(set) var resumeRetry: Task<Void, Never>?
     /// The waits before each new try. Short: iOS suspends the app some 5 s after a call.
     var resumeRetries: [Duration] = [.seconds(1), .seconds(2)]
+    /// How long the recording screen shows what was found in a document.
+    var documentNoteShownFor: Duration = .seconds(5)
     /// Tells the person that the recording stays paused (iOS: a notification). None on the Mac.
     public var pauseWarning: (any PauseWarning)?
     private static let log = Logger(subsystem: "biz.simplon.notetaker", category: "recording")
@@ -719,6 +723,14 @@ public final class AppModel: Sendable {
 
     func readyEngines() async throws -> Engines {
         if let engines { return engines }
+        if let begun = engineLoad {
+            do {
+                return try await begun.value
+            } catch {
+                // Whoever asks while a load is failing gets the same new try as whoever asks after it.
+                if engineLoad == begun { engineLoad = nil }
+            }
+        }
         if engineLoad == nil {
             // Never download behind the setup screen: a file opened before setup stays
             // "importing", and ``downloadModels()`` queues it again. After setup, a load that

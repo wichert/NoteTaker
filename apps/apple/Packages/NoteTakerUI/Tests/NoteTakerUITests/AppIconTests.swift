@@ -82,7 +82,7 @@ struct AppIconTests {
         let design = URL(filePath: #filePath).appending(path: "../../../../../../../docs/design/icon").standardized
         let source = try #require(CGImageSourceCreateWithURL(design.appending(path: "preview.png") as CFURL, nil))
         let preview = try pixels(CGImageSourceCreateImageAtIndex(source, 0, nil))
-        let drawn = try pixels(ImageRenderer(content: AppIconPicture(moment: .still, size: 1024)).cgImage)
+        let drawn = try pixels(drawn(AppIconPicture(moment: .still, size: 1024), side: 1024))
         func different(by step: Int) -> Int { zip(preview, drawn).count { abs(Int($0) - Int($1)) > step } }
         #expect(different(by: 10) < 300)
         // Another color or opacity is a small difference, but over a large part of the icon.
@@ -92,6 +92,17 @@ struct AppIconTests {
         let script = try String(contentsOf: design.appending(path: "make_icon.py"), encoding: .utf8)
         let heights = AppIconDesign.waveHeights.map { "\(Int($0))" }.joined(separator: ", ")
         #expect(script.contains("WAVE_HEIGHTS = [\(heights)]"))
+    }
+
+    /// Without the GPU. `ImageRenderer.cgImage` leaves the drawing to it, and gives an empty picture
+    /// when that takes more than 2 seconds, as it can on CI.
+    @MainActor private func drawn(_ view: some View, side: Int) throws -> CGImage? {
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try #require(CGContext(
+            data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ImageRenderer(content: view).render { _, draw in draw(context) }
+        return context.makeImage()
     }
 
     /// Scaled down to 256 by 256 pixels, 4 bytes each: how the edges are drawn matters less then.

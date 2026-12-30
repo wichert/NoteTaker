@@ -20,6 +20,7 @@ public final class FakeAirspace: Sendable {
         var delay: Duration = .zero
         var permission: Bool? = true
         var longestLook: Duration?
+        var clockAhead: TimeInterval = 0
         var sightings: [UUID: Sighting] = [:]
         var listeners: [UUID: Listener] = [:]
         /// Counts what the devices did, and per device what of it the others know: with a delay,
@@ -39,7 +40,7 @@ public final class FakeAirspace: Sendable {
         func heard(with key: Data) -> [Announcement] {
             guard permission != false else { return [] }
             return sightings.values.filter { $0.key == key }.map {
-                Announcement(recorder: $0.recorder, renewedAt: $0.renewedAt ?? .now)
+                Announcement(recorder: $0.recorder, renewedAt: $0.renewedAt ?? .now + clockAhead)
             }
         }
     }
@@ -73,6 +74,13 @@ public final class FakeAirspace: Sendable {
     public var longestLook: Duration? {
         get { state.withLock { $0.longestLook } }
         set { state.withLock { $0.longestLook = newValue } }
+    }
+
+    /// How far the devices' clock is ahead of the real one: a test sets it instead of waiting until
+    /// an announcement is stale. A look that is going on sees it within a second.
+    public var clockAhead: TimeInterval {
+        get { state.withLock { $0.clockAhead } }
+        set { state.withLock { $0.clockAhead = newValue } }
     }
 
     /// For one device.
@@ -115,7 +123,7 @@ public final class FakeAirspace: Sendable {
 
     fileprivate func look(for time: Duration, me: UUID, key: Data) -> AsyncStream<[NearbyRecorder]> {
         let time = min(time, longestLook ?? time)
-        return Announcement.look(for: time, me: me, staleAfter: 180) { hear in
+        return Announcement.look(for: time, me: me, staleAfter: 180, now: { .now + self.clockAhead }) { hear in
             let id = UUID()
             state.withLock {
                 $0.listeners[id] = Listener(key: key, hear: hear)
