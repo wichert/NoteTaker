@@ -92,7 +92,7 @@ macOS starts an app with iCloud only if it has a provisioning profile. In the de
 
 **The database's schema.** CloudKit has two environments with separate data: Development for `make app-run-icloud` and `make ios-device ICLOUD=YES`, Production for releases and TestFlight. Production has no record types until you deploy them, and without them sync fails in every release.
 1. `make cloud-check` saves a record of every type, with every field it uses, in Development.
-2. In the [CloudKit Console](https://icloud.developer.apple.com) → the container → Development → Schema → Record Types: check that `Recording`, `Audio`, `Context` and `Key` have the fields `schema`, `deleted` and `content` (**Encrypted** Bytes), and that `Recording` and `Audio` also have `file` (Asset). Remove test types that shouldn't go along, such as `Trial`.
+2. In the [CloudKit Console](https://icloud.developer.apple.com) → the container → Development → Schema → Record Types: check that `Recording`, `Audio`, `Context` and `Key` have the fields `schema`, `deleted` and `content` (**Encrypted** Bytes), and that `Recording` and `Audio` also have `file` (Asset). Remove test types that shouldn't go along, such as `Trial`. Leave `Users`: CloudKit makes that one itself in every container, and Notulist adds nothing to it.
 3. **Deploy Schema Changes…** This can't be undone: a type or field in Production can't be removed, or be encrypted later.
 
 Do this before the first release with sync, and again when a new version adds fields to a record. A new field inside `content` needs no deployment, but a higher `SyncRecord.schema` (see `CLAUDE.md`).
