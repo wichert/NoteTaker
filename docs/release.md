@@ -45,6 +45,16 @@ Write a `feat` or `fix` title for the people who use the app. A check on the pul
 
 What only a real release tries: importing the secrets, signing with them, notarization, and adding files to the draft.
 
+### The DMG's window
+
+`scripts/build-dmg.sh` makes the DMG, with the window it opens in: `scripts/dmg/` has its background, and a `DS_Store` with its size and the places of the icons. To change them, edit `background.svg` or the numbers in `make_layout.py`, eject any mounted Notulist DMG, and run:
+
+```
+scripts/dmg/make_layout.py
+```
+
+This needs `uv` and `librsvg`, both in Homebrew. Commit the files it makes: a release only copies them. `make release-unsigned` makes a DMG to look at, in `build/release/<version>-unsigned/`.
+
 ## One-time setup
 
 ### 1. Developer ID certificate
