@@ -16,5 +16,5 @@ simulator=$("$(dirname "$0")/ios-simulator.sh")
 cd "$package"
 xcodebuild test -scheme "$scheme" -destination "platform=iOS Simulator,id=$simulator" \
     -derivedDataPath "$(git rev-parse --show-toplevel)/build/DerivedData-ios" \
-    -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
+    -test-timeouts-enabled YES -default-test-execution-time-allowance 600 \
     -maximum-test-execution-time-allowance 1200

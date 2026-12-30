@@ -11,21 +11,20 @@ import RecordingActivity
 @MainActor
 struct BackgroundTests {
     let base = FileManager.default.temporaryDirectory.appendingPathComponent("NoteTakerUIBg-\(UUID().uuidString)")
-    /// A minute at 5× real time: on a busy machine a call comes late, and after it there has to be
-    /// sound left to go on with.
-    static let speech = syntheticAudio(seconds: 300, seed: 3)
+    static let speech = syntheticAudio(seconds: 30, seed: 3)
     var speech: [Float] { Self.speech }
 
     func waitUntil(_ condition: () -> Bool) async throws {
-        // Up to 30 s: the iOS simulator under the whole suite is much slower than a Mac.
-        for _ in 0..<600 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
+        // Only for what never comes: on CI a short import can take a minute, next to all other tests.
+        for _ in 0..<10_000 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
         #expect(condition())
     }
 
-    /// A recording at 5× real time, and the system's interruptions to send it.
+    /// A recording at 5× real time, and the system's interruptions to send it. Its sound never ends:
+    /// on a busy machine a call comes late, and after it there has to be sound to go on with.
     func recording() async throws -> (AppModel, AsyncStream<AudioInterruption>.Continuation) {
         let (stream, system) = AsyncStream<AudioInterruption>.makeStream()
-        let input = AudioInput.fake(speech, speed: 5, interruptions: { stream })
+        let input = AudioInput.fake(speech, speed: 5, repeats: true, interruptions: { stream })
         let model = AppModel(store: RecordingStore(baseDirectory: base), models: .fake, input: input)
         await model.start()
         await model.startRecording()
@@ -33,20 +32,17 @@ struct BackgroundTests {
         return (model, system)
     }
 
-    /// Waits until the recorded duration stops growing, and returns it. Sound captured before the
-    /// pause is still being processed; on a slow simulator that lags far behind the capture, and
-    /// comes in bursts, so it must stand still for a while.
+    /// Waits until all sound captured before the pause is in the recording, and returns its
+    /// duration. On a slow simulator the processing lags far behind the capture and comes in
+    /// bursts, so that it stands still for a while says nothing.
     func standsStill(_ model: AppModel) async throws -> Double {
-        var last = model.active?.status.duration ?? 0
-        var still = 0
-        for _ in 0..<600 where still < 15 {
-            try await Task.sleep(for: .milliseconds(100))
-            let now = model.active?.status.duration ?? 0
-            still = now == last ? still + 1 : 0
-            last = now
-        }
-        #expect(still >= 15, "the recording should stand still while paused")
-        return last
+        let capture = try #require(model.capture as? FakeAudioCapture)
+        try await waitUntil { model.active?.status.duration == Double(capture.delivered) / 16_000 }
+        // It can be up to date with a microphone that goes on, too.
+        let delivered = capture.delivered
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(capture.delivered == delivered, "the microphone should be paused")
+        return Double(delivered) / 16_000
     }
 
     @Test func aCallPausesAndTheRecordingGoesOnAfterIt() async throws {
@@ -69,7 +65,7 @@ struct BackgroundTests {
         system.yield(.ended(shouldResume: false))
         try await Task.sleep(for: .milliseconds(500))
         #expect(model.active?.pause == .otherApp)
-        #expect(abs((model.active?.status.duration ?? 0) - paused) < 0.2)
+        #expect(try await standsStill(model) == paused)
         // "Verder opnemen".
         model.resumeRecording()
         #expect(model.active?.pause == nil)
@@ -85,7 +81,7 @@ struct BackgroundTests {
         let (stream, system) = AsyncStream<AudioInterruption>.makeStream()
         let refused = OSAllocatedUnfairLock(initialState: true)
         let input = AudioInput.fake(
-            speech, speed: 5, interruptions: { stream }, refusesResume: { refused.withLock { $0 } })
+            speech, speed: 5, repeats: true, interruptions: { stream }, refusesResume: { refused.withLock { $0 } })
         let model = AppModel(store: RecordingStore(baseDirectory: base), models: .fake, input: input)
         let warning = FakePauseWarning()
         model.pauseWarning = warning
@@ -102,7 +98,7 @@ struct BackgroundTests {
 
     @Test func aRefusedResumeIsTriedAgain() async throws {
         let (model, system, refused, warning) = try await refusedRecording(
-            retries: Array(repeating: .milliseconds(100), count: 300))
+            retries: Array(repeating: .milliseconds(100), count: 10_000))
         let paused = try await standsStill(model)
         system.yield(.ended(shouldResume: true))
         try await waitUntil { warning.shown.count == 1 }
@@ -126,7 +122,7 @@ struct BackgroundTests {
         refused.withLock { $0 = true }
         system.yield(.ended(shouldResume: true))
         try await waitUntil { warning.shown.count == 1 }
-        try await Task.sleep(for: .milliseconds(500)) // past the last new try
+        await model.resumeRetry?.value // past the last new try
         refused.withLock { $0 = false }
         try await Task.sleep(for: .milliseconds(200))
         #expect(model.active?.pause == .call)
@@ -167,7 +163,7 @@ struct BackgroundTests {
         system.yield(.ended(shouldResume: true))
         try await Task.sleep(for: .milliseconds(500))
         #expect(model.active?.pause == .person)
-        #expect(abs((model.active?.status.duration ?? 0) - paused) < 0.2)
+        #expect(try await standsStill(model) == paused)
         // The interruptions were read, not missed: once going on, a call pauses it.
         model.resumeRecording()
         system.yield(.began(.call))
@@ -331,13 +327,18 @@ struct BackgroundTests {
     }
 
     @Test func aQueueOfImportsIsHeldAllTheWay() async throws {
-        let model = AppModel(store: RecordingStore(baseDirectory: base), models: .fake)
+        // The first waits for the engines until all three are in the queue: an import that is done
+        // before the next file is copied has nothing to hand over to.
+        let gate = Gate()
+        let models = ModelProvider(isDownloaded: { true }, load: { _ in await gate.wait(); return .fake })
+        let model = AppModel(store: RecordingStore(baseDirectory: base), models: models)
         let work = FakeBackgroundWork()
         model.backgroundWork = work
         await model.start()
         let urls = try (1...3).map { try wav(seconds: 4, name: "Bestand \($0).wav") }
         let ids = await model.importFiles(urls)
         #expect(ids.count == 3)
+        gate.open()
         try await waitUntil { ids.allSatisfy { model.recording($0)?.state == .ready } && model.queue.isEmpty }
         try await waitUntil { work.jobs.count == 3 && work.jobs.allSatisfy { $0.ended } }
         // Each job ended only after the next one's task had started: never a moment without one.
@@ -494,8 +495,8 @@ final class SlowSpeakerEngine: SpeakerEngine {
         _ source: any AudioSource, upTo end: Int, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> [SpeakerTurn] {
         progress(0.5)
-        // At most 60 s: a test that fails doesn't hang.
-        for _ in 0..<1_200 where !opened.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(50)) }
+        // However long that takes: with a limit, a slow machine could be past it before the test looks.
+        while !opened.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(50)) }
         return try await FakeSpeakerEngine().diarize(source, upTo: end, progress: progress)
     }
 }

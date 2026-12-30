@@ -374,7 +374,8 @@ extension AppModel {
     private func showDocumentNote(_ note: ActiveRecording.DocumentNote) {
         active?.documentNote = note
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
+            guard let time = self?.documentNoteShownFor else { return }
+            try? await Task.sleep(for: time)
             if self?.active?.documentNote?.id == note.id { self?.active?.documentNote = nil }
         }
     }

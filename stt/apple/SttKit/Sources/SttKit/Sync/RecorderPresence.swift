@@ -55,9 +55,9 @@ struct Announcement: Equatable, Sendable {
     }
 
     /// A look, whatever the announcements come from. `listen` starts hearing them, hands over all
-    /// there are at every change, and returns what stops it.
+    /// there are at every change, and returns what stops it. `now` is the clock for what is stale.
     static func look(
-        for time: Duration, me: UUID, staleAfter: TimeInterval,
+        for time: Duration, me: UUID, staleAfter: TimeInterval, now: @escaping @Sendable () -> Date = { .now },
         listen: (@escaping @Sendable ([Announcement]) -> Void) -> @Sendable () -> Void
     ) -> AsyncStream<[NearbyRecorder]> {
         // Nil is a tick of the clock: nobody tells when an announcement becomes stale.
@@ -80,9 +80,16 @@ struct Announcement: Equatable, Sendable {
         Task {
             var all: [Announcement] = []
             var last: [NearbyRecorder] = []
+            // Per device, the start of the recording that was seen settled. It stays so: each
+            // interface brings a change at its own moment, and an older announcement can come last.
+            var settled: [UUID: Date] = [:]
             for await news in heard {
                 if let news { all = news }
-                let list = others(in: all, me: me, now: .now, staleAfter: staleAfter)
+                var list = others(in: all, me: me, now: now(), staleAfter: staleAfter)
+                for i in list.indices {
+                    if list[i].isSettled { settled[list[i].device.id] = list[i].startedAt }
+                    list[i].isSettled = settled[list[i].device.id] == list[i].startedAt
+                }
                 guard list != last else { continue }
                 last = list
                 continuation.yield(list)

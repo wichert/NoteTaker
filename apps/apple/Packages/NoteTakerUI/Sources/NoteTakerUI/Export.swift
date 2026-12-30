@@ -156,9 +156,15 @@ struct ExportedFile: Transferable {
             .exportingCondition { $0.format != .json }
     }
 
-    /// Where the shared files are written.
+    /// Where the shared files are written. On the Mac, where only the tests do, a folder for each
+    /// process: they share the temporary folder, and each empties this one.
     static var folder: URL {
-        FileManager.default.temporaryDirectory.appending(path: "Delen", directoryHint: .isDirectory)
+        #if os(macOS)
+        let name = "Delen-\(ProcessInfo.processInfo.processIdentifier)"
+        #else
+        let name = "Delen"
+        #endif
+        return FileManager.default.temporaryDirectory.appending(path: name, directoryHint: .isDirectory)
     }
 
     /// Writes the file, and returns where.

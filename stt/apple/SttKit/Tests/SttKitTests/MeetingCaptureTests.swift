@@ -68,6 +68,17 @@ final class BrokenCapture: AudioCapture, @unchecked Sendable {
     func stop() {}
 }
 
+/// A capture that delivers what the test sends, when the test sends it.
+final class SentCapture: AudioCapture {
+    private let (stream, continuation) = AsyncThrowingStream<[Float], Error>.makeStream()
+
+    func send(_ samples: [Float]) { continuation.yield(samples) }
+    func start() throws -> AsyncThrowingStream<[Float], Error> { stream }
+    func pause() {}
+    func resume() throws {}
+    func stop() { continuation.finish() }
+}
+
 struct MeetingCaptureTests {
     func collect(_ capture: MeetingCapture, samples: Int) async throws -> [Float] {
         var out: [Float] = []
@@ -79,17 +90,21 @@ struct MeetingCaptureTests {
         return out
     }
 
-    @Test func mixesTheMicrophoneAndTheMacsSound() async throws {
-        let voice = Array(repeating: Float(0.1), count: 16_000)
-        let others = Array(repeating: Float(0.2), count: 16_000)
-        let capture = MeetingCapture(
-            microphone: FakeAudioCapture(samples: voice, speed: 20),
-            system: FakeAudioCapture(samples: others, speed: 20))
-        let out = try await collect(capture, samples: 16_000)
-        #expect(out.count >= 16_000)
-        // Most of it is both sides together (the first chunks may come before 100 ms of the Mac's sound).
-        #expect(out.filter { abs($0 - 0.3) < 1e-5 }.count > 12_000)
-        #expect(capture.macSoundHeard == true)
+    @Test(.timeLimit(.minutes(10))) func mixesTheMicrophoneAndTheMacsSound() async throws {
+        let microphone = SentCapture(), mac = SentCapture()
+        let capture = MeetingCapture(microphone: microphone, system: mac)
+        let stream = try capture.start()
+        #expect(capture.macSoundHeard == false)
+        // As much of the Mac's sound as may wait, and only then the microphone: two that play side
+        // by side get their turn at any moment.
+        mac.send(Array(repeating: 0.2, count: 4_800))
+        while capture.macSoundHeard == false { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<3 { microphone.send(Array(repeating: 0.1, count: 1_600)) }
+        capture.stop()
+        var out: [Float] = []
+        for try await chunk in stream { out += chunk }
+        #expect(out.count == 4_800)
+        #expect(out.allSatisfy { abs($0 - 0.3) < 1e-5 })
     }
 
     @Test func withoutTheMacsSoundItIsTheMicrophoneAlone() async throws {

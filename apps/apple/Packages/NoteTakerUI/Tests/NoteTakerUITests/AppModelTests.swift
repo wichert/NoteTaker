@@ -25,8 +25,8 @@ struct AppModelTests {
     }
 
     func waitUntil(_ condition: () -> Bool) async throws {
-        // Up to 30 s: the iOS simulator under the whole suite is much slower than a Mac.
-        for _ in 0..<600 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
+        // Only for what never comes: on CI a short import can take a minute, next to all other tests.
+        for _ in 0..<10_000 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
         #expect(condition())
     }
 
@@ -66,14 +66,13 @@ struct AppModelTests {
         try await waitUntil { model.recording(added.id)?.state == .ready }
     }
 
-    @Test func setupIsNeededWithoutModels() async {
+    @Test func setupIsNeededWithoutModels() async throws {
         let models = ModelProvider(isDownloaded: { false }, load: { _ in .fake })
         let model = AppModel(store: RecordingStore(baseDirectory: base), models: models)
         await model.start()
         #expect(model.setup == .needed)
         model.downloadModels()
-        for _ in 0..<100 where model.setup != .ready { try? await Task.sleep(for: .milliseconds(20)) }
-        #expect(model.setup == .ready)
+        try await waitUntil { model.setup == .ready }
     }
 
     @Test func aFileOpenedWhileTheAppStartsGoesIntoTheContextUsedLast() async throws {
@@ -133,6 +132,25 @@ struct AppModelTests {
         #expect(attempts.loads == 2)
     }
 
+    @Test func anImportThatWaitsForALoadThatFailsLoadsAgain() async throws {
+        let attempts = FakeDownloads(), gate = Gate()
+        let models = ModelProvider(isDownloaded: { true }, load: { _ in
+            guard attempts.attempt() == 1 else { return .fake }
+            await gate.wait()
+            throw URLError(.notConnectedToInternet)
+        })
+        let model = AppModel(store: RecordingStore(baseDirectory: base), models: models)
+        let work = FakeBackgroundWork()
+        model.backgroundWork = work
+        await model.start()
+        let id = try #require(await model.importFiles([try wav("Vroeg.wav", seconds: 4)]).first)
+        // Its job has started: the engines are what it waits for next.
+        try await waitUntil { work.events == ["start 0"] }
+        gate.open()
+        try await waitUntil { model.recording(id)?.state == .ready }
+        #expect(attempts.loads == 2)
+    }
+
     @Test func aFileOpenedWithTheAppIsShownInsteadOfAnInterruptedRecording() async throws {
         let defaults = UserDefaults(suiteName: "NoteTakerUIOpen-\(UUID().uuidString)")!
         let store = RecordingStore(baseDirectory: base)
@@ -187,8 +205,8 @@ struct RecordingTests {
     let speech = syntheticAudio(seconds: 30, seed: 3)
 
     func waitUntil(_ condition: () -> Bool) async throws {
-        // Up to 30 s: the iOS simulator under the whole suite is much slower than a Mac.
-        for _ in 0..<600 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
+        // Only for what never comes: on CI a short import can take a minute, next to all other tests.
+        for _ in 0..<10_000 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
         #expect(condition())
     }
 
@@ -246,28 +264,18 @@ struct RecordingTests {
     }
 
     @Test func pauseRecordsNothing() async throws {
-        // The fake delivers by the clock, however far behind the processing is. Under load (the
-        // whole suite on the iOS simulator) 30 s at 20× was all delivered before the pause, and
-        // nothing was left for after it: 300 s at 5× can't run out.
-        let model = await model(.fake(Array([[Float]](repeating: speech, count: 10).joined()), speed: 5))
+        // The fake delivers by the clock, however far behind the test is: with sound that ends, a
+        // busy machine could have had all of it before the pause, and nothing after.
+        let model = await model(.fake(speech, speed: 5, repeats: true))
         await model.startRecording()
         try await waitUntil { (model.active?.status.duration ?? 0) >= 5 }
         model.pauseRecording()
         #expect(model.active?.isPaused == true)
-        // Sound captured before the pause is still being processed; under load
-        // (the whole suite at once) that can take longer than a fixed wait.
-        // Settled once it hasn't moved for a second: a busy machine can stall it for longer than
-        // one poll and then go on.
-        var paused = model.active?.status.duration ?? 0
-        var unchanged = 0
-        for _ in 0..<300 where unchanged < 10 {
-            try await Task.sleep(for: .milliseconds(100))
-            let now = model.active?.status.duration ?? 0
-            if now == paused { unchanged += 1 } else { unchanged = 0 }
-            paused = now
-        }
+        // Sound captured before the pause is still being processed: all of that, and nothing after.
+        let background = BackgroundTests()
+        let paused = try await background.standsStill(model)
         try await Task.sleep(for: .milliseconds(500))
-        #expect(abs((model.active?.status.duration ?? 0) - paused) < 0.2)
+        #expect(try await background.standsStill(model) == paused)
         model.resumeRecording()
         try await waitUntil { (model.active?.status.duration ?? 0) > paused + 2 }
         await model.stopRecording()
@@ -375,8 +383,8 @@ struct SpeakerTests {
     let base = FileManager.default.temporaryDirectory.appendingPathComponent("NoteTakerUISpk-\(UUID().uuidString)")
 
     func waitUntil(_ condition: () -> Bool) async throws {
-        // Up to 30 s: the iOS simulator under the whole suite is much slower than a Mac.
-        for _ in 0..<600 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
+        // Only for what never comes: on CI a short import can take a minute, next to all other tests.
+        for _ in 0..<10_000 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
         #expect(condition())
     }
 

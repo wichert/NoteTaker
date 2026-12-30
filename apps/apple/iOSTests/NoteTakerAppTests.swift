@@ -40,28 +40,26 @@ struct NoteTakerAppTests {
         var support: [BackgroundSupport] = []
         job.onSupport { support.append($0) }
         job.update(subtitle: "Sprekers herkennen…", progress: 0.5)
-        try await Task.sleep(for: .seconds(1))
-        // The simulator refuses the task: the page doesn't say that the person may leave.
+        await job.started()
+        // The simulator refuses the task: the page doesn't say that the person may leave. (An app that
+        // comes to the front again asks again: more may follow.)
         #if targetEnvironment(simulator)
-        #expect(support == [.asked, .brief])
+        #expect(support.prefix(2) == [.asked, .brief])
         #endif
         job.end(success: true)
         let second = work.begin(title: "Geluidsbestand uitschrijven", subtitle: "Wordt uitgeschreven")
-        try await Task.sleep(for: .milliseconds(500))
+        await second.started()
         second.end(success: false)
     }
 
     /// A queue hands each job over to the next: waiting for the next one's task never hangs, and
     /// taking over from a finished job ends it (here the simulator refuses the tasks).
-    @Test @MainActor func aQueueOfBackgroundWorkHandsOver() async throws {
+    @Test(.timeLimit(.minutes(10))) @MainActor func aQueueOfBackgroundWorkHandsOver() async throws {
         let work = ContinuedProcessing()
         let first = work.begin(title: "Geluidsbestand uitschrijven", subtitle: "Wordt uitgeschreven")
-        let clock = ContinuousClock()
-        let start = clock.now
         await first.started()
         let next = work.begin(title: "Geluidsbestand uitschrijven", subtitle: "Wordt uitgeschreven")
         await next.started()
-        #expect(clock.now - start < .seconds(12))
         next.takeOver(from: first, success: true)
         // Ending the one taken over from again does nothing.
         first.end(success: true)

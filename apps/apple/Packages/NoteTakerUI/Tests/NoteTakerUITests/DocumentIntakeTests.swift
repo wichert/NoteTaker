@@ -204,6 +204,7 @@ struct DocumentIntakeTests {
         model.documentError = nil
 
         // Recording: the screen says so, and the recording and the other document go on.
+        model.documentNoteShownFor = .seconds(3_600) // a busy machine may look late
         let id = try #require(await model.startRecording())
         model.addDocuments([key, try write("agenda.txt", Self.agenda)], to: .recording(id))
         try await fix.waitUntil {
@@ -312,6 +313,7 @@ struct DocumentIntakeTests {
 
         capture.send(audio[0..<(30 * 16_000)])
         try await fix.waitUntil { (model.active?.status.duration ?? 0) >= 30 && model.active?.status.backlog == 0 }
+        model.documentNoteShownFor = .seconds(3_600) // a busy machine may look late
         model.addDocuments([try write("dia.txt", "Morgen gaan we naar Woerden met de trein.")], to: .recording(id))
         try await fix.waitUntil { model.active?.documentNote != nil }
         let note = try #require(model.active?.documentNote)

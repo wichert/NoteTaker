@@ -6,8 +6,9 @@ import Testing
 struct DecodeCancelTests {
     /// Deleting a recording that is being imported cancels its decode, and the queue waits for that.
     /// Stopping the reader from another thread while it was asked for the next buffer hung about one
-    /// in a hundred, so this cancels at many moments.
-    @Test(.timeLimit(.minutes(2))) func aCancelledDecodeAlwaysEnds() async throws {
+    /// in a hundred, so this cancels at many moments. The limit is only there for a test that hangs
+    /// itself: next to all the other tests, this took almost 2 minutes on CI.
+    @Test(.timeLimit(.minutes(15))) func aCancelledDecodeAlwaysEnds() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("SttKitCancel-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -28,11 +29,12 @@ struct DecodeCancelTests {
             }
             try await Task.sleep(for: .microseconds(i * 250))
             decode.cancel()
-            // Not `await decode.value`: one that hangs would hang the test too.
-            for _ in 0..<500 where end.value == nil { try await Task.sleep(for: .milliseconds(10)) }
+            // Not `await decode.value`: one that hangs would hang the test too. One that hangs never
+            // ends, so a minute or more tells it from one that waits for a busy machine.
+            for _ in 0..<6_000 where end.value == nil { try await Task.sleep(for: .milliseconds(10)) }
             if end.value == nil { hung += 1 }
             if end.value == .cancelled { cancelled += 1 }
-            if hung > 2 { break }
+            if hung > 0 { break }
         }
         #expect(hung == 0)
         #expect(cancelled > 0)

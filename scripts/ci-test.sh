@@ -7,7 +7,8 @@
 # The Rust core must be built (scripts/build-apple-core.sh). COMPILATION_CACHE=FOLDER takes compiled
 # files from Xcode's compilation cache in FOLDER. On iOS the simulator is scripts/ios-simulator.sh's.
 # A test that hangs is stopped by xcodebuild's time allowance; the results, with the stacks of a
-# stopped test, are in build/TestResults-<platform>.xcresult.
+# stopped test, are in build/TestResults-<platform>.xcresult. The allowance is far more than a suite
+# takes: all its tests start at once, so waiting for the others counts too.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -57,6 +58,6 @@ fi
 step "Tests"
 xcodebuild test-without-building -project apps/apple/NoteTaker.xcodeproj -scheme "$scheme" \
     -destination "$test_on" -derivedDataPath "$derived" -resultBundlePath "$results" \
-    -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
+    -test-timeouts-enabled YES -default-test-execution-time-allowance 600 \
     -maximum-test-execution-time-allowance 1200
 step "Done"

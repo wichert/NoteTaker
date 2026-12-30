@@ -71,7 +71,8 @@ struct SyncTests {
     }
 
     func waitUntil(_ what: Comment? = nil, _ condition: () -> Bool) async throws {
-        for _ in 0..<600 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
+        // Only for what never comes: on CI a short import can take a minute, next to all other tests.
+        for _ in 0..<10_000 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
         #expect(condition(), what)
     }
 
@@ -463,8 +464,8 @@ struct SyncTests {
         _ = try await settles(phone)
         _ = await mac.startRecording()
         air.permission = true
-        // Right when it is being refused.
-        let end = ContinuousClock.now + .seconds(30)
+        // Right when it is being refused. The end is only for a refusal that never comes.
+        let end = ContinuousClock.now + .seconds(500)
         while mac.active?.isStopping == false, .now < end { await Task.yield() }
         #expect(mac.active?.isStopping == true)
         await mac.stopRecording()
@@ -624,7 +625,7 @@ struct SyncTests {
             titles.withLock { $0.append("\(seen) \(title)") }
             await phone.renameContext(phone.contexts[0].id, to: title + "+")
             await phone.syncNow()
-            for _ in 0..<200 {
+            for _ in 0..<6_000 {
                 if await mac.sync?.isWaitedFor == true { return }
                 try await Task.sleep(for: .milliseconds(20))
             }
@@ -640,21 +641,24 @@ struct SyncTests {
 
     /// A view drawn again closes a menu that is open in it, so a round in which nothing happens
     /// must not touch what the pages and menus read.
-    @Test func aNoticeFromICloudFetchesWhatChanged() async throws {
+    @Test(.timeLimit(.minutes(10))) func aNoticeFromICloudFetchesWhatChanged() async throws {
         let (mac, phone) = try await pair()
         let id = try await record(on: mac)
         await mac.syncNow()
         #expect(phone.recording(id) == nil)
-        #expect(await phone.changesArrived())
+        #expect(await phone.changesArrived(within: .seconds(3_600)))
         #expect(phone.recording(id) != nil)
         // iOS wants an answer in half a minute, however slow iCloud is; the fetch goes on.
         mac.rename(id, to: "Kwartaaloverleg")
         await mac.syncNow()
-        cloud.respond(after: .milliseconds(300))
+        // Every round asks for the key first: iCloud answers once the test has looked.
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        cloud.onRecord { id in if id == .key { for await _ in gate {} } }
         #expect(await phone.changesArrived(within: .zero))
         #expect(phone.recording(id)?.title != "Kwartaaloverleg")
+        open.finish()
         try await waitUntil { phone.recording(id)?.title == "Kwartaaloverleg" }
-        cloud.respond(after: .zero)
+        cloud.onRecord(nil)
         await phone.setSync(on: false)
         #expect(await phone.changesArrived() == false)
         // Only for iCloud itself, and only while sync is on.

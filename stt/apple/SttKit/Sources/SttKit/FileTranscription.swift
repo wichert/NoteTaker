@@ -35,9 +35,11 @@ public enum FileTranscription {
                         asr: asr, vad: vad, speakers: speakers, config: config, source: audio)
                     let share = speakers != nil && config.speakers ? transcribeShare : 1
                     let parts = OSAllocatedUnfairLock(initialState: (transcribed: 0.0, speakers: 0.0))
+                    // Two tasks report. Sent under the lock, or the older of two values could come last.
                     let report: @Sendable () -> Void = {
-                        let p = parts.withLock { share * $0.transcribed + (1 - share) * $0.speakers }
-                        continuation.yield(.progress(p))
+                        parts.withLock {
+                            _ = continuation.yield(.progress(share * $0.transcribed + (1 - share) * $0.speakers))
+                        }
                     }
                     if share < 1 {
                         await host.onSpeakerProgress { p in

@@ -3,6 +3,7 @@ import Foundation
 import Network
 import Testing
 import dnssd
+import os
 @testable import SttKit
 
 private let key = Data(repeating: 7, count: 32)
@@ -142,7 +143,12 @@ struct AnnouncementListTests {
     }
 }
 
+/// For a look that ends as soon as it has seen what it is for, however long a busy machine takes. A
+/// change that comes after its time is lost. The suites' time limit stops one that sees nothing.
+private let patience: Duration = .seconds(3600)
+
 /// The look itself, and the room that other tests use.
+@Suite(.timeLimit(.minutes(10)))
 struct FakeAirspaceTests {
     private let air = FakeAirspace()
     private let ada = recorder("ada")
@@ -152,8 +158,8 @@ struct FakeAirspaceTests {
         let (a, b) = (air.presence(), air.presence())
         a.announce(ada, key: key)
         b.announce(phone, key: key)
-        #expect(await first(of: a.look(for: .seconds(5), me: ada.device.id, key: key)) == [phone])
-        #expect(await first(of: b.look(for: .seconds(5), me: phone.device.id, key: key)) == [ada])
+        #expect(await first(of: a.look(for: patience, me: ada.device.id, key: key)) == [phone])
+        #expect(await first(of: b.look(for: patience, me: phone.device.id, key: key)) == [ada])
         #expect(await first(of: b.look(for: .milliseconds(20), me: phone.device.id, key: otherKey)) == nil)
     }
 
@@ -163,8 +169,7 @@ struct FakeAirspaceTests {
         settled.isSettled = true
         var lists: [[NearbyRecorder]] = []
         a.announce(ada, key: key)
-        // Long enough for a busy machine: it is left at the last change.
-        for await list in b.look(for: .seconds(60), me: phone.device.id, key: key) {
+        for await list in b.look(for: patience, me: phone.device.id, key: key) {
             lists.append(list)
             if list.isEmpty { break }
             // The same again isn't a change.
@@ -175,12 +180,32 @@ struct FakeAirspaceTests {
         while air.looks != 0 { try await Task.sleep(for: .milliseconds(5)) }
     }
 
+    /// Each interface brings a change at its own moment, so an older announcement can come after a
+    /// newer one. Whoever is past its first look stays so.
+    @Test func anOlderAnnouncementAfterANewerOneIsNoChange() async {
+        var settled = ada
+        settled.isSettled = true
+        let next = recorder("ada", id: ada.device.id, startedAt: ada.startedAt + 60)
+        let heard = [ada, settled, ada, settled, next].map { [Announcement(recorder: $0, renewedAt: .now)] }
+        var lists: [[NearbyRecorder]] = []
+        let look = Announcement.look(for: patience, me: phone.device.id, staleAfter: 180) { hear in
+            for all in heard { hear(all) }
+            return {}
+        }
+        for await list in look {
+            lists.append(list)
+            // A new recording of the same device begins anew.
+            if list == [next] { break }
+        }
+        #expect(lists == [[ada], [settled], [next]])
+    }
+
     @Test func aLookThatIsNotReadAnyMoreStops() async throws {
         let b = air.presence()
         let reader = Task {
-            for await _ in b.look(for: .seconds(60), me: phone.device.id, key: key) {}
+            for await _ in b.look(for: patience, me: phone.device.id, key: key) {}
         }
-        _ = b.look(for: .seconds(60), me: phone.device.id, key: key)
+        _ = b.look(for: patience, me: phone.device.id, key: key)
         while air.looks != 1 { try await Task.sleep(for: .milliseconds(5)) }
         reader.cancel()
         await reader.value
@@ -188,14 +213,16 @@ struct FakeAirspaceTests {
     }
 
     @Test func withADelayItIsSeenLater() async {
-        air.delay = .seconds(3)
+        // Not during this test, however slow the machine is.
+        air.delay = .seconds(3600)
         let (a, b) = (air.presence(), air.presence())
         a.announce(ada, key: key)
         #expect(await first(of: b.look(for: .milliseconds(20), me: phone.device.id, key: key)) == nil)
-        #expect(await first(of: b.look(for: .seconds(60), me: phone.device.id, key: key)) == [ada])
+        air.delay = .milliseconds(300)
+        a.announce(ada, key: key)
+        #expect(await first(of: b.look(for: patience, me: phone.device.id, key: key)) == [ada])
         // Stopped before anybody saw it.
         a.stopAnnouncing()
-        air.delay = .milliseconds(300)
         a.announce(recorder("ada", id: ada.device.id, isSettled: true), key: key)
         a.stopAnnouncing()
         #expect(await first(of: b.look(for: .milliseconds(800), me: phone.device.id, key: key)) == nil)
@@ -217,17 +244,18 @@ struct FakeAirspaceTests {
         air.leaveBehind(ada, key: key, renewedAt: .now - 600)
         #expect(await first(of: b.look(for: .milliseconds(20), me: phone.device.id, key: key)) == nil)
         // One that goes stale during the look leaves the list.
-        air.leaveBehind(ada, key: key, renewedAt: .now - 175)
+        air.leaveBehind(ada, key: key, renewedAt: .now)
         var lists: [[NearbyRecorder]] = []
-        for await list in b.look(for: .seconds(30), me: phone.device.id, key: key) {
+        for await list in b.look(for: patience, me: phone.device.id, key: key) {
             lists.append(list)
             if list.isEmpty { break }
+            air.clockAhead = 200
         }
         #expect(lists == [[ada], []])
     }
 
-    /// A limit far above what a busy machine needs, and far below the look asked for.
-    @Test(.timeLimit(.minutes(1))) func aLookCanBeMadeShorter() async {
+    /// The suite's time limit is far below the look asked for.
+    @Test func aLookCanBeMadeShorter() async {
         air.longestLook = .milliseconds(20)
         #expect(await first(of: air.presence().look(for: .seconds(3600), me: UUID(), key: key)) == nil)
     }
@@ -255,7 +283,7 @@ private enum Loopback {
         listener.start(queue: ownQueue())
         browser.start(queue: ownQueue())
         let timeout = Task {
-            try? await Task.sleep(for: .seconds(10))
+            try? await Task.sleep(for: .seconds(60))
             continuation.yield(false)
         }
         defer {
@@ -298,16 +326,16 @@ private func networkInterface() async -> Int? {
 }
 
 /// Real Bonjour, between two presences in this process.
-@Suite(.serialized, .enabled("Bonjour doesn't work here", { await Loopback.works.value }))
+@Suite(.serialized, .timeLimit(.minutes(10)), .enabled("Bonjour doesn't work here", { await Loopback.works.value }))
 struct BonjourPresenceTests {
     private let type = newServiceType()
     private let ada = recorder("ada")
     private let phone = recorder("Zoë’s iPhone 📱")
-    /// Each look ends as soon as it has seen what it is for.
-    private let patience: Duration = .seconds(120)
 
-    private func presence(renewEvery: Duration = .seconds(60), staleAfter: TimeInterval = 180) -> BonjourPresence {
-        BonjourPresence(service: type, renewEvery: renewEvery, staleAfter: staleAfter)
+    private func presence(
+        renewEvery: Duration = .seconds(60), now: @escaping @Sendable () -> Date = { .now }
+    ) -> BonjourPresence {
+        BonjourPresence(service: type, renewEvery: renewEvery, now: now)
     }
 
     @Test func isFoundChangesAndIsGone() async {
@@ -346,11 +374,13 @@ struct BonjourPresenceTests {
     }
 
     /// Renewing keeps it from going stale, and the service stays the same one: no new name, which
-    /// would take a second to be found again. The system holds back changes that follow each other
-    /// fast, for up to 4 seconds here, and a busy machine can add more than that. So the renewed one
-    /// may be stale for a moment too: what counts is that it is there once the other one has gone.
-    @Test(.timeLimit(.minutes(4))) func isRenewedOnTheSameService() async throws {
-        let (renewed, notRenewed) = (presence(renewEvery: .seconds(3)), presence())
+    /// would take a second to be found again. Once both have been seen, the clock goes past what
+    /// either announced: only one that is renewed after that counts again.
+    @Test func isRenewedOnTheSameService() async throws {
+        let ahead = OSAllocatedUnfairLock(initialState: TimeInterval(0))
+        let now: @Sendable () -> Date = { .now + ahead.withLock { $0 } }
+        let renewed = presence(renewEvery: .seconds(3), now: now)
+        let notRenewed = presence(renewEvery: patience, now: now)
         renewed.announce(ada, key: key)
         notRenewed.announce(phone, key: key)
         let (changes, change) = AsyncStream<Set<NWBrowser.Result.Change>>.makeStream()
@@ -358,11 +388,12 @@ struct BonjourPresenceTests {
         browser.browseResultsChangedHandler = { change.yield($1) }
         browser.start(queue: ownQueue())
         var lists: [[NearbyRecorder]] = []
-        for await list in presence(staleAfter: 8).look(for: patience, me: UUID(), key: key) {
+        for await list in presence(now: now).look(for: patience, me: UUID(), key: key) {
             lists.append(list)
-            if list == [ada], lists.contains(where: { $0.contains(phone) }) { break }
+            if list.count == 2 { ahead.withLock { $0 = 200 } }
+            if list == [ada], ahead.withLock({ $0 > 0 }) { break }
         }
-        #expect(lists.contains { $0.contains(phone) })
+        #expect(lists.contains { $0.contains(ada) && $0.contains(phone) })
         #expect(lists.last == [ada])
         var (names, removals, updates) = (Set<String>(), 0, 0)
         for await set in changes {
@@ -427,7 +458,8 @@ struct BonjourPresenceTests {
     }
 
     @Test func thePermissionIsKnown() async {
-        #expect(await presence().requestPermission() == true)
+        // Only for an answer that never comes.
+        #expect(await BonjourPresence(service: type, permissionTime: patience).requestPermission() == true)
     }
 
     /// A type that Bonjour refuses makes both the listener and the browser fail.
