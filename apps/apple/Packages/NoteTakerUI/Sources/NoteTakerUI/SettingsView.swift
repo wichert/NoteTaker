@@ -4,7 +4,7 @@ import SwiftUI
 import UIKit
 #endif
 
-/// Settings (⌘,, mockup 12): one window without tabs while there is one setting. The calendar is
+/// Settings (⌘,, mockup 12): one window without tabs, with the calendar and sync (mockups-sync 1). The calendar is
 /// off until turned on; turning it on asks the Mac for permission, and without it the switch goes
 /// back off with where to allow it. On iOS a sheet from the library's gear (mockups-ios 5a, 5b):
 /// the calendar, the self-test and what this app is.
@@ -17,8 +17,12 @@ public struct SettingsView: View {
     @State private var modelsSize: Int64?
     #endif
 
-    public init(model: AppModel) {
+    /// Brings the library's window up, to show a context (the Mac).
+    private let showLibrary: () -> Void
+
+    public init(model: AppModel, showLibrary: @escaping () -> Void = {}) {
         self.model = model
+        self.showLibrary = showLibrary
     }
 
     public var body: some View {
@@ -31,6 +35,33 @@ public struct SettingsView: View {
 
     #if os(macOS)
     private var window: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            calendar
+            if model.offersSync {
+                Divider()
+                SyncSettings(model: model) { id in
+                    model.selection = id
+                    showLibrary()
+                }
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 18)
+        .frame(width: 520)
+        .navigationTitle(Text("Instellingen", bundle: .module))
+        .onAppear {
+            model.checkCalendarAccess()
+            // Not cut off when the window closes: a refusal is only known after a while.
+            Task { await model.checkLocalNetwork() }
+        }
+        // Back from System Settings: the switches and the notes follow what was allowed there.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.checkCalendarAccess()
+            Task { await model.checkLocalNetwork() }
+        }
+    }
+
+    private var calendar: some View {
         HStack(alignment: .top, spacing: 12) {
             Toggle(isOn: Binding(
                 get: { model.useCalendar },
@@ -63,15 +94,6 @@ public struct SettingsView: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 18)
-        .frame(width: 520)
-        .navigationTitle(Text("Instellingen", bundle: .module))
-        .onAppear { model.checkCalendarAccess() }
-        // Back from System Settings: the switch and the note follow what was allowed there.
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            model.checkCalendarAccess()
-        }
     }
     #endif
 
@@ -97,6 +119,12 @@ public struct SettingsView: View {
         NavigationStack {
             Form {
                 calendarSection
+                if model.offersSync {
+                    SyncSettings(model: model) { id in
+                        model.selection = id
+                        dismiss()
+                    }
+                }
                 checkSection
                 aboutSection
             }
@@ -108,10 +136,18 @@ public struct SettingsView: View {
                 }
             }
         }
-        .onAppear { model.checkCalendarAccess() }
-        // Back from Settings: the switch and the note follow what was allowed there.
+        .modifier(SyncQuestions(model: model))
+        // What is changed here may not be saved, and the library can't say so under this sheet.
+        .modifier(RecordingAlerts(model: model))
+        .onAppear {
+            model.checkCalendarAccess()
+            Task { await model.checkLocalNetwork() }
+        }
+        // Back from Settings: the switches and the notes follow what was allowed there.
         .onChange(of: phase) { _, phase in
-            if phase == .active { model.checkCalendarAccess() }
+            guard phase == .active else { return }
+            model.checkCalendarAccess()
+            Task { await model.checkLocalNetwork() }
         }
         .task { modelsSize = await model.modelsSize() }
     }
@@ -187,10 +223,12 @@ public struct SettingsView: View {
         } header: {
             Text("Over Notulist", bundle: .module)
         } footer: {
-            Label {
-                Text("Alles blijft op deze Mac. Notulist stuurt niets naar internet.", bundle: .module)
-            } icon: {
-                Image(systemName: "lock.fill")
+            if model.staysHere {
+                Label {
+                    Text("Alles blijft op deze Mac. Notulist stuurt niets naar internet.", bundle: .module)
+                } icon: {
+                    Image(systemName: "lock.fill")
+                }
             }
         }
     }

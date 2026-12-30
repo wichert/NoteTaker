@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Note Taker (Notulist): synchroniseren (voorstel, ADR 0012)</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css">
+<style>
+:root{--radius:8px;--border:rgba(0,0,0,.08);--border-strong:rgba(0,0,0,.18);--surface-1:#fafaf8;--surface-2:#fff;--surface-popover:#fff;--bg-neutral:#f1efe8;--fill-ghost-selected:rgba(0,0,0,.08);--text-primary:rgba(0,0,0,.9);--text-secondary:rgba(0,0,0,.6);--text-muted:rgba(0,0,0,.45);--text-accent:#185fa5;--fill-accent:#378add;--bg-accent:#e6f1fb;--text-danger:#a32d2d;--fill-danger:#e24b4a;--fill-primary:#191919;--on-primary:#fff;--solid-muted:#b4b2a9;--bg-highlight:#fac77566;--scrim:rgba(0,0,0,.18)}
+@media (prefers-color-scheme:dark){:root{--border:rgba(255,255,255,.08);--border-strong:rgba(255,255,255,.2);--surface-1:#191919;--surface-2:#1f1f1f;--surface-popover:#303030;--bg-neutral:#2c2c2a;--fill-ghost-selected:rgba(255,255,255,.12);--text-primary:rgba(255,255,255,.93);--text-secondary:rgba(255,255,255,.6);--text-muted:rgba(255,255,255,.45);--text-accent:#85b7eb;--bg-accent:#0c447c;--text-danger:#f09595;--fill-primary:#efefef;--on-primary:#191919;--scrim:rgba(0,0,0,.4)}}
+body{font:14px/1.5 -apple-system,system-ui,sans-serif;color:var(--text-primary);background:var(--surface-1);max-width:760px;margin:2rem auto;padding:0 1rem}
+h1{font-size:22px;font-weight:500} h2{font-size:16px;font-weight:500;margin:2rem 0 .5rem} p.lead{color:var(--text-secondary)}
+.note{font-size:13px;color:var(--text-secondary);margin:-1rem 0 1.75rem}
+.note li{margin:2px 0}
+.win{border:0.5px solid var(--border-strong);border-radius:12px;background:var(--surface-2);overflow:hidden;margin:0 0 1.75rem;position:relative}
+.bar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:0.5px solid var(--border);font-size:13px}
+.dot{width:11px;height:11px;border-radius:50%;background:var(--bg-neutral);border:0.5px solid var(--border-strong)}
+.cap{font-size:12px;color:var(--text-secondary);margin:0 0 6px}
+.side{width:210px;border-right:0.5px solid var(--border);background:var(--surface-1);padding:10px 8px;font-size:13px}
+.item{padding:6px 8px;border-radius:var(--radius);margin-bottom:2px}
+.sel{background:var(--fill-ghost-selected)}
+.ctx{display:flex;align-items:center;gap:6px;padding:8px 8px 4px;font-size:12px;font-weight:500;color:var(--text-secondary)}
+.ctx .ti{font-size:14px}
+.ind{padding-left:22px}
+.meta{font-size:11px;color:var(--text-secondary)}
+.t{font-size:14px;line-height:1.6;margin:0}
+.spk{font-size:12px;font-weight:500;margin:12px 0 2px}
+.ts{font-size:11px;color:var(--text-muted);margin-left:6px;font-weight:400}
+.chip{display:inline-block;font-size:11px;padding:2px 8px;border-radius:var(--radius);background:var(--bg-neutral);color:var(--text-secondary);margin-right:4px}
+.btn{font-size:12px;padding:4px 10px;border:0.5px solid var(--border-strong);border-radius:var(--radius);display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.pri{background:var(--fill-primary);color:var(--on-primary);border-color:transparent}
+.danger{background:var(--fill-danger);color:#fff;border-color:transparent}
+.split{display:inline-flex}
+.split .btn:first-child{border-top-right-radius:0;border-bottom-right-radius:0}
+.split .btn:last-child{border-top-left-radius:0;border-bottom-left-radius:0;border-left:0.5px solid rgba(255,255,255,.3);padding:4px 6px}
+.menu{position:absolute;background:var(--surface-popover);border:0.5px solid var(--border-strong);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:5px;font-size:13px;min-width:290px;z-index:2}
+.mi{display:flex;align-items:center;gap:8px;padding:4px 10px;border-radius:5px}
+.mi.hl{background:var(--fill-accent);color:#fff}
+.mi.hl kbd{color:rgba(255,255,255,.85)}
+.mi.off{color:var(--text-muted)}
+.sep{height:0.5px;background:var(--border-strong);margin:5px 8px}
+kbd{font:12px -apple-system,system-ui,sans-serif;color:var(--text-muted);margin-left:auto;letter-spacing:1px}
+.sheet{margin:0 auto;max-width:520px;border:0.5px solid var(--border-strong);border-radius:12px;background:var(--surface-popover);box-shadow:0 10px 30px rgba(0,0,0,.2);padding:16px 18px;font-size:13px}
+.field{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:0.5px solid var(--border-strong);border-radius:6px;padding:4px 8px;background:var(--surface-2)}
+.pop{display:inline-flex;align-items:center;gap:4px;border:0.5px solid var(--border-strong);border-radius:6px;padding:3px 8px;background:var(--surface-2);font-size:13px}
+.lbl{font-size:12px;color:var(--text-secondary);margin:12px 0 4px}
+.row{display:flex;align-items:center;gap:8px}
+.tbl{border:0.5px solid var(--border);border-radius:6px;overflow:hidden}
+.tbl div{display:flex;padding:4px 8px;border-bottom:0.5px solid var(--border)}
+.tbl div:last-child{border-bottom:0}
+.tbl div:nth-child(even){background:var(--surface-1)}
+.tbl span:first-child{flex:0 0 45%}
+.doc{border:0.5px solid var(--border);border-radius:var(--radius);padding:8px 10px;margin-bottom:6px}
+.drop{border:1px dashed var(--border-strong);border-radius:var(--radius);padding:10px;text-align:center;color:var(--text-secondary);font-size:12px}
+.card{border:0.5px solid var(--border);border-radius:var(--radius);padding:10px 12px;margin-bottom:8px}
+.toggle{width:30px;height:18px;border-radius:9px;background:var(--bg-neutral);border:0.5px solid var(--border-strong);position:relative;flex:none}
+.toggle::after{content:"";position:absolute;top:1px;left:1px;width:15px;height:15px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.toggle.on{background:var(--fill-accent);border-color:transparent}
+.toggle.on::after{left:14px}
+.scrim{background:var(--scrim);padding:28px 18px}
+table.keys{border-collapse:collapse;width:100%;font-size:13px;margin-bottom:1.75rem}
+table.keys th,table.keys td{text-align:left;padding:5px 8px;border-bottom:0.5px solid var(--border);vertical-align:top}
+table.keys th{font-weight:500;color:var(--text-secondary);font-size:12px}
+table.keys td:first-child{white-space:nowrap;letter-spacing:1px}
+.new{font-size:10px;color:var(--text-accent);border:0.5px solid var(--text-accent);border-radius:4px;padding:0 4px;margin-left:4px;letter-spacing:0}
+</style>
+<style>
+.set{display:flex;align-items:center;gap:12px;padding:9px 12px;border-bottom:0.5px solid var(--border);font-size:13px}
+.set:last-child{border-bottom:0}
+.group{border:0.5px solid var(--border);border-radius:8px;background:var(--surface-2);margin:0 0 14px}
+.head{font-size:12px;font-weight:500;color:var(--text-secondary);margin:0 0 5px 2px}
+</style>
+
+</head>
+<body>
+<h1>Synchroniseren</h1>
+<p class="lead">Voorstel bij ADR 0012. Een opname die op de iPhone gemaakt is, staat ook op de Mac, en andersom. Dat gaat via iCloud, en alleen voor wat je daarvoor kiest.</p>
+
+<p class="cap">1 · Instellingen, Synchronisatie: aanzetten</p>
+<div class="win"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span style="margin-left:8px">Instellingen</span></div><div style="padding:16px 18px;background:var(--surface-1)">
+<div class="group"><div class="set"><div style="flex:1"><div>Synchroniseren via iCloud</div><div class=meta>Bijgewerkt om 10:42</div></div><span class="toggle on" role="img" aria-label="aan"></span></div><div class="set"><div style="flex:1"><div>Naam van dit apparaat</div><div class=meta>Zo heet het op je andere apparaten.</div></div><span class="field">ada</span></div></div>
+<div class="head">Contexten</div>
+<div class="group"><div class="set"><div style="flex:1"><div>Zuidrand</div><div class=meta>12 opnames</div></div><span class="meta">Synchroniseert</span><i class="ti ti-cloud" aria-hidden="true"></i></div><div class="set"><div style="flex:1"><div>Klant Brinkhorst</div><div class=meta>5 opnames</div></div><span class="meta">Alleen op deze Mac</span><i class="ti ti-device-laptop" aria-hidden="true"></i></div><div class="set"><div style="flex:1"><div>Algemeen</div><div class=meta>14 opnames</div></div><span class="meta">Alleen op deze Mac</span><i class="ti ti-device-laptop" aria-hidden="true"></i></div></div>
+<div class="head">Privacy</div>
+<div class="meta" style="margin-left:2px">Wat synchroniseert, staat in je eigen iCloud. Wij kunnen er niet bij. Apple kan er niet bij als in iCloud “Geavanceerde gegevensbeveiliging” aanstaat.</div>
+</div></div>
+<ul class="note"><li>Staat standaard uit. Aanzetten stuurt nog niets weg: elke context blijft op het apparaat tot je dat verandert (2).</li><li>Bij het aanzetten vraagt het systeem om toegang tot het lokale netwerk. Zegt iemand nee, dan staat hier: “Notulist kan niet zien of een ander apparaat opneemt.” met een knop naar de systeeminstellingen.</li><li>De regel onder de schakelaar zegt hoe het ervoor staat: “Bijgewerkt om 10:42”, “Bezig: 2 opnames”, “Je bent niet ingelogd bij iCloud”, “iCloud is vol. Nieuwe opnames blijven op deze Mac.” of “Werk Notulist bij om verder te synchroniseren.”</li><li>Zijn de gegevens in iCloud gewist, of is er iemand anders ingelogd, dan gaat de schakelaar uit en staat er waarom: “De gegevens in iCloud zijn verwijderd. Je opnames op deze Mac staan er nog.” Er gaat pas weer iets weg als je hem zelf aanzet.</li><li>Een klik op een context opent zijn pagina (2).</li><li>Op de iPhone is het dezelfde lijst, in Instellingen.</li></ul>
+
+<p class="cap">2 · Een context: Privacy</p>
+<div class="win"><div style="padding:16px 18px;background:var(--surface-1)">
+<div style="font-size:18px;font-weight:500;margin-bottom:12px">Zuidrand</div>
+<div class="head">Privacy</div>
+<div class="group"><div class="set"><div style="flex:1"><div>Alleen op dit apparaat bewaren</div><div class=meta>Opnames en woorden van deze context worden niet gesynchroniseerd.</div></div><span class="toggle on" role="img" aria-label="aan"></span></div></div>
+<div class="meta" style="margin:-6px 0 8px 2px">Staat het uit:</div>
+<div class="group"><div class="set"><div style="flex:1"><div>Alleen op dit apparaat bewaren</div><div class=meta>Opnames en woorden van deze context worden via iCloud gesynchroniseerd met je andere apparaten.</div></div><span class="toggle" role="img" aria-label="uit"></span></div></div>
+</div></div>
+<ul class="note"><li>Eén schakelaar; hier staan beide standen onder elkaar. Hij staat aan tot je hem uitzet, ook bij een nieuwe context.</li><li>Op de iPhone staat eronder: “De reservekopie van deze iPhone in iCloud bevat je opnames wel.” Die maakt iOS zelf.</li><li>Is synchroniseren uit in Instellingen, dan staat eronder: “Synchroniseren staat uit.” met “Instellingen…”.</li></ul>
+
+<p class="cap">3 · Weer alleen op dit apparaat: eerst vragen</p>
+<div class="win"><div class="scrim"><div class="sheet" style="max-width:380px"><div style="font-weight:600;margin-bottom:4px">“Zuidrand” alleen op deze Mac bewaren?</div><div>De kopie in iCloud wordt verwijderd. Wat al op je andere apparaten staat, blijft daar.</div><div class="row" style="justify-content:flex-end;margin-top:14px"><span class="btn ">Annuleren</span><span class="btn pri">Alleen op deze Mac</span></div></div></div></div>
+
+<p class="cap">4 · Eén opname anders dan haar context</p>
+<div class="win" style="min-height:235px"><div style="padding:14px 18px"><div style="font-size:18px;font-weight:500">Functioneringsgesprek</div><div style="margin:4px 0 10px"><span class="chip"><i class="ti ti-folder" aria-hidden="true"></i> Zuidrand</span><span class="chip">Gisteren 15:30</span><span class="chip"><i class="ti ti-device-laptop" aria-hidden="true"></i> Alleen op deze Mac</span></div><p class="spk">Marieke van der Steen<span class="ts">00:12</span></p><p class="t">Goedemorgen. Fijn dat Rijkswaterstaat er ook bij is vandaag.</p><p class="spk">Joost Brinkhorst<span class="ts">00:20</span></p><p class="t">Dank je. Ik heb de uitkomsten van de AERIUS-berekening meegenomen.</p></div>
+<div class="menu" style="right:18px;top:44px"><div class="mi">Naam wijzigen…</div><div class="mi">Verplaats naar context<span style="margin-left:auto">›</span></div><div class="mi hl">Privacy<span style="margin-left:auto">›</span></div><div class="sep"></div><div class="mi">Verwijderen…</div></div>
+<div class="menu" style="right:322px;top:104px"><div class="mi">Zoals de context (synchroniseert)</div><div class="mi hl"><i class="ti ti-check" aria-hidden="true"></i>Alleen op dit apparaat bewaren</div><div class="mi">Synchroniseren via iCloud</div></div></div>
+<ul class="note"><li>Alleen een uitzondering krijgt een kenmerk bij de titel. In de zijbalk staat het wolkje bij de context.</li><li>In het menu “Verplaats naar context” staat het wolkje ook bij de contexten: verplaatsen naar Zuidrand stuurt de opname naar iCloud.</li><li>Is synchroniseren uit, dan is “Synchroniseren via iCloud” grijs.</li></ul>
+
+<p class="cap">5 · Een ander apparaat neemt al op</p>
+<div class="win"><div class="scrim"><div class="sheet" style="max-width:380px"><div style="font-weight:600;margin-bottom:4px">Wichert’s iPhone neemt al op</div><div>Stop daar eerst. Dan kun je hier opnemen.</div><div class="row" style="justify-content:flex-end;margin-top:14px"><span class="btn pri">OK</span></div></div></div></div>
+<ul class="note"><li>Bij “Opnemen”, “Vergadering opnemen” en “Doorgaan met opnemen”, ook als de opname daar op pauze staat. Importeren kan altijd.</li><li>De opname begint meteen, zodat het begin niet verloren gaat, en in de eerste 2 seconden kijkt de app rond. Vindt hij een ander apparaat, dan stopt de opname, blijft er niets van over en komt deze melding.</li><li>Kan de app niet kijken, dan neemt hij gewoon op.</li><li>Hij kijkt door tot 30 seconden na het begin. Vindt hij dan toch een ander apparaat, dan gaat de opname door en staat op het opnamescherm: “Wichert’s iPhone neemt ook op”.</li></ul>
+
+<p class="cap">6 · Een opname van de iPhone, net binnen op de Mac</p>
+<div class="win"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span style="flex:1"></span><span class="btn"><i class="ti ti-download" aria-hidden="true"></i>Importeren</span><span class="btn"><i class="ti ti-users" aria-hidden="true"></i>Vergadering opnemen</span><span class="btn pri"><i class="ti ti-microphone" aria-hidden="true"></i>Opnemen</span></div><div style="display:flex;min-height:230px"><div class="side"><div class="ctx"><i class="ti ti-chevron-down" aria-hidden="true"></i>Zuidrand<span style="margin-left:auto;color:var(--text-secondary)"><i class="ti ti-cloud" aria-hidden="true"></i></span></div><div class="item ind sel">Stuurgroep 12 jan<div class="meta">Vandaag · 1 u 28 min</div></div><div class="item ind">Bewonersavond<div class="meta">2 dec · 2 u 4 min</div></div><div class="ctx"><i class="ti ti-chevron-right" aria-hidden="true"></i>Klant Brinkhorst <span class="meta" style="font-weight:400;margin-left:auto">5</span></div><div class="ctx"><i class="ti ti-chevron-right" aria-hidden="true"></i>Algemeen <span class="meta" style="font-weight:400;margin-left:auto">14</span></div></div><div style="flex:1;padding:14px 18px;min-width:0"><div style="font-size:18px;font-weight:500">Stuurgroep 12 jan</div><div style="margin:4px 0 10px"><span class="chip"><i class="ti ti-folder" aria-hidden="true"></i> Zuidrand</span><span class="chip">Vandaag 10:02</span><span class="chip">1 u 28 min</span><span class="chip"><i class="ti ti-device-mobile" aria-hidden="true"></i> Opgenomen met Wichert’s iPhone</span></div><div class="row" style="border:0.5px solid var(--border);border-radius:8px;padding:6px 10px;margin-bottom:8px;color:var(--text-muted)"><i class="ti ti-player-play" aria-hidden="true"></i><span style="flex:1;height:3px;border-radius:2px;background:var(--bg-neutral)"></span><span class="meta">Geluid wordt opgehaald…</span></div><p class="spk">Marieke van der Steen<span class="ts">00:12</span></p><p class="t">Goedemorgen. Fijn dat Rijkswaterstaat er ook bij is vandaag.</p><p class="spk">Joost Brinkhorst<span class="ts">00:20</span></p><p class="t">Dank je. Ik heb de uitkomsten van de AERIUS-berekening meegenomen.</p></div></div></div>
+<ul class="note"><li>De tekst komt eerst en is meteen te lezen en te verbeteren. Afspelen kan zodra het geluid er is.</li><li>Terwijl de iPhone opneemt of afrondt, staat hier nog niets.</li><li>Lukt het geluid niet: “Geluid nog niet opgehaald” met “Opnieuw”.</li><li>Bij een import: “Geïmporteerd op ada”. Bij opnames van vroeger, zonder apparaat, staat er niets.</li></ul>
+
+<p class="cap">7 · Toch op twee apparaten tegelijk opgenomen</p>
+<div class="win"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span style="flex:1"></span><span class="btn"><i class="ti ti-download" aria-hidden="true"></i>Importeren</span><span class="btn"><i class="ti ti-users" aria-hidden="true"></i>Vergadering opnemen</span><span class="btn pri"><i class="ti ti-microphone" aria-hidden="true"></i>Opnemen</span></div><div style="display:flex;min-height:230px"><div class="side"><div class="ctx"><i class="ti ti-chevron-down" aria-hidden="true"></i>Zuidrand<span style="margin-left:auto;color:var(--text-secondary)"><i class="ti ti-cloud" aria-hidden="true"></i></span></div><div class="item ind sel">Stuurgroep 12 jan<div class="meta">Vandaag · 1 u 28 min</div></div><div class="item ind">Bewonersavond<div class="meta">2 dec · 2 u 4 min</div></div><div class="ctx"><i class="ti ti-chevron-right" aria-hidden="true"></i>Klant Brinkhorst <span class="meta" style="font-weight:400;margin-left:auto">5</span></div><div class="ctx"><i class="ti ti-chevron-right" aria-hidden="true"></i>Algemeen <span class="meta" style="font-weight:400;margin-left:auto">14</span></div></div><div style="flex:1;padding:14px 18px;min-width:0"><div style="font-size:18px;font-weight:500">Stuurgroep 12 jan</div><div style="margin:4px 0 10px"><span class="chip"><i class="ti ti-folder" aria-hidden="true"></i> Zuidrand</span><span class="chip">Vandaag 10:03</span><span class="chip">1 u 27 min</span><span class="chip"><i class="ti ti-device-laptop" aria-hidden="true"></i> Opgenomen met ada</span></div><div class="card row" style="font-size:13px"><i class="ti ti-copy" aria-hidden="true"></i><span style="flex:1">Tegelijk opgenomen met Wichert’s iPhone</span><span style="color:var(--text-accent)">Bekijk die opname</span></div><div class="row" style="border:0.5px solid var(--border);border-radius:8px;padding:6px 10px;margin-bottom:8px;"><i class="ti ti-player-play" aria-hidden="true"></i><span style="flex:1;height:3px;border-radius:2px;background:var(--bg-neutral)"></span><span class="meta">00:00 / 1:28:04</span></div><p class="spk">Marieke van der Steen<span class="ts">00:12</span></p><p class="t">Goedemorgen. Fijn dat Rijkswaterstaat er ook bij is vandaag.</p><p class="spk">Joost Brinkhorst<span class="ts">00:20</span></p><p class="t">Dank je. Ik heb de uitkomsten van de AERIUS-berekening meegenomen.</p></div></div></div>
+<ul class="note"><li>Het blijven twee hele opnames. De app voegt ze niet samen en kiest niet; wie er een te veel vindt, verwijdert die.</li></ul>
+
+<p class="cap">8 · Dezelfde naam op twee apparaten</p>
+<div class="win"><div class="scrim"><div class="sheet" style="max-width:380px"><div style="font-weight:600;margin-bottom:4px">Is dit dezelfde context?</div><div>“Algemeen” bestaat ook op een ander apparaat. Samenvoegen zet de opnames en woorden bij elkaar. Wat er op deze Mac in staat, synchroniseert dan ook.</div><div class="row" style="justify-content:flex-end;margin-top:14px"><span class="btn ">Apart houden</span><span class="btn pri">Samenvoegen</span></div></div></div></div>
+<ul class="note"><li>Apart houden: die van dit apparaat krijgt het apparaat in de naam, “Algemeen (ada)”. Zo verandert er niets op de andere apparaten. Beide namen zijn daarna gewoon te wijzigen.</li><li>Er wordt nooit iets samengevoegd zonder deze vraag.</li></ul>
+
+<p class="cap">9 · Verwijderen wat synchroniseert</p>
+<div class="win"><div class="scrim"><div class="sheet" style="max-width:380px"><div style="font-weight:600;margin-bottom:4px">“Stuurgroep 12 jan” verwijderen?</div><div>De opname verdwijnt ook van je andere apparaten. Op je Macs gaat hij naar de prullenmand.</div><div class="row" style="justify-content:flex-end;margin-top:14px"><span class="btn ">Annuleren</span><span class="btn danger">Verwijderen</span></div></div></div></div>
+
+</body>
+</html>

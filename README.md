@@ -1,6 +1,6 @@
 # Note Taker (Notulist)
 
-On-device speech-to-text for Dutch meetings and interviews: record or import audio, get a transcript with speakers and timestamps, fix mistakes once and have them fixed everywhere. Nothing leaves the device.
+On-device speech-to-text for Dutch meetings and interviews: record or import audio, get a transcript with speakers and timestamps, fix mistakes once and have them fixed everywhere. Everything is transcribed on the device.
 
 This monorepo holds the speech-to-text library and the apps built on it. The **macOS app** ships; the **iPhone and iPad app** is under way (ADR 0011); the web follows.
 

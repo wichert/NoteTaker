@@ -11,7 +11,10 @@ import RecordingActivity
 @MainActor
 struct BackgroundTests {
     let base = FileManager.default.temporaryDirectory.appendingPathComponent("NoteTakerUIBg-\(UUID().uuidString)")
-    let speech = syntheticAudio(seconds: 30, seed: 3)
+    /// A minute at 5× real time: on a busy machine a call comes late, and after it there has to be
+    /// sound left to go on with.
+    static let speech = syntheticAudio(seconds: 300, seed: 3)
+    var speech: [Float] { Self.speech }
 
     func waitUntil(_ condition: () -> Bool) async throws {
         // Up to 30 s: the iOS simulator under the whole suite is much slower than a Mac.

@@ -17,7 +17,7 @@ extension AppModel {
     static let lastContextKey = "LastContext"
     static let useCalendarKey = "UseCalendar"
 
-    public func context(_ id: UUID) -> RecordingContext? { contexts.first { $0.id == id } }
+    public func context(_ id: UUID) -> RecordingContext? { RecordingStore.context(id, in: contexts) }
 
     /// The context a recording is shown in: its own, else the first (D18).
     public func context(of recording: Recording) -> RecordingContext {
@@ -58,9 +58,11 @@ extension AppModel {
         return contexts.first ?? Self.placeholderContext
     }
 
-    /// A recording's own words and its context's together: what it is transcribed with.
+    /// A recording's own words and its context's together: what it is transcribed with. When its
+    /// context isn't here, only its own: those of the first, where it is shown, aren't meant.
     public func merged(for recording: Recording) -> [WordListTerm] {
-        WordListTerm.merged([recording.words ?? [], context(of: recording).terms])
+        let known = recording.contextId == nil ? contexts.first : RecordingStore.knownContext(of: recording, in: contexts)
+        return WordListTerm.merged([recording.words ?? [], known?.terms ?? []])
     }
 
     /// Before ``start()`` there are no contexts yet; this stands in.
@@ -83,7 +85,8 @@ extension AppModel {
 
     private func insertContext(_ context: RecordingContext, at index: Int, undo: UndoManager?, action: String) {
         guard self.context(context.id) == nil else { return }
-        var all = contexts
+        var all = contexts, context = context
+        context.edited()
         all.insert(context, at: min(index, all.count))
         setContexts(all)
         undo?.registerUndo(withTarget: self) { model in
@@ -105,7 +108,7 @@ extension AppModel {
         var all = contexts
         all.remove(at: i)
         if selection == id { selection = nil }
-        setContexts(all)
+        setContexts(all, deleted: [id])
         undo?.registerUndo(withTarget: self) { model in
             MainActor.assumeIsolated { model.insertContext(removed, at: i, undo: undo, action: action) }
         }
@@ -141,11 +144,21 @@ extension AppModel {
         var all = contexts.filter { $0.id != id }
         if all.isEmpty { all = [RecordingContext(name: String(localized: "Algemeen", bundle: .module))] }
         if selection == id { selection = nil }
-        setContexts(all)
+        setContexts(all, deleted: [id])
     }
 
     /// Puts a recording in another context, also while it is recorded or imported. One undo step.
+    /// When that takes it out of iCloud, the person is asked first (``confirmPrivate``).
     public func moveRecording(_ id: UUID, to context: UUID, undo: UndoManager? = nil) {
+        if let r = recording(id), self.context(context) != nil, leavesICloud(r, movedTo: context) {
+            confirmPrivate = .move(id, to: context)
+            moveUndo = undo
+        } else {
+            move(id, to: context, undo: undo)
+        }
+    }
+
+    func move(_ id: UUID, to context: UUID, undo: UndoManager?) {
         guard self.context(context) != nil else { return }
         setContextId(id, to: context, undo: undo, action: String(localized: "Naar een andere context", bundle: .module))
     }
@@ -157,10 +170,16 @@ extension AppModel {
               recordings[i].contextId != context, context.map({ self.context($0) != nil }) ?? true
         else { return }
         let old = recordings[i].contextId
-        recordings[i].contextId = context
-        updateStored(id) { $0.contextId = context }
+        edited(id) { $0.contextId = context }
         undo?.registerUndo(withTarget: self) { model in
-            MainActor.assumeIsolated { model.setContextId(id, to: old, undo: undo, action: action) }
+            MainActor.assumeIsolated {
+                // Also a move taken back is asked first when that takes it out of iCloud.
+                if let old {
+                    model.moveRecording(id, to: old, undo: undo)
+                } else {
+                    model.setContextId(id, to: nil, undo: undo, action: action)
+                }
+            }
         }
         undo?.setActionName(action)
         mergedListChanged(for: [id])
@@ -283,8 +302,7 @@ extension AppModel {
             guard old != list else { return }
             // Left out of recording.json when empty.
             let words = list.isEmpty ? nil : list
-            recordings[i].words = words
-            updateStored(id) { $0.words = words }
+            edited(id) { $0.words = words }
             // Undone against the list as it is by then: words added meanwhile (a document's) stay.
             let change = WordListChange(from: old, to: list)
             undo?.registerUndo(withTarget: self) { model in
@@ -304,8 +322,8 @@ extension AppModel {
     /// this change, if the context still exists (D19), and keeps what changed meanwhile without
     /// an undo step (a document's words).
     func changeContext(_ id: UUID, undo: UndoManager?, action: String, _ change: (inout RecordingContext) -> Void) {
-        guard let i = contexts.firstIndex(where: { $0.id == id }) else { return }
-        var context = contexts[i]
+        // Also by the id of one that was merged into it: a document may still be read for that.
+        guard var context = context(id) else { return }
         change(&context)
         replaceContext(context, undo: undo, action: action)
     }
@@ -315,6 +333,7 @@ extension AppModel {
         let old = contexts[i]
         var all = contexts
         all[i] = context
+        all[i].edited()
         setContexts(all)
         undo?.registerUndo(withTarget: self) { model in
             MainActor.assumeIsolated { model.revertContext(from: old, to: context, undo: undo, action: action) }
@@ -347,20 +366,43 @@ extension AppModel {
     /// Shows the contexts at once and saves them in order. Not when the library's contexts could
     /// not be read at launch: then nothing is saved over them, and the change is said not to be
     /// saved.
-    private func setContexts(_ all: [RecordingContext]) {
+    /// `deleted`: those a person deleted, for the other devices.
+    func setContexts(_ all: [RecordingContext], deleted: [UUID] = []) {
+        let keptHere = Set(contexts.filter { deleted.contains($0.id) && $0.sync != true }.map(\.id))
         contexts = all
         guard contextsWritable else {
             saveFailed(CancellationError())
             return
         }
+        saveContexts(all, deleted: deleted, keptHere: keptHere)
+        syncSoon()
+    }
+
+    @discardableResult
+    func saveContexts(
+        _ all: [RecordingContext], deleted: [UUID] = [], keptHere: Set<UUID> = []
+    ) -> Task<Void, any Error> {
         let store = store, previous = savingContexts
-        savingContexts = Task { [weak self] in
+        let task = Task {
             await previous?.value
-            do {
-                try await store.saveContexts(all)
-            } catch {
-                self?.saveFailed(error)
-            }
+            try await store.saveContexts(all, deleted: deleted, keptHere: keptHere)
+        }
+        savingContexts = Task { [weak self] in
+            do { try await task.value } catch { self?.saveFailed(error) }
+        }
+        return task
+    }
+
+    /// A person's change of a recording's own fields: shown at once, saved in order, and with the
+    /// time of the edit, for sync (ADR 0012).
+    func edited(_ id: UUID, _ change: @escaping @Sendable (inout Recording) -> Void) {
+        guard let i = recordings.firstIndex(where: { $0.id == id }) else { return }
+        change(&recordings[i])
+        recordings[i].edited()
+        let at = recordings[i].editedAt
+        updateStored(id) {
+            change(&$0)
+            $0.editedAt = at
         }
     }
 
@@ -368,15 +410,9 @@ extension AppModel {
     /// damaged file is left alone.
     func updateStored(_ id: UUID, _ change: @escaping @Sendable (inout Recording) -> Void) {
         storeUpdates += 1
-        let store = store, previous = saving
-        saving = Task { [weak self] in
-            await previous?.value
-            do {
-                try await store.update(id, change)
-            } catch {
-                self?.saveFailed(error)
-            }
-        }
+        let store = store
+        inOrder { try await store.update(id, change) }
+        syncSoon()
     }
 }
 

@@ -142,7 +142,8 @@ extension AppModel {
         case .record, .meeting:
             if let id = await makeRecording(
                 meeting: current.kind == .meeting, context: current.context, words: current.words, now: now,
-                anyway: anyway, created: { adopted = true; adopt(draft.id, by: $0) })
+                anyway: anyway,
+                created: { adopted = true; preparedStart = $0; adopt(draft.id, by: $0) })
             {
                 made = [id]
             } else if lowSpaceWarning {
@@ -169,7 +170,7 @@ extension AppModel {
     /// again, with the words and documents the person gave.
     public func messageClosed() {
         guard prepare == nil, let draft = pendingStart, !lowSpaceWarning, !microphoneDenied,
-              recordingError == nil else { return }
+              recordingError == nil, otherRecorder == nil else { return }
         pendingStart = nil
         prepare = .draft(draft)
     }
@@ -182,6 +183,17 @@ extension AppModel {
         for i in documents.indices where documents[i].targets.contains(.draft(draft)) {
             documents[i].targets.append(.recording(recording))
         }
+    }
+
+    /// A prepared recording is refused, since another device records (ADR 0012): what was prepared
+    /// comes back in the sheet once that message is closed.
+    func keepPrepared(of id: UUID, meeting: Bool) {
+        guard let r = recording(id) else { return }
+        let draft = PrepareDraft(id: UUID(), kind: meeting ? .meeting : .record, context: context(of: r).id, words: r.words ?? [])
+        for i in documents.indices where documents[i].targets.contains(.recording(id)) {
+            documents[i].targets.append(.draft(draft.id))
+        }
+        pendingStart = draft
     }
 
     /// The draft is gone: documents that were only for it stop.

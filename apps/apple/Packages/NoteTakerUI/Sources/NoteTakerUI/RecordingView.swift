@@ -34,6 +34,7 @@ struct RecordingView: View {
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
             if !active.isStopping, let pause = active.pause, pause.byTheSystem { interruptionNote(pause) }
+            if !active.isStopping, let other = active.alsoRecording { AlsoRecordingNote(device: other) }
             Divider()
             wordsRow
             if active.isMeeting { meetingNote }
@@ -41,7 +42,7 @@ struct RecordingView: View {
             if let note = active.documentNote { documentNote(note) }
             LiveTranscript(segments: active.orderedSegments)
             Divider()
-            Label { Text("Alles blijft op deze Mac", bundle: .module) } icon: { Image(systemName: "lock.fill") }
+            PrivacyLabel(inCloud: model.recording(active.id).map(model.inCloud) == true)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.vertical, 8)
@@ -78,7 +79,7 @@ struct RecordingView: View {
                         get: { context.id },
                         set: { model.moveRecording(active.id, to: $0, undo: undo) }
                     )) {
-                        ForEach(model.sidebarContexts) { c in Text(verbatim: c.name).tag(c.id) }
+                        ForEach(model.sidebarContexts) { c in ContextChoice(model: model, context: c).tag(c.id) }
                     } label: {
                         Text("Context", bundle: .module)
                     }
@@ -212,9 +213,10 @@ struct RecordingView: View {
                 .padding(.top, 22)
                 .padding(.bottom, 14)
             if !active.isStopping, let pause = active.pause, pause.byTheSystem { interruptionNote(pause) }
+            if !active.isStopping, let other = active.alsoRecording { AlsoRecordingNote(device: other) }
             if let note = active.documentNote { documentNote(note) }
             LiveTranscript(segments: active.orderedSegments, fadesAtTheTop: true)
-            Label { Text("Alles blijft op deze Mac", bundle: .module) } icon: { Image(systemName: "lock") }
+            PrivacyLabel(inCloud: model.recording(active.id).map(model.inCloud) == true)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.vertical, 10)
@@ -226,6 +228,7 @@ struct RecordingView: View {
             levels.append(active.isPaused ? 0 : status.level)
         }
         .animation(.default, value: active.pause)
+        .animation(.default, value: active.alsoRecording)
         .animation(.default, value: active.documentNote)
         // No words are added during a recording on iOS (ADR 0011): sound files are imported.
         .dropDestination(for: URL.self) { urls, _ in
@@ -250,7 +253,7 @@ struct RecordingView: View {
                     get: { context.id },
                     set: { model.moveRecording(active.id, to: $0, undo: undo) }
                 )) {
-                    ForEach(model.sidebarContexts) { c in Text(verbatim: c.name).tag(c.id) }
+                    ForEach(model.sidebarContexts) { c in ContextChoice(model: model, context: c).tag(c.id) }
                 } label: {
                     Text("Context", bundle: .module)
                 }

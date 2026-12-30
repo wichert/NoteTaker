@@ -8,6 +8,7 @@ struct NoteTakerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = AppModel.live()
     @StateObject private var updates = Updates()
+    @Environment(\.openWindow) private var openWindow
     /// The library's window: the Archief menu brings it up, also after it was closed.
     private static let library = "library"
 
@@ -20,6 +21,10 @@ struct NoteTakerApp: App {
                     // Into the current context (ADR 0010), as an import from the menu.
                     delegate.open = { urls in Task { await model.open(urls) } }
                 }
+                // iCloud tells of what changed on another device (ADR 0012); nobody sees that.
+                .onChange(of: model.wantsPushes, initial: true) { _, on in
+                    if on { NSApplication.shared.registerForRemoteNotifications() }
+                }
         }
         .commands {
             LibraryCommands(model: model, window: Self.library)
@@ -28,7 +33,7 @@ struct NoteTakerApp: App {
         }
 
         Settings {
-            SettingsView(model: model)
+            SettingsView(model: model) { openWindow(id: Self.library) }
         }
 
         Window(Text("Zelftest"), id: "self-test") {
@@ -54,6 +59,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func application(_ application: NSApplication, open urls: [URL]) {
         if let open { open(urls) } else { pending += urls }
+    }
+
+    /// In front again: what the other devices changed meanwhile (ADR 0012).
+    func applicationDidBecomeActive(_ notification: Notification) {
+        model?.inUse(true)
+    }
+
+    func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
+        Task { await model?.changesArrived() }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

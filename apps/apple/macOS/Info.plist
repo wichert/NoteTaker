@@ -21,10 +21,10 @@
 	</array>
 	<!-- Meetings (ADR 0009): the sound the Mac plays. Translated in InfoPlist.xcstrings. -->
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>Note Taker records the sound of this Mac, so the others in an online meeting are transcribed too. Everything stays on this Mac.</string>
+	<string>Note Taker records the sound of this Mac, so the others in an online meeting are transcribed too.</string>
 	<!-- Calendar (ADR 0010): read the meeting happening now, only when turned on in Settings. Translated in InfoPlist.xcstrings. -->
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Note Taker reads the title, description and attendees of the meeting happening now, so their names are written right. Only when you turn this on in Settings. Everything stays on this Mac.</string>
+	<string>Note Taker reads the title, description and attendees of the meeting happening now, so their names are written right. Only when you turn this on in Settings.</string>
 	<!-- Updates (ADR 0008): the appcast in the public releases repository, and the public half of
 	     the update signing key (Sparkle's generate_keys, docs/release.md). Without a key the app
 	     never looks for updates. -->
@@ -32,5 +32,20 @@
 	<string>https://github.com/wichert/NoteTaker-releases/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
     <string>nNpuV9Kkhm7cWppQ0Yc1egInO3O5NYrfEbHIum4CQro=</string>
+	<!-- Sync (ADR 0012): whether another of the person's devices records nearby. Asked when sync is
+	     turned on. Translated in InfoPlist.xcstrings. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Note Taker looks for your other devices nearby, so only one of them records at a time.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_notulist-rec._tcp</string>
+	</array>
+	<!-- Sync (ADR 0012): YES in a build signed for iCloud. The build setting chooses this and the
+	     entitlements together (CloudTransport.isAvailable). -->
+	<key>NoteTakerICloud</key>
+	<string>$(NOTETAKER_ICLOUD)</string>
+	<!-- CloudKit's Development or Production: each has data of its own. -->
+	<key>NoteTakerICloudEnvironment</key>
+	<string>$(NOTETAKER_ICLOUD_ENVIRONMENT)</string>
 </dict>
 </plist>

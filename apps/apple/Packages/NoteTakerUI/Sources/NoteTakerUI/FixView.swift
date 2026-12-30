@@ -50,7 +50,7 @@ struct FixView: View {
         self.request = request
         self.close = close
         _text = State(initialValue: request.wrong)
-        _remember = State(initialValue: actions.model.lastRemember)
+        _remember = State(initialValue: actions.model.firstRemember(for: actions.recording))
     }
 
     private var edit: Edit { request.edit(text) }
@@ -104,7 +104,11 @@ struct FixView: View {
         }
         .padding(16)
         .frame(width: 420)
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            actions.model.beginEditing(actions.recording)
+        }
+        .onDisappear { actions.model.endEditing(actions.recording) }
         .task(id: edit) { await find() }
     }
 
@@ -207,7 +211,10 @@ struct FixView: View {
         let edit = edit, search = current, accepted = everywhere ? Array(checked) : []
         let remember = AppModel.worthRemembering(wrong: request.wrong, right: edit.right) ? remember : .nowhere
         let actions = actions
+        // Until it is made: its places are those of the text it was typed for.
+        actions.model.beginEditing(actions.recording)
         Task {
+            defer { actions.model.endEditing(actions.recording) }
             await actions.model.applyFix(
                 actions.recording, edit: edit, search: everywhere ? search : nil, accepted: accepted,
                 remember: remember, undo: actions.undo)

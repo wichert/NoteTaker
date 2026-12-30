@@ -33,6 +33,27 @@ for e in com.apple.security.cs.disable-library-validation com.apple.security.cs.
   printf '%s' "$ents" | grep -q "$e" && bad "unexpected entitlement $e"
 done
 
+# Sync (ADR 0012): in a release, iCloud and push in their Production environments, with a profile
+# that allows them, or macOS doesn't start the app. Without one, nothing of it: also not the
+# Info.plist's word that it's there, since CloudKit ends an app that lacks the entitlements.
+entitlement() { printf '%s' "$ents" > "$APP.ents"; /usr/libexec/PlistBuddy -c "Print :$1" "$APP.ents" 2>/dev/null || true; rm -f "$APP.ents"; }
+has() { # name, value: it is that, or a list with that
+  entitlement "$1" | sed 's/^ *//' | grep -qxF -- "$2" && ok "$1: $2" || bad "$1 is not $2: '$(entitlement "$1" | xargs)'"
+}
+if [ "$UNSIGNED" = 0 ]; then
+  [ "$(plist NoteTakerICloud)" = YES ] && ok "sync is on in this build" || bad "NoteTakerICloud is not YES: this build has no sync"
+  [ "$(plist NoteTakerICloudEnvironment)" = Production ] && ok "sync remembers Production" || bad "NoteTakerICloudEnvironment is '$(plist NoteTakerICloudEnvironment)', not Production"
+  has com.apple.developer.icloud-services CloudKit
+  has com.apple.developer.icloud-container-identifiers iCloud.biz.simplon.notetaker
+  has com.apple.developer.icloud-container-environment Production
+  has com.apple.developer.aps-environment production
+  if profile="$("$ROOT/scripts/mac-profile.py" "$APP/Contents/embedded.provisionprofile" 2>&1)"; then ok "provisioning profile $profile"
+  else bad "$profile"; fi
+else
+  [ "$(plist NoteTakerICloud)" = NO ] && ok "no sync in this build" || bad "NoteTakerICloud is '$(plist NoteTakerICloud)' in a build without iCloud entitlements"
+  if printf '%s' "$ents" | grep -q 'com.apple.developer'; then bad "iCloud or push entitlements in an unsigned build (macOS won't start it)"; else ok "no iCloud entitlements"; fi
+fi
+
 # Everything nested is signed with the same team, and what runs on its own (apps, XPC services,
 # helper tools such as Sparkle's Autoupdate) has the hardened runtime. Symlinks are skipped.
 nested_failed=0
@@ -63,6 +84,7 @@ if [ "$nested_failed" = 1 ]; then problems=$((problems + 1)); else ok "nested co
 [ -n "$(plist NSMicrophoneUsageDescription)" ] && ok "microphone prompt" || bad "no NSMicrophoneUsageDescription"
 [ -n "$(plist NSAudioCaptureUsageDescription)" ] && ok "Mac sound prompt" || bad "no NSAudioCaptureUsageDescription"
 [ -n "$(plist NSCalendarsFullAccessUsageDescription)" ] && ok "calendar prompt" || bad "no NSCalendarsFullAccessUsageDescription"
+[ -n "$(plist NSLocalNetworkUsageDescription)" ] && plist NSBonjourServices | grep -qwF _notulist-rec._tcp && ok "nearby devices prompt" || bad "no NSLocalNetworkUsageDescription, or no _notulist-rec._tcp in NSBonjourServices"
 if [ -d "$APP/Contents/Frameworks/Sparkle.framework" ]; then
   feed="$(plist SUFeedURL)"; key="$(plist SUPublicEDKey)"
   case "$feed" in https://*) ok "update feed $feed" ;; *) bad "SUFeedURL is not https: '$feed'" ;; esac

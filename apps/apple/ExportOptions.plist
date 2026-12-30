@@ -11,6 +11,14 @@
 	<string>manual</string>
 	<key>signingCertificate</key>
 	<string>Developer ID Application</string>
+	<!-- iCloud and push for sync (ADR 0012); scripts/mac-profile.py checks the profile. -->
+	<key>provisioningProfiles</key>
+	<dict>
+		<key>biz.simplon.notetaker</key>
+		<string>Notulist Developer ID</string>
+	</dict>
+	<key>iCloudContainerEnvironment</key>
+	<string>Production</string>
 	<key>destination</key>
 	<string>export</string>
 </dict>

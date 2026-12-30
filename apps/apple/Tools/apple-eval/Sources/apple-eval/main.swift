@@ -23,6 +23,11 @@
 //   apple-eval macsound --seconds N [--out F.f32]
 //       Records N seconds of the sound this Mac plays (SystemAudioCapture), as a meeting
 //       recording would, and reports its loudness; with --out also writes the 16 kHz samples.
+//   apple-eval cloud [--remove PREFIX]
+//       What sync counts on in iCloud (SyncTransportCheck, ADR 0012), tried on the Development
+//       environment, in zones of its own that it removes again. Only as a signed app bundle:
+//       run eval/cloud/check.sh. With --remove, only removes the zones the app made with
+//       `-ICloudZones PREFIX`.
 //   apple-eval resume --tsv T --audio-dir D --out O.json --store DIR [--finish] [--speed 1]
 //       Picks up the recording a killed `live` run left in --store, as the app does after a
 //       relaunch: records the rest of the audio into it, or with --finish only finishes it.
@@ -626,6 +631,31 @@ struct AppleEval {
             ]
             try json(reference).write(toFile: refOut, atomically: true, encoding: .utf8)
             log(String(format: "wrote %@ (%.1f min) and %@", out, Double(audio.count) / 16_000 / 60, refOut))
+            return
+        }
+        if mode == "cloud" {
+            if let zones = arg("--remove"), !zones.isEmpty {
+                let cloud = CloudTransport(zonePrefix: zones)
+                _ = try await cloud.account()
+                try await cloud.removeTestZones()
+                log("removed the zones \(zones)…: all as sync expects")
+                return
+            }
+            // Zones of its own, removed again whatever happens.
+            let cloud = CloudTransport(zonePrefix: "Check-\(UUID().uuidString.prefix(8))-")
+            let began = Date()
+            var failed: (any Error)?
+            do {
+                try await SyncTransportCheck(cloud, deleteEverything: { try await cloud.removeTestZones() }) {
+                    log(String(format: "%6.1f s  %@", Date().timeIntervalSince(began), $0))
+                }.run()
+            } catch { failed = error }
+            do { try await cloud.removeTestZones() } catch { failed = failed ?? error }
+            if let failed {
+                log("FAILED: \(failed)")
+                exit(1)
+            }
+            log(String(format: "%6.1f s  all as sync expects", Date().timeIntervalSince(began)))
             return
         }
         if mode == "macsound" {

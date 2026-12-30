@@ -32,6 +32,7 @@ pub mod glossary;
 mod journal;
 pub mod language;
 mod links;
+pub mod merge;
 pub mod speakers;
 pub mod suggestions;
 pub mod synth;
@@ -43,6 +44,7 @@ pub mod wordlist_search;
 pub use export::{export, ExportFormat};
 pub use journal::{journal_checkpoint_line, journal_segment_line, read_journal, JournalState};
 pub use language::SpokenLanguage;
+pub use merge::MergeSide;
 pub use speakers::{Speaker, SpeakerCentroid, SpeakerTurn};
 pub use transcript::{
     CoreError, Paragraph, Transcript, TRANSCRIPT_SCHEMA_VERSION, TRANSCRIPT_SCHEMA_WRITTEN,

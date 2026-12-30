@@ -1,5 +1,5 @@
 # Common tasks. Prerequisites: Rust (rustup), Xcode 27, Python 3 for eval scripts.
-.PHONY: apple-core test test-core test-apple test-apple-ios app-test ios-test apple-core-fresh app-debug app-run ios-debug ios-run ios-device ios-device-check ios-device-run release release-unsigned sparkle-tools appcast publish ios-release ios-release-unsigned ios-upload
+.PHONY: apple-core test test-core test-apple test-apple-ios app-test ios-test apple-core-fresh app-debug app-run app-run-icloud cloud-check ios-debug ios-run ios-device ios-device-check ios-device-run release release-unsigned sparkle-tools appcast publish ios-release ios-release-unsigned ios-upload
 
 DEBUG_APP := build/DerivedData/Build/Products/Debug/Note Taker.app
 # The iOS app has a build folder of its own, apart from the Mac app's.
@@ -54,6 +54,21 @@ app-debug: apple-core-fresh ## Debug build of the macOS app in build/DerivedData
 app-run: app-debug     ## Debug build, then open it
 	open "$(DEBUG_APP)"
 
+# Sync through iCloud (ADR 0012) needs a signed build. Xcode makes a development profile, and turns
+# on iCloud and push for the app's identifier in the developer account. It uses the real library with
+# CloudKit's Development environment, which has other data than an installed release. To leave both
+# alone: ARGS="-LibraryFolder <folder> -ICloudZones Try-".
+ICLOUD_DERIVED := build/DerivedData-icloud
+app-run-icloud: apple-core-fresh ## Debug build signed for iCloud (team account needed), then open it
+	xcodebuild build -quiet -project apps/apple/NoteTaker.xcodeproj -scheme NoteTaker-macOS \
+	  -configuration Debug -destination 'platform=macOS' -derivedDataPath $(ICLOUD_DERIVED) \
+	  -allowProvisioningUpdates DEVELOPMENT_TEAM=$(TEAM) CODE_SIGN_STYLE=Automatic \
+	  "CODE_SIGN_IDENTITY=Apple Development" NOTETAKER_ICLOUD=YES
+	open "$(ICLOUD_DERIVED)/Build/Products/Debug/Note Taker.app" $(if $(ARGS),--args $(ARGS))
+
+cloud-check: apple-core-fresh ## What sync counts on, tried on iCloud's Development environment (eval/cloud/check.sh)
+	./eval/cloud/check.sh
+
 # The iOS app (ADR 0011) on an iPhone simulator: scripts/ios-simulator.sh picks it, or IOS_SIMULATOR.
 ios-debug: apple-core-fresh ## Debug build of the iOS app for the simulator, in build/DerivedData-iosapp
 	xcodebuild build -quiet -project apps/apple/NoteTaker.xcodeproj -scheme NoteTaker-iOS \
@@ -70,6 +85,7 @@ ios-run: ios-debug     ## iOS Debug build, then boot the simulator, install and 
 # automatically for the team (Xcode makes the development profile), installed with devicectl.
 # Without a reachable device it stops before building. Installing and launching end the app, so
 # they stop when it is recording or transcribing (eval/ios/idle.sh; FORCE=1 goes on anyway).
+# ICLOUD=YES builds it with sync (ADR 0012), as app-run-icloud does for the Mac.
 ios-device-check:
 	@./scripts/ios-device.sh >/dev/null
 
@@ -77,7 +93,8 @@ ios-device: ios-device-check apple-core-fresh ## Debug build (optimized) for the
 	@dev=$$(./scripts/ios-device.sh) && \
 	  xcodebuild build -quiet -project apps/apple/NoteTaker.xcodeproj -scheme NoteTaker-iOS \
 	    -configuration Debug -destination "platform=iOS,id=$$dev" -derivedDataPath $(IOS_DEVICE_DERIVED) \
-	    -allowProvisioningUpdates DEVELOPMENT_TEAM=$(TEAM) CODE_SIGN_STYLE=Automatic $(IOS_DEVICE_OPTIMIZED) && \
+	    -allowProvisioningUpdates DEVELOPMENT_TEAM=$(TEAM) CODE_SIGN_STYLE=Automatic \
+	    NOTETAKER_ICLOUD=$(or $(ICLOUD),NO) $(IOS_DEVICE_OPTIMIZED) && \
 	  IOS_DEVICE="$$dev" ./eval/ios/idle.sh && \
 	  xcrun devicectl device install app --device "$$dev" "$(IOS_DEVICE_APP)"
 

@@ -14,6 +14,9 @@ public struct DiskSpace: Sendable {
         while !FileManager.default.fileExists(atPath: url.path), url.pathComponents.count > 1 {
             url = url.deletingLastPathComponent()
         }
+        // A URL remembers its first answer, and only a run loop makes it forget: sync, which asks
+        // with the same URL each time, would never hear that there is room again.
+        url.removeAllCachedResourceValues()
         let values = try? url.resourceValues(
             forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
         // "Important usage" counts space macOS can free (purgeable files) but reads 0 on some

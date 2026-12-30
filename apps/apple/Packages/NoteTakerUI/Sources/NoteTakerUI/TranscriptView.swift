@@ -212,7 +212,7 @@ struct ParagraphView: View, Equatable {
     var others: [(UInt32, String)] = []
     var rename: ((UInt32) -> Void)?
     var move: ((UInt32?) -> Void)?
-    var play: ((Int) -> Void)?
+    var play: (@MainActor @Sendable (Int) -> Void)?
     var fix: FixActions?
     var give: (@MainActor @Sendable (UInt32, UInt32, UInt32?) -> Void)?
 
@@ -220,7 +220,8 @@ struct ParagraphView: View, Equatable {
     nonisolated static func == (a: ParagraphView, b: ParagraphView) -> Bool {
         a.paragraph == b.paragraph && a.index == b.index && a.firstWord == b.firstWord && a.active == b.active
             && a.suggested == b.suggested && a.focused == b.focused
-            && a.speaker == b.speaker && (a.fix == nil) == (b.fix == nil) && (a.give == nil) == (b.give == nil)
+            && a.speaker == b.speaker && (a.play == nil) == (b.play == nil)
+            && (a.fix == nil) == (b.fix == nil) && (a.give == nil) == (b.give == nil)
             && a.others.map(\.0) == b.others.map(\.0) && a.others.map(\.1) == b.others.map(\.1)
     }
 
